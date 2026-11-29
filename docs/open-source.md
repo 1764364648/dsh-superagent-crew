@@ -17,7 +17,8 @@ artifact in the repository; an unchecked item has none.
 | Dependency update bot | Added, not active | `.github/dependabot.yml` |
 | SBOM | Generated locally; CI uploads it | `sbom.json` (not committed) |
 | License gate | Passed | `docs/licenses.md`; 289 components, 277 allowed, 12 MPL-2.0, 0 forbidden, 0 unknown |
-| Secret heuristic | Passed | `node scripts/check-secrets.mjs`, 298 files |
+| Secret heuristic | Passed | `node scripts/check-secrets.mjs`, 304 files |
+| Role live eval | Passed against a real model endpoint | `docs/role-live-baseline.md`; 63 calls, 21/21 roles, average 100 |
 | gitleaks history scan | **Not run** | CI only |
 | Git repository initialized | Done | `main`, root commit `6d06f52` |
 | Public remote configured | **No** | `git remote -v` empty |
