@@ -104,7 +104,7 @@ export interface VerificationPolicy {
   mutationThreshold: number
   /** Release still needs a named human; the model cannot sign a gate. */
   requireHumanSignoff: boolean
-  /** When only one human exists, a high-risk release may record an explicit, reasoned risk acceptance instead of a 2nd signer. */
+  /** A high-risk release may record an explicit, reasoned risk acceptance alongside its one human signer. */
   allowRiskAcceptance: boolean
 }
 
@@ -877,10 +877,6 @@ export function gateBlockers(project: Project, gateId: ProjectGate['id']): strin
     const securityGate = project.gates.find(gate => gate.id === 'security')
     if (project.risk === 'high' && securityGate && securityGate.status !== 'passed')
       blockers.push('高风险项目的安全门尚未通过')
-    const accepted = project.verification?.riskAcceptance
-    const acceptedActors = new Set(accepted?.approvals?.map(item => item.actor) ?? (accepted ? [accepted.actor] : []))
-    if (policy.requireHumanSignoff && project.risk === 'high' && acceptedActors.size < 2
-      && (project.requiredApprovals ?? 1) < 2) blockers.push('高风险发布需要两位不同的人签字，或两位不同的人分别记录风险接受')
     return blockers
   }
   return []

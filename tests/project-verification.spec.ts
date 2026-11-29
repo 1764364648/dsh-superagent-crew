@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
-import { planProject, projectItemRequest, saveProject, updateProjectVerification, type Project } from '../src/app/projects.ts'
+import { acceptProjectRisk, planProject, projectItemRequest, saveProject, updateProjectVerification, type Project } from '../src/app/projects.ts'
 import { buildReviewPacket, checkBlockers, chunkDiff, classifyCheckKind, computeReviewMetrics, dedupeFindings,
   effectiveVerificationMode, gateBlockers, globMatches, matchingIgnoreRule, multiModelBlockers, normalizeIgnoreRules,
   normalizeRules, normalizeVerificationPolicy, parseMutationScore, recordReview, reviewBlockers, triageReviewFinding,
@@ -137,15 +137,16 @@ it('a high-risk release waits for the independent security gate', () => {
   expect(gateBlockers(project, 'release')).not.toContain('高风险项目的安全门尚未通过')
 })
 
-it('a high-risk release still needs two signers or two distinct risk acceptances', () => {
+it('a high-risk release uses one signer and records one risk acceptance', () => {
   const project = projectWith()
-  project.requiredApprovals = 1
-  expect(gateBlockers(project, 'release')).toContain('高风险发布需要两位不同的人签字，或两位不同的人分别记录风险接受')
-  project.verification!.riskAcceptance = { at: '2026-11-28T12:00:00Z', actor: 'Admin', reason: '只有一名值班人，发布后 30 分钟观察并保留回滚', scope: 'release',
-    approvals: [{ actor: 'Admin', reason: '只有一名值班人，发布后 30 分钟观察并保留回滚', at: '2026-11-28T12:00:00Z' }] }
-  expect(gateBlockers(project, 'release')).toContain('高风险发布需要两位不同的人签字，或两位不同的人分别记录风险接受')
-  project.verification!.riskAcceptance.approvals!.push({ actor: 'Owner-B', reason: '复核回滚预案后同意', at: '2026-11-28T12:10:00Z' })
-  expect(gateBlockers(project, 'release')).not.toContain('高风险发布需要两位不同的人签字，或两位不同的人分别记录风险接受')
+  expect(project.requiredApprovals).toBe(1)
+  expect(gateBlockers(project, 'release')).not.toContain('高风险发布需要两位不同的人签字')
+  saveProject(store, project)
+  const accepted = acceptProjectRisk(store, project.id, '只有一名值班人，发布后 30 分钟观察并保留回滚', 'Admin')
+  expect(accepted.verification!.riskAcceptance?.approvals).toHaveLength(1)
+  expect(accepted.gates.find(gate => gate.id === 'release')?.requiredApprovals).toBe(1)
+  expect(gateBlockers(accepted, 'release')).not.toContain('高风险发布需要两位不同的人签字')
+  expect(() => acceptProjectRisk(store, project.id, '再次接受同一风险并保留回滚', 'Owner-B')).toThrow('已经记录了风险接受')
 })
 
 it('auto mode turns multi-model only when the staffed team carries two different models', () => {

@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
 import { Runtime } from './app/runtime.ts'
-import { backfillRoleProfiles, backfillRoleSkills } from './app/projects.ts'
+import { backfillProjectApprovals, backfillRoleProfiles, backfillRoleSkills } from './app/projects.ts'
 import { Config, machineOf, type DeploymentConfig } from './deployment.ts'
 import { localKind, runLocal } from './sources/local.ts'
 
@@ -83,6 +83,9 @@ export async function apply(ctx: Context, config: DeploymentConfig): Promise<voi
   // The profile carries permissions, gate skills, knowledge, memory and eval ids; older seats get it once at startup.
   const profiled = backfillRoleProfiles(runtime.store)
   if (profiled > 0) ctx.logger.info('dsh-superagent backfilled role profiles for %s employee(s)', profiled)
+  // Projects created under the old two-sign release rule keep an unreachable threshold; normalise it once at startup.
+  const approvals = backfillProjectApprovals(runtime.store)
+  if (approvals > 0) ctx.logger.info('dsh-superagent normalized one-person release approval for %s project(s)', approvals)
   ctx.logger.info(runtime.configured() ? 'dsh-superagent ready; the Superagent sidebar entry opens the management panel' : `dsh-superagent is waiting for setup: ${runtime.setupProblem?.detail ?? ''}`)
 }
 export type { Deployment, DeploymentConfig } from './deployment.ts'

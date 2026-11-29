@@ -1132,7 +1132,7 @@ export class Runtime extends Service implements SourceHost {
     this.governance.audit({ kind: 'config', actor, action: 'project-verification-update', detail: `${id}: ${Object.keys(input).join(',')}` })
     return project
   }
-  /** Explicit high-risk risk acceptance when only one human is available; it does not relax deterministic evidence. */
+  /** Explicit high-risk risk acceptance by the one human owner; it does not relax deterministic evidence or replace the signer. */
   acceptRisk(id: string, reason: string, actor: string): Project {
     const project = acceptProjectRisk(this.store, id, reason, actor)
     this.governance.audit({ kind: 'approval', actor, action: 'project-risk-acceptance', detail: `${id}: ${reason.slice(0, 200)}` })

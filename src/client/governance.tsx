@@ -61,7 +61,6 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   const [riskChoice, setRiskChoice] = useState('')
   const [repository, setRepository] = useState('')
   const [maxParallel, setMaxParallel] = useState('3')
-  const [requiredApprovals, setRequiredApprovals] = useState('')
   const [issueUrl, setIssueUrl] = useState('')
   const [releaseCommands, setReleaseCommands] = useState('')
   const [releaseEnvironment, setReleaseEnvironment] = useState('production')
@@ -120,7 +119,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   }
   const reviewerChannel = current?.team.find(member => member.role === 'reviewer')
   const advancedChanges = [
-    typeChoice !== '', riskChoice !== '', maxParallel !== '3', requiredApprovals.trim() !== '',
+    typeChoice !== '', riskChoice !== '', maxParallel !== '3',
     !verificationEnabled, verificationMode !== 'auto', minReviewerModels !== '1', reviewPasses !== 'auto',
     maxDiffLines !== '200', maxReviewDiffLines !== '400', mutationThreshold !== '80', requiredChecks.trim() !== '',
     maxContextFiles !== '6', maxContextChars !== '48000', sastBaseline.trim() !== '.dsh/sast-baseline.json',
@@ -156,7 +155,6 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
       ...(repository.trim() ? { repository: repository.trim() } : {}),
       ...(pinnedWakerIds.length ? { pinnedWakerIds } : {}),
       ...(staffing ? { staffing } : {}),
-      ...(requiredApprovals.trim() ? { requiredApprovals: Math.max(1, Math.min(3, Number(requiredApprovals) || 1)) } : {}),
       verification: { enforced: verificationEnabled, mode: verificationMode,
         minReviewerModels: boundedNumber(minReviewerModels, 1, 1, 4),
         ...(reviewPasses === 'auto' ? {} : { reviewPasses: (reviewPasses === '1' ? 1 : 2) as 1 | 2 }),
@@ -176,7 +174,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
       maxParallel: boundedNumber(maxParallel, 3, 1, 8) } })
     if (staffing?.source === 'model') notify(`项目经理模型 ${staffing.model} 选了 ${staffing.roles.length} 个岗位；已立项，未派人。`)
     else if (staffing) notify(`项目经理选岗未通过，已用规则名册兜底；原因已写进项目。`)
-    setRequirement(''); setTitle(''); setTypeChoice(''); setRiskChoice(''); setRepository(''); setMaxParallel('3'); setRequiredApprovals(''); setRequiredChecks(''); setPinnedWakerIds([]); setSelected(project.id)
+    setRequirement(''); setTitle(''); setTypeChoice(''); setRiskChoice(''); setRepository(''); setMaxParallel('3'); setRequiredChecks(''); setPinnedWakerIds([]); setSelected(project.id)
   })
   const createFromIssue = () => act(async () => {
     const project = await call('POST governance/projects/intake/github-issue', { body: { url: issueUrl.trim() } })
@@ -302,7 +300,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
           高级设置（可选）
           {advancedChanges ? ` · 已自定义 ${advancedChanges} 项` : ' · 当前全部使用推荐默认'}
         </summary>
-        <p className="dt-gov-muted">不改也能直接立项。这里只覆盖默认策略；高风险的安全岗、安全门和双人发布签字不会被关掉。</p>
+        <p className="dt-gov-muted">不改也能直接立项。这里只覆盖默认策略；高风险的安全岗、安全门和单人发布签字不会被关掉。</p>
 
         <fieldset className="dt-gov-project-advanced-group">
           <legend>识别与派工</legend>
@@ -320,9 +318,9 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
             <label className="dt-gov-advanced-field"><span>并行上限（默认 3）</span>
               <Input inputMode="numeric" value={maxParallel} onChange={event => setMaxParallel(event.target.value)} />
             </label>
-            <label className="dt-gov-advanced-field"><span>发布签字人数（留空按风险自动）</span>
-              <Input value={requiredApprovals} onChange={event => setRequiredApprovals(event.target.value)} />
-            </label>
+            <div className="dt-gov-advanced-field"><span>发布签字人数</span>
+              <small className="dt-gov-muted">固定 1 人</small>
+            </div>
           </div>
         </fieldset>
 
@@ -378,7 +376,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
               <Input value={maxReviewMinutes} onChange={event => setMaxReviewMinutes(event.target.value)} />
             </label>
             <label className="dt-gov-muted"><input type="checkbox" checked={allowRiskAcceptance}
-              onChange={event => setAllowRiskAcceptance(event.target.checked)} /> 允许高风险双人风险接受</label>
+              onChange={event => setAllowRiskAcceptance(event.target.checked)} /> 允许高风险风险接受</label>
           </div>
         </fieldset>
 
@@ -488,7 +486,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
         </div>
         {current.status === 'planned' && current.blockers.length === 0 && <div className="dt-gov-project-start-cue">
           <div><b>项目经理已编好队，尚未开工。</b>
-            <span>按需求选了 {current.team.length} 个岗位 · {current.workItems.length} 个任务 · {current.gates.length} 道门禁；确认后才派工，高风险的安全门和双人发布签字已经写进门禁。</span></div>
+            <span>按需求选了 {current.team.length} 个岗位 · {current.workItems.length} 个任务 · {current.gates.length} 道门禁；确认后才派工，高风险的安全门和单人发布签字已经写进门禁。</span></div>
           {current.repository
             ? <Button size="sm" disabled={busy} onClick={() => void start(current.id)}>确认开工</Button>
             : <span className="dt-gov-project-start-cue-blocked">还不能开工：没有执行仓库。先在“设置 → 执行”填 execution.repository，或重新立项时填仓库绝对路径。</span>}
@@ -601,7 +599,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
               onClick={() => postReviewComments(current.id, review.pass as 1 | 2)}>发到 PR</Button>}
           </p>)}
           {current.verification.riskAcceptance && <p className="dt-gov-fix">
-            风险接受 {current.verification.riskAcceptance.approvals?.length ?? 1}/2：{current.verification.riskAcceptance.actor} · {current.verification.riskAcceptance.reason}
+            风险接受 1/1：{current.verification.riskAcceptance.actor} · {current.verification.riskAcceptance.reason}
           </p>}
         </div> : <p className="dt-gov-muted">老项目没有验证状态；新建项目默认开启。模型只交 findings，门禁仍要工具证据 + 人签字。</p>}
         <div className="dt-gov-project-release-form">
@@ -611,9 +609,9 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
           <Button variant="outline" size="sm" disabled={busy || !reviewJson.trim()} onClick={() => recordReview(current.id)}>登记审查结果</Button>
         </div>
         {current.risk === 'high' && current.verification?.policy.allowRiskAcceptance
-          && (current.verification.riskAcceptance?.approvals?.length ?? 0) < 2
+          && !current.verification.riskAcceptance
           && <div className="dt-gov-project-release-form">
-            <Input value={riskReason} placeholder="高风险需两位不同的人分别接受：写原因 + 补偿措施（至少 10 字）"
+            <Input value={riskReason} placeholder="高风险可记录一次风险接受：写原因 + 补偿措施（至少 10 字）"
               onChange={event => setRiskReason(event.target.value)} />
             <Button variant="ghost" size="sm" disabled={busy || riskReason.trim().length < 10} onClick={() => acceptRisk(current.id)}>记录风险接受</Button>
           </div>}

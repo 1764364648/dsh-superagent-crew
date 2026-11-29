@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
-import { attachProjectPullRequest, backfillRoleSkills, checkedStaffingRoles, decideProjectGate, nextReadyItems, planProject, projectItemThreadKey, reopenProjectItem, saveProject, syncProjectGates, syncProjectStatus, PROJECT_ROLE_IDS, ROLE_LIBRARY, type ProjectRoleId } from '../src/app/projects.ts'
+import { attachProjectPullRequest, backfillProjectApprovals, backfillRoleSkills, checkedStaffingRoles, decideProjectGate, getProject, nextReadyItems, planProject, projectItemThreadKey, reopenProjectItem, saveProject, syncProjectGates, syncProjectStatus, PROJECT_ROLE_IDS, ROLE_LIBRARY, type ProjectRoleId } from '../src/app/projects.ts'
 import { listWakers } from '../src/app/wakers.ts'
 
 let directory: string
@@ -170,13 +170,11 @@ it('passes internal gates only after the matching item is done, and leaves high-
   expect(project.status).toBe('awaiting-owner')
   saveProject(store, project)
   const approved = decideProjectGate(store, project.id, 'release', 'approved', 'Admin', '生产发布审批：变更单 CHG-1，观察 30 分钟')
-  expect(approved.gates.find(gate => gate.id === 'release')?.status).toBe('awaiting-review')
-  const countersigned = decideProjectGate(store, project.id, 'release', 'approved', 'Owner-B', '复核回滚预案')
-  expect(countersigned.gates.find(gate => gate.id === 'release')?.status).toBe('passed')
-  expect(countersigned.status).toBe('awaiting-release')
-  countersigned.releaseRun = { at: '2026-11-28T12:00:00Z', actor: 'Admin', status: 'succeeded', commands: [], monitor: [] }
-  syncProjectStatus(countersigned)
-  expect(countersigned.status).toBe('completed')
+  expect(approved.gates.find(gate => gate.id === 'release')?.status).toBe('passed')
+  expect(approved.status).toBe('awaiting-release')
+  approved.releaseRun = { at: '2026-11-28T12:00:00Z', actor: 'Admin', status: 'succeeded', commands: [], monitor: [] }
+  syncProjectStatus(approved)
+  expect(approved.status).toBe('completed')
 })
 it('reopens a blocked review item, clears its old ticket, and returns the gate to pending', () => {
   const project = saveProject(store, planProject(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
@@ -245,13 +243,11 @@ it('gates a high-risk release on the real GitHub PR check rollup', () => {
   signGate(passed, 'qa')
   saveProject(store, passed)
   const approved = decideProjectGate(store, project.id, 'release', 'approved', 'Admin', '生产发布审批：变更单 CHG-1，观察 30 分钟')
-  expect(approved.gates.find(gate => gate.id === 'release')?.status).toBe('awaiting-review')
-  const second = decideProjectGate(store, project.id, 'release', 'approved', 'Owner-B', '复核变更单与回滚预案')
-  expect(second.gates.find(gate => gate.id === 'release')?.status).toBe('passed')
-  expect(second.status).toBe('awaiting-release')
-  second.releaseRun = { at: '2026-11-28T12:00:00Z', actor: 'Admin', status: 'succeeded', commands: [], monitor: [] }
-  syncProjectStatus(second)
-  expect(second.status).toBe('completed')
+  expect(approved.gates.find(gate => gate.id === 'release')?.status).toBe('passed')
+  expect(approved.status).toBe('awaiting-release')
+  approved.releaseRun = { at: '2026-11-28T12:00:00Z', actor: 'Admin', status: 'succeeded', commands: [], monitor: [] }
+  syncProjectStatus(approved)
+  expect(approved.status).toBe('completed')
 })
 
 it('runs ready DAG branches in parallel and forks review and QA after implementation', () => {
@@ -303,9 +299,22 @@ it('keeps multi-repository program membership on each planned project', () => {
   expect(second.repository).toBe('D:\\work\\pay-web')
 })
 
-it('requires two distinct approvers for a high-risk release and refuses one person signing twice', () => {
-  const project = saveProject(store, planProject(store, { requirement: '给登录加生物识别', type: 'security', risk: 'high' }, 'Admin'))
-  expect(project.requiredApprovals).toBe(2)
+it('normalizes a stored two-signer project release threshold to one signer', () => {
+  const project = saveProject(store, planProject(store, { requirement: '旧项目高风险发布门', type: 'feature', risk: 'high' }, 'Admin'))
+  project.requiredApprovals = 2
+  const release = project.gates.find(gate => gate.id === 'release')!
+  release.requiredApprovals = 2
+  saveProject(store, project)
+  expect(backfillProjectApprovals(store)).toBe(1)
+  const loaded = getProject(store, project.id)!
+  expect(loaded.requiredApprovals).toBe(1)
+  expect(loaded.gates.find(gate => gate.id === 'release')?.requiredApprovals).toBe(1)
+  expect(backfillProjectApprovals(store)).toBe(0)
+})
+
+it('passes a high-risk release with one named approver and refuses a second signature', () => {
+  const project = saveProject(store, planProject(store, { requirement: '给登录加生物识别', type: 'security', risk: 'high', requiredApprovals: 2 }, 'Admin'))
+  expect(project.requiredApprovals).toBe(1)
   for (const item of project.workItems) item.status = 'done'
   saveProject(store, project)
   const pullRequest = { provider: 'github' as const, repository: 'owner/repo', number: 10, url: 'https://github.com/owner/repo/pull/10',
@@ -313,12 +322,11 @@ it('requires two distinct approvers for a high-risk release and refuses one pers
   attachProjectPullRequest(store, project.id, pullRequest, 'Admin')
   syncProjectStatus(project)
   const first = decideProjectGate(store, project.id, 'release', 'approved', 'Admin', '安全扫描通过，可发')
-  expect(first.gates.find(gate => gate.id === 'release')?.status).toBe('awaiting-review')
-  expect(first.gates.find(gate => gate.id === 'release')?.approvals).toHaveLength(1)
-  expect(() => decideProjectGate(store, project.id, 'release', 'approved', 'Admin', '我再签一次')).toThrow('不能重复签字')
-  const second = decideProjectGate(store, project.id, 'release', 'approved', 'Owner-B', '复核通过')
-  expect(second.gates.find(gate => gate.id === 'release')?.status).toBe('passed')
-  expect(second.gates.find(gate => gate.id === 'release')?.approvals?.map(item => item.actor)).toEqual(['Admin', 'Owner-B'])
+  const release = first.gates.find(gate => gate.id === 'release')
+  expect(release?.status).toBe('passed')
+  expect(release?.requiredApprovals).toBe(1)
+  expect(release?.approvals).toHaveLength(1)
+  expect(() => decideProjectGate(store, project.id, 'release', 'approved', 'Owner-B', '再签一次')).toThrow('还不能判定')
 })
 
 it('accepts a model-selected lean roster and removes tasks for seats the model did not choose', () => {

@@ -31,7 +31,7 @@ Every new project gets `verification.policy`:
 | `required` | Deterministic evidence kinds the gate expects. The base list includes typecheck, build, unit, SAST, secret and dependency; medium risk adds integration, high risk adds mutation |
 | `mutationThreshold` | Default 80%. A mutation score below it blocks release even when tests are green |
 | `requireHumanSignoff` | The model never approves a gate; a named person records the verdict and evidence |
-| `allowRiskAcceptance` | A high-risk release may replace one of the two signers only when **two different people** each record a reasoned acceptance; one person cannot accept twice |
+| `allowRiskAcceptance` | A high-risk release may record one reasoned risk acceptance alongside its single named signer; the acceptance is an audit note, not a second signature |
 | `maxContextFiles` | Read-only repository files included with the diff; default 6, `0` keeps the packet diff-only |
 | `maxContextChars` | Hard character ceiling for the context portion; default 48000 |
 | `rules` | Team rules appended to the packet, optionally scoped by a path glob |
@@ -101,7 +101,7 @@ Only after every required pass, and only when each has `coverage: complete`, no 
 | Security | A high-risk project's `security-review` task is not done, or the independent security gate has no named evidence. It runs before implementation and is owned by the security role |
 | Code review | Missing pass, failed verdict, partial coverage, unresolved non-ignored major/critical finding, two passes with the same checklist, a configured but unrecorded token/time budget or an over-budget pass, a packet diff beyond the whole-packet cap, and in multi-model mode a missing/author-identical reviewer model or too few distinct reviewer models. Known non-issues and findings below the confidence floor are excluded |
 | QA | Missing, failed or below-threshold deterministic check (mutation excluded until release) |
-| Release | All code-review and QA blockers, mutation below threshold, and a high-risk release with fewer than two signers and fewer than two distinct risk acceptances |
+| Release | All code-review and QA blockers, mutation below threshold, and a high-risk release with no named human signer |
 
 The blockers are attached to each gate as `gate.blockers`, so the panel can show what is missing before a person tries to approve. The approve endpoint recomputes them and refuses with the same list.
 
@@ -134,4 +134,4 @@ These are outer-loop improvements. They do not replace the gate that this docume
 
 ## Tests
 
-`tests/project-verification.spec.ts` covers policy defaults, explicit-zero normalization, command classification, mutation parsing, diff chunking, packet contents with rules/context/known non-issues, the two-checklist requirement, failed/partial reviews, deterministic evidence, risk acceptance, the `auto` mode transition, same-model/author-identical rejection, the minimum distinct reviewer-model floor, glob matching, de-duplication, confidence and known-non-issue filtering, human triage, token/time budget blockers and the PR comment body/export. `tests/review-context.spec.ts` covers context priority, caps, skipped paths and refusal to read outside the worktree. `tests/projects.spec.ts` keeps the legacy `enforced: false` path and the existing multi-signer behavior. `tests/docs.spec.ts` checks that this module and test are listed in [007 Architecture](007-architecture.md).
+`tests/project-verification.spec.ts` covers policy defaults, explicit-zero normalization, command classification, mutation parsing, diff chunking, packet contents with rules/context/known non-issues, the two-checklist requirement, failed/partial reviews, deterministic evidence, risk acceptance, the `auto` mode transition, same-model/author-identical rejection, the minimum distinct reviewer-model floor, glob matching, de-duplication, confidence and known-non-issue filtering, human triage, token/time budget blockers and the PR comment body/export. `tests/review-context.spec.ts` covers context priority, caps, skipped paths and refusal to read outside the worktree. `tests/projects.spec.ts` keeps the legacy `enforced: false` path and the one-signer release behavior. `tests/docs.spec.ts` checks that this module and test are listed in [007 Architecture](007-architecture.md).

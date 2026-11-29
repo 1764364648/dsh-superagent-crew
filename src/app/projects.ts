@@ -84,9 +84,9 @@ export interface ProjectGate {
   evidence?: string
   decidedBy?: string
   decidedAt?: string
-  /** Distinct human approvals; high-risk releases require more than one person and the same actor cannot count twice. */
+  /** Named human approvals; one person is enough for every release and the same actor cannot sign twice. */
   approvals?: { actor: string; evidence: string; at: string }[]
-  /** How many distinct approvers this gate needs before it can pass; 1 for ordinary gates. */
+  /** How many distinct approvers this gate needs before it can pass; every gate uses one. */
   requiredApprovals?: number
   /** Machine-verifiable reasons this gate cannot pass yet; empty means the deterministic/review work is complete. */
   blockers?: string[]
@@ -142,7 +142,7 @@ export interface ProjectPlanInput {
   repository?: string
   /** Independent tasks that may run at once; clamped to 1..8. */
   maxParallel?: number
-  /** Distinct approvers for the release gate; defaults to 2 for high risk and 1 otherwise. */
+  /** Legacy input kept for schema compatibility; the release gate always uses one signer. */
   requiredApprovals?: number
   intake?: Project['intake']
   /** Optional multi-repository program: one project per repository, ordered or parallel. */
@@ -1321,7 +1321,7 @@ function gatesFor(project: Pick<Project, 'type' | 'risk' | 'workItems' | 'requir
       itemIds: ids('qa'), detail: '构建、回归和验收由 QA 独立判断，不接受开发者自证。', ownerApproval: false },
     { id: 'release', label: '发布门', status: 'pending', required: true, ownerRoles: ['release'],
       itemIds: ids('release'), detail: project.risk === 'high' ? '高风险项目：发布前需要负责人确认一次。' : '普通项目：发布检查通过即可，不逐 PR 找人批。',
-      ownerApproval: project.risk === 'high', requiredApprovals: Math.max(1, Math.min(3, project.requiredApprovals ?? (project.risk === 'high' ? 2 : 1))) },
+      ownerApproval: project.risk === 'high', requiredApprovals: 1 },
   ]
 }
 
@@ -1460,7 +1460,7 @@ export function planProject(store: Store, input: ProjectPlanInput, actor = 'Admi
     id, title: clean(input.title ?? '') || titleOf(requirement), requirement, type, risk: risk.risk,
     repository: clean(input.repository ?? ''), status: 'planned', dri: driMember?.profileName ?? '空缺',
     maxParallel: Math.max(1, Math.min(8, Math.round(input.maxParallel ?? 3))),
-    requiredApprovals: Math.max(1, Math.min(3, Math.round(input.requiredApprovals ?? (risk.risk === 'high' ? 2 : 1)))),
+    requiredApprovals: 1,
     ...(input.intake ? { intake: input.intake } : { intake: { source: 'manual' as const } }),
     ...(input.program ? { program: input.program } : {}),
     ...(pinnedIds.length ? { pinnedWakerIds: pinnedIds } : {}),
@@ -1521,6 +1521,25 @@ export function listProjects(store: Store): Project[] {
 export function getProject(store: Store, id: string): Project | undefined {
   const value = store.get<Project>(KV.projects.project(id))
   return value && typeof value === 'object' && 'workItems' in value ? value : undefined
+}
+
+/**
+ * Older projects may still carry a two-sign release threshold. The panel has no account binding, so every project
+ * release now uses one signer; rewrite the stored threshold once at startup instead of leaving an unreachable gate.
+ */
+export function backfillProjectApprovals(store: Store): number {
+  let changed = 0
+  for (const project of listProjects(store)) {
+    let dirty = false
+    if (project.requiredApprovals !== 1) { project.requiredApprovals = 1; dirty = true }
+    const release = project.gates.find(gate => gate.id === 'release')
+    if (release && release.requiredApprovals !== 1) { release.requiredApprovals = 1; dirty = true }
+    if (!dirty) continue
+    project.updatedAt = now()
+    store.set(KV.projects.project(project.id), project)
+    changed++
+  }
+  return changed
 }
 
 /** Fill a missing role with an existing enabled digital employee, then recompute ownership everywhere it is used. */
@@ -1742,7 +1761,7 @@ export function updateProjectVerification(store: Store, projectId: string, input
   return saveProject(store, project)
 }
 
-/** Explicit risk acceptance for a high-risk release when only one human is available. */
+/** Explicit risk acceptance for a high-risk release, recorded by the one human who owns the decision. */
 export function acceptProjectRisk(store: Store, projectId: string, reason: string, actor = 'Admin'): Project {
   const project = getProject(store, projectId)
   if (!project) throw new Error('项目不存在')
@@ -1750,28 +1769,20 @@ export function acceptProjectRisk(store: Store, projectId: string, reason: strin
   const policy = project.verification?.policy
   if (!policy?.enforced) throw new Error('项目没有启用强验证')
   if (!policy.allowRiskAcceptance) throw new Error('当前验证策略不允许风险接受')
-  if (project.verification?.riskAcceptance?.approvals?.length && project.verification.riskAcceptance.approvals.length >= 2) {
-    throw new Error('这个项目已经完成两位风险接受')
-  }
+  if (project.verification?.riskAcceptance) throw new Error('这个项目已经记录了风险接受')
   const cleanReason = reason.replace(/\s+/g, ' ').trim().slice(0, 600)
   if (cleanReason.length < 10) throw new Error('风险接受必须写明原因和补偿措施')
   const at = now()
-  const existing = project.verification?.riskAcceptance
-  const prior = existing?.approvals ?? (existing ? [{ actor: existing.actor, reason: existing.reason, at: existing.at }] : [])
-  if (prior.some(item => item.actor === actor)) throw new Error('风险接受必须由另一位不同的人确认')
-  const approvals = [...prior, { actor, reason: cleanReason, at }].slice(0, 2)
   project.verification = {
     ...(project.verification ?? initVerification(undefined, project.risk, project.type)),
-    riskAcceptance: { at: existing?.at ?? at, actor: existing?.actor ?? actor, reason: existing?.reason ?? cleanReason,
-      scope: 'release', approvals },
+    riskAcceptance: { at, actor, reason: cleanReason, scope: 'release',
+      approvals: [{ actor, reason: cleanReason, at }] },
   }
-  if (approvals.length >= 2) {
-    project.requiredApprovals = 1
-    const release = project.gates.find(gate => gate.id === 'release')
-    if (release) release.requiredApprovals = 1
-  }
+  project.requiredApprovals = 1
+  const release = project.gates.find(gate => gate.id === 'release')
+  if (release) release.requiredApprovals = 1
   project.events.push({ at, actor, action: 'risk-acceptance',
-    detail: `${approvals.length}/2 位风险接受：${cleanReason}` })
+    detail: `1/1 位风险接受：${cleanReason}` })
   syncProjectStatus(project)
   return saveProject(store, project)
 }

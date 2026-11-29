@@ -4,6 +4,21 @@ All notable changes are recorded here. Versions follow semantic versioning for t
 bundle; the role profile version is tracked separately because a role contract can change
 without changing the bundle's tool surface.
 
+## 0.3.2 — 2026-11-29
+
+### Changed
+
+- **Project high-risk release uses one signer** (`src/app/projects.ts`, `src/app/verification.ts`):
+  the default release threshold drops from two distinct approvers to one, and the separate
+  "two signers or two risk acceptances" blocker is removed because the gate's own one-person
+  count already enforces the decision. A risk acceptance is now a single reasoned audit note
+  recorded by the same owner; it never replaces the signature.
+- **Existing projects are normalized at startup** (`backfillProjectApprovals`): stored release
+  thresholds left at 2+ are rewritten to 1, so an old high-risk project cannot keep an
+  unreachable gate after the policy change.
+- The governance panel copy, project tests and architecture/panel/verification docs now
+  describe one named signer instead of a two-person quorum.
+
 ## 0.3.1 — 2026-11-29
 
 ### Changed
@@ -18,8 +33,6 @@ without changing the bundle's tool surface.
   expires instead of living forever.
 - **Live baseline regenerated** under the one-approver prompts: 84 calls, 0 errors, 21/21 roles,
   text 100 and tool trajectories 100.
-- The duplicate-signer guard remains for checkpoints that explicitly request two signatures,
-  such as the project high-risk release gate.
 
 ## 0.3.0 — 2026-11-29
 
