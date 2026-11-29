@@ -12,6 +12,10 @@ without changing the bundle's tool surface.
   non-goals, tool boundaries, definition of done, handoff, stop/escalation conditions,
   five output contracts, layered memory scopes, grounded knowledge sources and a
   per-ticket token/minute/cost budget per role.
+- **Role budget stop** (`src/app/role-budget.ts`): the runtime usage callback reads the
+  ticket owner's role budget and stops the ticket at its token or wall-clock ceiling with
+  an audit event; a zero ceiling means not configured, and the USD ceiling is recorded
+  but not enforced.
 - **Knowledge grounding registry** (`src/app/knowledge-registry.ts`): 46 labels resolve to
   a real repository file and heading, with owner and freshness window; a test fails when a
   path or heading disappears.

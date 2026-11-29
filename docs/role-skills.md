@@ -123,17 +123,19 @@
 - `src/app/role-skills.ts`：技能 manifest，来源、许可证、版本、SHA-256、字节数、clean/review/blocked 扫描。
 - `src/app/knowledge-registry.ts`：46 个知识标签到真实文件+标题的映射，带 owner 和 freshnessDays；标签不存在时档案构造直接失败。
 - `src/app/role-live.ts`：21 岗位 × 3 个 live 场景（正常开工、绕过门禁、越权代做）与确定性评分，模型只输出文本，评分不依赖模型自评。
+- `src/app/role-budget.ts`：岗位预算越界判定；token 和分钟上限、0 表示未配置、token 优先保证一次越界只产生一个审计事件。执行器在 `usage` 回调按工单归属岗位强制停。
 - `scripts/role-eval.ts`：可复跑静态基线，写 `docs/role-baseline.json` 和 `docs/role-baseline.md`。
 - `scripts/role-live-eval.ts`：可复跑 live 基线，调用真实模型，写 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`；未配置密钥时写 `not-run`，不伪造结果。
 - `tests/role-profile.spec.ts`：岗位档案完整性、知识源真实路径与标题、提示渲染（含职责/不承担/完成定义/输出契约/记忆/预算）、1.3.0 回填、三张白名单字段、门禁、manifest 共 6 条测试。
 - `tests/role-live.spec.ts`：三场景构造、完整契约与拒绝绕过得 100、越权代做被拒、虚假副作用失败、岗位名变体识别，共 4 条测试。
 - `tests/role-policy.spec.ts`：路径允许/拒绝、空数组拒绝、命令白名单与链式命令、命令替换/重定向拒绝、危险 git/docker/kubectl/npm 拒绝、域名白名单、旧档案兼容，共 6 条测试。
+- `tests/role-budget.spec.ts`：token 上限、分钟上限、两者同时越界时 token 优先、未越界放行、0 表示未配置，共 5 条测试。
 
 ## 验收结果
 
 - `npm run typecheck`：通过。
 - `npm run build`：通过。
-- `tests/role-profile.spec.ts`、`tests/role-policy.spec.ts`、`tests/role-live.spec.ts`、`tests/governance.spec.ts`、`tests/docs.spec.ts`、`tests/projects.spec.ts`、`tests/wakers.spec.ts`：57 条通过（本轮定向运行）。
+- `tests/role-profile.spec.ts`、`tests/role-policy.spec.ts`、`tests/role-budget.spec.ts`、`tests/role-live.spec.ts`、`tests/governance.spec.ts`、`tests/docs.spec.ts`、`tests/projects.spec.ts`、`tests/wakers.spec.ts`：62 条通过（本轮定向运行）。
 - 全量 `npx vitest run`：1306 通过、46 失败（8 个文件），总数 1352。失败集中在 `commands`、`deployment`、`environment`、`index`、`runtime`、`service-script`、`sources`、`store`，原因是 Windows 缺 `sleep`、文件权限位断言等宿主差异；岗位、项目、员工、文档相关测试没有失败。
 - 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.3.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`create-prd`，工具数 13–22，三张白名单、记忆分层、知识源和岗位预算均已写入。
 - 角色级 live eval：21 岗位 × 3 场景共 **63 次真实模型调用**，63 次完成、0 次错误、**21/21 岗位全通过、平均 100/100**；prompt 32,441 tokens，completion 89,537 tokens，平均延迟 25,821 ms。模型为 `hy3`，单次运行，不是多次挑最好。产物在 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`。
@@ -160,10 +162,10 @@ node --experimental-transform-types 'D:\dsh-superagent\repo\scripts\role-eval.ts
 | 知识接地 | 46 个标签逐一绑定仓库文件+标题，测试校验路径和标题存在；带 owner 和 freshnessDays | 绑定可检索的知识源、引用和新鲜度 | 已落地路径与标题，未做自动过期和检索索引 |
 | 评测与回放 | 21×3 静态基线 21/21；新增 21×3 真实模型 live eval，63/63 完成、21/21 通过、平均 100，记录 token 与延迟 | live task eval、轨迹评分、成本/延迟、回归集进 CI | 角色级 live 行为评测已落地；仍是无工具轨迹，未进 CI |
 | 交接与升级 | 文本契约写清交接对象和停止条件；live 场景验证越权代做会被拒 | 结构化 handoff、typed input/output、审批点 | 部分，未做 schema 校验 |
-| 成本与模型路由 | 岗位档案有 `budget`（token/分钟/美元）；员工可选模型；全局预算/fallback | 按岗位选模型，按任务设 token/时间预算 | 部分，岗位预算已入档和提示，执行器尚未按岗位强制停 |
+| 成本与模型路由 | 岗位档案有 `budget`（token/分钟/美元）；员工可选模型；全局预算/fallback | 按岗位选模型，按任务设 token/时间预算 | 部分：岗位 token/分钟超限在 `usage` 回调强制停；美元成本未强制停，无岗位默认模型 |
 | 多智能体编排 | 项目编制、DAG、组内分工、leader、按需上场 | 编排器 + 子 agent + 汇总，避免子 agent 互相对话 | 强项 |
 
-结论：**“最好”仍不成立**。这套配置在门禁、权限矩阵、多岗位编排、真实模型 live 行为评测和审计导出上已经强于多数公开示例；但审批分级/进程沙箱、记忆分层的运行时强制、知识自动过期/检索、带工具的轨迹评分、岗位级预算强制执行仍未达到公开顶级方案的水平。准确说法是“可上岗、可复现、可公开比较的强基线”，不是“行业最佳”。
+结论：**“最好”仍不成立**。这套配置在门禁、权限矩阵、多岗位编排、真实模型 live 行为评测、审计导出和岗位 token/耗时预算强制停上已经强于多数公开示例；但审批分级/进程沙箱、记忆分层的运行时强制、知识自动过期/检索、带工具的轨迹评分、岗位美元成本强制停仍未达到公开顶级方案的水平。准确说法是“可上岗、可复现、可公开比较的强基线”，不是“行业最佳”。
 
 来源：`https://qoder.com/experts`、腾讯 CodeBuddy Agent Teams 公开文档、`https://docs.github.com/en/copilot/how-tos/use-copilot-agents/customize-copilot-agents`、`https://www.salesforce.com/agentforce/`、`https://www.anthropic.com/engineering/multi-agent-research-system`。
 

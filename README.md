@@ -47,10 +47,12 @@ DAG runs with independent review and QA branches.
 The honest comparison is in [docs/industry-benchmark.md](docs/industry-benchmark.md):
 this is a **strong, runnable baseline**, not "industry best". Gaps that remain are listed
 there and repeated in [docs/role-skills.md](docs/role-skills.md): no OS-level process
-sandbox, memory scopes and budgets are carried in the profile but not yet enforced by the
-runtime, knowledge sources have paths and freshness metadata but no automatic expiry or
-retrieval index, and the live eval scores text behaviour rather than tool-using
-trajectories. No result here is fabricated: the live report is one run, warts included.
+sandbox, memory scopes are carried in the profile and prompt but not enforced by the
+runtime, token and wall-clock budgets stop a ticket at the usage callback while the USD
+cost ceiling is recorded but not enforced, knowledge sources have paths and freshness
+metadata but no automatic expiry or retrieval index, and the live eval scores text
+behaviour rather than tool-using trajectories. No result here is fabricated: the live
+report is one run, warts included.
 
 ## Quick start
 
