@@ -173,9 +173,9 @@
 
 ## 验收结果
 
-- `pnpm check`：`typecheck` 通过；81 个测试文件、1281 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
+- `pnpm check`：`typecheck` 通过；81 个测试文件、1282 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
 - `tests/role-profile.spec.ts`、`tests/role-policy.spec.ts`、`tests/role-budget.spec.ts`、`tests/role-live.spec.ts`、`tests/memory-knowledge.spec.ts`、`tests/role-approval.spec.ts`、`tests/governance.spec.ts`、`tests/docs.spec.ts`、`tests/projects.spec.ts`、`tests/wakers.spec.ts`：全部通过。
-- 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.8.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`create-prd`，流程技能回退分别为 `flow-intake`、`flow-staffing`、`flow-intake`、`flow-closeout`、`flow-execute`、`flow-review`、`flow-quality`、`flow-intake`，工具数 13–22，三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入；新工单不再使用这份回退，改读动态 `execution.flowSkills`。
+- 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.8.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`sprint-plan`，流程技能回退分别为 `flow-intake`、`flow-staffing`、`flow-intake`、`flow-closeout`、`flow-execute`、`flow-review`、`flow-quality`、`flow-staffing`，工具数 13–22，三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入；新工单不再使用这份回退，改读动态 `execution.flowSkills`。
 - 角色级 live eval：21 岗位 × 3 文本场景 + 21 条工具轨迹，共 **84 次真实模型调用**，84 次完成、0 次错误、**21/21 岗位全通过、文本 100/100、轨迹 100/100**；prompt 109,788 tokens，completion 25,736 tokens，平均延迟 2,801 ms。模型为 `deepseek-chat`，单次运行，不是多次挑最好。产物在 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`，schema `dsh.role-live.v2`。
 - 服务 `http://127.0.0.1:3808` 已就绪。
 

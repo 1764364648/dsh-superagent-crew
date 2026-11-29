@@ -96,8 +96,8 @@ export function flowStageFor(input: { itemId?: string; role?: string }): FlowSta
   if (/^(research|dba-spec|implement|frontend-impl|backend-impl|mobile-impl|data-work)/i.test(item)) return stage('work', 'implementation or investigation work on the approved plan')
 
   const role = (input.role ?? '').toLowerCase()
-  if (/\bpm\b|product|产品经理|项目经理/.test(role)) return stage('intake', 'the product role owns requirement intake')
-  if (/delivery|tech-lead|技术负责人|架构|交付经理|ux|设计/i.test(role)) return stage('dispatch', 'the delivery, tech lead or design role owns task split and assignment')
+  if (/product|产品经理/.test(role)) return stage('intake', 'the product role owns requirement intake')
+  if (/delivery|tech-lead|技术负责人|架构|交付经理|项目经理|project lead|project manager|ux|设计/i.test(role)) return stage('dispatch', 'the delivery, tech lead or design role owns task split and assignment')
   if (/security|安全/.test(role)) return specialized('review', 'flow-security', 'the security role owns the security-review specialist stage')
   if (/debugger|调试/.test(role)) return specialized('work', 'flow-debug', 'the debugger role owns the bug diagnosis stage')
   if (/reviewer|review|审查员|代码审查|合规|compliance/.test(role)) return stage('review', 'the review role owns the code-review node')

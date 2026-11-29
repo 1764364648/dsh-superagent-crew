@@ -99,6 +99,8 @@ it('falls back to what an ad-hoc ticket role actually does', () => {
   expect(flowStageFor({ role: 'reviewer' })).toMatchObject({ node: 'review', skills: ['flow-review'] })
   expect(flowStageFor({ role: 'LogLens 质量与构建工程师（QA / Build）' })).toMatchObject({ node: 'quality', skills: ['flow-quality'] })
   expect(flowStageFor({ role: 'LogLens 产品经理' })).toMatchObject({ node: 'intake', skills: ['flow-intake'] })
+  expect(flowStageFor({ role: 'LogLens 项目经理（Project Lead / PM）' })).toMatchObject({ node: 'dispatch', skills: ['flow-staffing'] })
+  expect(flowStageFor({ role: '项目经理' })).toMatchObject({ node: 'dispatch', skills: ['flow-staffing'] })
   expect(flowStageFor({ role: 'implementer' })).toMatchObject({ node: 'work', skills: ['flow-execute'] })
 })
 

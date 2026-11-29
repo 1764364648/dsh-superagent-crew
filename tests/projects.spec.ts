@@ -370,3 +370,10 @@ it('does not put an orphan task into the DAG when a high-risk roster omits an op
   expect(project.workItems.find(item => item.id === 'threat-model')).toMatchObject({ flowNode: 'work', flowSkill: 'flow-security' })
   expect(project.workItems.find(item => item.id === 'review')?.dependsOn).toEqual(['implement'])
 })
+
+it('keeps the project manager on the delivery profile, not the product profile', () => {
+  expect(ROLE_LIBRARY.pm.terms).not.toContain('项目经理')
+  expect(ROLE_LIBRARY.delivery.terms).toContain('项目经理')
+  expect(ROLE_LIBRARY.delivery.profile.gateSkills).toEqual(['sprint-plan'])
+  expect(ROLE_LIBRARY.delivery.profile.flowSkills).toEqual(['flow-staffing'])
+})

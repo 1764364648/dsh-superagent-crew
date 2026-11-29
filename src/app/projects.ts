@@ -360,13 +360,13 @@ const ROLE_DEFINITIONS: Record<ProjectRoleId, Omit<RoleDefinition, 'skills' | 'p
   pm: {
     name: '产品经理',
     charter: '把原始需求变成目标、非目标、用户场景和可验收标准；不替技术负责人做技术方案，也不写实现代码。',
-    terms: ['产品经理', '产品负责人', 'product manager', 'po', '项目经理', '需求分析'],
+    terms: ['产品经理', '产品负责人', 'product manager', 'po', '需求分析'],
     avoid: ['代码审查', '发布工程师', '质量与构建', '技术负责人', '安卓实现', 'ui/ux', '交付经理'],
   },
   delivery: {
     name: '交付经理',
     charter: '把项目变成里程碑、依赖、风险和同步节奏，盯住阻塞与交付承诺；不替产品定需求，也不替技术定架构。',
-    terms: ['交付经理', 'delivery manager', 'chief of staff', '交付', '里程碑', '项目协调', 'stakeholder'],
+    terms: ['交付经理', 'delivery manager', 'chief of staff', '交付', '里程碑', '项目协调', 'stakeholder', '项目经理', 'project lead', 'project manager'],
     avoid: ['产品经理', '技术负责人', '代码审查', '质量与构建', '发布工程师', '安卓实现', 'ui/ux'],
   },
   research: {

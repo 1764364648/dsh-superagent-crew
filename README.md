@@ -141,7 +141,7 @@ writes `status: not-run` and exits non-zero; it does not invent a pass.
 ### Test locally
 
 ```powershell
-pnpm check   # typecheck, 1281 tests, build
+pnpm check   # typecheck, 1282 tests, build
 ```
 
 On Windows the runner skips 11 cases and four suites that start POSIX `sh`/`sleep`/`ps`,
