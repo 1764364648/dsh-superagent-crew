@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { roleBudgetBreach } from '../src/app/role-budget.ts'
 
-const budget = { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 }
+const budget = { maxTokens: 60_000, maxMinutes: 120, maxCostCny: 10.8 }
 
 describe('role budget breach', () => {
   it('stops a ticket at its token ceiling', () => {
@@ -19,12 +19,12 @@ describe('role budget breach', () => {
   })
 
   it('allows a ticket below every ceiling', () => {
-    expect(roleBudgetBreach(budget, { totalTokens: 59_999, elapsedMinutes: 119, costUsd: 1.49 })).toBeUndefined()
+    expect(roleBudgetBreach(budget, { totalTokens: 59_999, elapsedMinutes: 119, costCny: 10.79 })).toBeUndefined()
   })
 
   it('stops a ticket at its cost ceiling', () => {
-    expect(roleBudgetBreach(budget, { totalTokens: 5_000, elapsedMinutes: 10, costUsd: 1.51 }))
-      .toEqual({ metric: 'cost', used: 1.51, limit: 1.5 })
+    expect(roleBudgetBreach(budget, { totalTokens: 5_000, elapsedMinutes: 10, costCny: 10.81 }))
+      .toEqual({ metric: 'cost', used: 10.81, limit: 10.8 })
   })
 
   it('does not enforce cost when the ticket has no price estimate', () => {
@@ -32,7 +32,7 @@ describe('role budget breach', () => {
   })
 
   it('treats a zero ceiling as not configured', () => {
-    expect(roleBudgetBreach({ maxTokens: 0, maxMinutes: 0, maxCostUsd: 0 },
+    expect(roleBudgetBreach({ maxTokens: 0, maxMinutes: 0, maxCostCny: 0 },
       { totalTokens: 1_000_000, elapsedMinutes: 1_000 })).toBeUndefined()
   })
 })

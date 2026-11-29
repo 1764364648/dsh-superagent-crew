@@ -8,7 +8,7 @@ import type { ProjectPlanInput, ProjectStaffing } from '../app/projects.ts'
 
 const at = (value: string | undefined): string => value ? new Date(value).toLocaleString() : '—'
 const count = (value: number): string => value.toLocaleString()
-const usd = (value: number): string => `$${value.toFixed(2)}`
+const cny = (value: number): string => `¥${value.toFixed(2)}`
 const minutes = (value: number | null): string => value === null ? '—' : `${value.toFixed(1)}m`
 const percent = (value: number, limit: number): string => limit > 0 ? `${Math.min(100, Math.round(value / limit * 100))}%` : '—'
 
@@ -483,7 +483,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
           <div className="dt-gov-kpi"><b>{current.dri}</b><span>DRI</span><em>技术交付负责人</em></div>
           <div className="dt-gov-kpi"><b>{current.team.length}</b><span>岗位</span><em>{current.team.filter(member => !member.missing).length} 已到位</em></div>
           <div className="dt-gov-kpi"><b>{current.workItems.filter(item => item.status === 'done').length}/{current.workItems.length}</b><span>任务</span><em>并行上限 {current.maxParallel ?? 3}</em></div>
-          <div className="dt-gov-kpi"><b>{current.metrics ? `$${current.metrics.cost.toFixed(2)}` : '—'}</b><span>项目成本</span>
+          <div className="dt-gov-kpi"><b>{current.metrics ? `¥${current.metrics.cost.toFixed(2)}` : '—'}</b><span>项目成本</span>
             <em>{current.metrics ? `${current.metrics.tokens.toLocaleString()} tokens · ${current.metrics.durationMinutes} 分钟` : '暂无消耗'}</em></div>
         </div>
         {current.status === 'planned' && current.blockers.length === 0 && <div className="dt-gov-project-start-cue">
@@ -758,10 +758,10 @@ function Budget({ data }: { data: GovernanceView }) {
     <div className="dt-gov-kpis">
       <div className="dt-gov-kpi"><b>{count(usage.totalTokens)}</b><span>{t('governance.monthTokens')}</span>
         <em>{percent(usage.totalTokens, data.usage.monthLimit)} / {count(data.usage.monthLimit)}</em></div>
-      <div className="dt-gov-kpi"><b>{usd(cost)}</b><span>{t('governance.cost')}</span>
+      <div className="dt-gov-kpi"><b>{cny(cost)}</b><span>{t('governance.cost')}</span>
         <em>{t('governance.ticketLimit')} {count(data.usage.ticketLimit)}</em></div>
-      <div className="dt-gov-kpi"><b>{count(usage.inputTokens)}</b><span>Input</span><em>{usd(data.usage.inputPrice)} / M</em></div>
-      <div className="dt-gov-kpi"><b>{count(usage.outputTokens)}</b><span>Output</span><em>{usd(data.usage.outputPrice)} / M</em></div>
+      <div className="dt-gov-kpi"><b>{count(usage.inputTokens)}</b><span>{t('governance.inputTokens')}</span><em>{cny(data.usage.inputPrice)} / M</em></div>
+      <div className="dt-gov-kpi"><b>{count(usage.outputTokens)}</b><span>{t('governance.outputTokens')}</span><em>{cny(data.usage.outputPrice)} / M</em></div>
     </div>
     <p className="dt-hint">{t('governance.tokensEstimate')}</p>
   </Section>
@@ -865,15 +865,15 @@ function Scores({ data }: { data: GovernanceView }) {
         <td>{row.assigned}</td><td>{row.completed}</td><td>{row.failed}</td><td>{row.dropped}</td><td>{row.stopped}</td>
         <td>{row.rework} <span className="dt-gov-muted">({row.reworkRate}%)</span></td><td>{row.firstPass}</td>
         <td>{row.reviewPass} <span className="dt-gov-muted">({row.reviewPassRate}%)</span></td>
-        <td>{count(row.tokens)}</td><td>{usd(row.cost)}</td><td>{row.successRate}%</td><td>{row.costPerSuccess === null ? '—' : usd(row.costPerSuccess)}</td>
+        <td>{count(row.tokens)}</td><td>{cny(row.cost)}</td><td>{row.successRate}%</td><td>{row.costPerSuccess === null ? '—' : cny(row.costPerSuccess)}</td>
         <td>{minutes(row.averageMinutes)}</td>
       </tr>)}</tbody>
     </table>}
     <div className="dt-gov-totals">{t('governance.assigned')} {data.scores.totals.assigned} · {t('governance.completed')} {data.scores.totals.completed} ·
       {' '}失败 {data.scores.totals.failed} · 丢弃 {data.scores.totals.dropped} · 停止 {data.scores.totals.stopped} ·
       {' '}返工 {data.scores.totals.rework} · 成功率 {data.scores.totals.successRate}% ·
-      {' '}{t('governance.tokens')} {count(data.scores.totals.tokens)} · {t('governance.cost')} {usd(data.scores.totals.cost)} ·
-      {' '}单次成功成本 {data.scores.totals.costPerSuccess === null ? '—' : usd(data.scores.totals.costPerSuccess)}</div>
+      {' '}{t('governance.tokens')} {count(data.scores.totals.tokens)} · {t('governance.cost')} {cny(data.scores.totals.cost)} ·
+      {' '}单次成功成本 {data.scores.totals.costPerSuccess === null ? '—' : cny(data.scores.totals.costPerSuccess)}</div>
   </Section>
 }
 
@@ -911,7 +911,7 @@ function Attempts({ data, open, check, merge, revert, evalFrom }: { data: Govern
           <tbody>{ticket.attempts.map(attempt => <tr key={attempt.id}>
             <td>#{attempt.index}</td><td>{attempt.state}</td>
             <td>{attempt.durationMs === null ? '—' : `${Math.round(attempt.durationMs / 60_000)}m`}</td>
-            <td>{count(attempt.tokens)}<br /><span className="dt-gov-muted">{usd(attempt.cost)}</span></td>
+            <td>{count(attempt.tokens)}<br /><span className="dt-gov-muted">{cny(attempt.cost)}</span></td>
             <td>{attempt.report ? <>{attempt.report.state}<br /><span className="dt-gov-muted">{attempt.report.summary.slice(0, 140)}</span></> : '—'}</td>
             <td>{attempt.diff ? <>
               <strong>{attempt.diff.files} files</strong>{attempt.diff.truncated ? ' (truncated)' : ''}

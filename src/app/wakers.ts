@@ -70,8 +70,14 @@ const RoleMemoryScopesSchema = z.object({
   working: RoleMemoryScopeSchema, episodic: RoleMemoryScopeSchema, semantic: RoleMemoryScopeSchema,
 }).strict()
 const RoleBudgetSchema = z.object({
-  maxTokens: z.number().int().positive(), maxMinutes: z.number().int().positive(), maxCostUsd: z.number().positive(),
-}).strict()
+  maxTokens: z.number().int().positive(), maxMinutes: z.number().int().positive(),
+  maxCostCny: z.number().positive().optional(), maxCostUsd: z.number().positive().optional(),
+}).strict().transform(({ maxTokens, maxMinutes, maxCostCny, maxCostUsd }) => ({
+  maxTokens, maxMinutes,
+  // Legacy profiles stored a USD ceiling; convert at the documented planning rate once,
+  // so a 1.3.0 profile never reaches the runtime with the old unit.
+  maxCostCny: maxCostCny ?? Math.round((maxCostUsd ?? 0) * 7.2 * 100) / 100,
+}))
 const KnowledgeSourceSchema = z.object({
   path: z.string().trim().min(1).max(260), section: z.string().trim().min(1).max(120),
   owner: z.enum(['docs', 'security', 'repo', 'release']), freshnessDays: z.number().int().positive(),
@@ -146,11 +152,21 @@ export const teammateName = (waker: Pick<Waker, 'id'>): string => `w-${waker.id.
 const cleanText = (value: string): string => value.replace(/\s+/g, ' ').trim()
 const now = (): string => new Date().toISOString()
 
+/** Convert a stored 1.3.0 USD budget to CNY on read; stored rows are not re-parsed by Zod. */
+const withCnyBudget = (waker: Waker): Waker => {
+  const budget = waker.roleProfile?.budget as { maxTokens?: number; maxMinutes?: number; maxCostCny?: number; maxCostUsd?: number } | undefined
+  if (!budget || budget.maxCostCny !== undefined || budget.maxCostUsd === undefined) return waker
+  return { ...waker, roleProfile: { ...waker.roleProfile!, budget: {
+    maxTokens: budget.maxTokens!, maxMinutes: budget.maxMinutes!,
+    maxCostCny: Math.round(budget.maxCostUsd * 7.2 * 100) / 100,
+  } } }
+}
+
 /** All stored Wakers, newest first. */
 export function listWakers(store: Pick<Store, 'keys' | 'get'>): Waker[] {
   return store.keys(KV.workers.waker.prefix).flatMap(key => {
     const value = store.get<unknown>(key as never)
-    return isWaker(value) ? [value] : []
+    return isWaker(value) ? [withCnyBudget(value)] : []
   }).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 /** All stored groups, newest first. */
@@ -281,7 +297,7 @@ export function profilePrompt(profile: Profile): string {
     roleProfile?.knowledge.length && `Knowledge to consult: ${roleProfile.knowledge.join(', ')}.`,
     roleProfile && `Grounded sources: ${Object.entries(roleProfile.knowledgeSources).map(([label, source]) => `${label} → ${source.path}#${source.section}`).join('; ')}. Cite the path when you use one; if a source cannot be opened, stop and report.`,
     roleProfile && `Memory scopes: working ${roleProfile.memoryScopes.working.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.working.write ? 'write' : 'no-write'} ${roleProfile.memoryScopes.working.ttlHours ?? 0}h; episodic ${roleProfile.memoryScopes.episodic.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.episodic.write ? 'write' : 'no-write'} ${roleProfile.memoryScopes.episodic.ttlDays ?? 0}d; semantic ${roleProfile.memoryScopes.semantic.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.semantic.write ? 'write' : 'no-write'}${roleProfile.memoryScopes.semantic.requiresSource ? ' with a cited source' : ''}. Never turn a temporary inference into long-term memory.`,
-    roleProfile && `Ticket budget: ${roleProfile.budget.maxTokens} tokens, ${roleProfile.budget.maxMinutes} minutes, $${roleProfile.budget.maxCostUsd}. Close out before the limit and hand over unfinished work.`,
+    roleProfile && `Ticket budget: ${roleProfile.budget.maxTokens} tokens, ${roleProfile.budget.maxMinutes} minutes, ¥${roleProfile.budget.maxCostCny}. Close out before the limit and hand over unfinished work.`,
     roleProfile?.evals.length && `Certification evals for this role: ${roleProfile.evals.join(', ')}.`,
     profile.skills.length && `Skills this role must load before planning: ${profile.skills.join(', ')}. Call the skill tool for each one, use its workflow, and say which skills you actually loaded; never claim a skill you did not load.`,
     scope.length && `${profile.kind === 'group' ? 'Lead tool scope' : 'Tool scope'}: ${scope.join(', ')}.`,

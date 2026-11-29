@@ -1,4 +1,4 @@
-﻿# dsh-superagent
+# dsh-superagent
 
 A proactive coding agent for one repository, packaged as a bundle for
 [DeepSeek Harness](https://www.deepseek.com/en/harness/). It listens to GitHub and,
@@ -19,7 +19,7 @@ DAG runs with independent review and QA branches.
 - **21 role profiles** in `src/app/projects.ts`, each with responsibilities, non-goals,
   tool boundaries, definition of done, handoff, stop/escalation rules, five output
   contracts, layered memory scopes, grounded knowledge sources and a per-ticket budget.
-  Version `1.3.0`.
+  Version `1.4.0`.
 - **Role-level tool policy** in `src/app/role-policy.ts`: path globs for `write`/`edit`,
   program allowlists and dangerous-subcommand checks for shell, hostname allowlists for
   `web_fetch`. An empty list means deny, not "unset".
@@ -47,11 +47,13 @@ DAG runs with independent review and QA branches.
 The honest comparison is in [docs/industry-benchmark.md](docs/industry-benchmark.md):
 this is a **strong, runnable baseline**, not "industry best". Gaps that remain are listed
 there and repeated in [docs/role-skills.md](docs/role-skills.md): memory scopes are carried
-in the profile and prompt but not enforced by the runtime, token, wall-clock and USD budgets
-stop a ticket at the usage callback, knowledge sources have paths and freshness metadata but
-no automatic expiry or retrieval index, and the live eval scores text behaviour rather than
-tool-using trajectories. Approval tiers exist as a global policy (`allow` / `deny` /
-`approval` with one-shot, quorum and expiry); per-role approval thresholds are not configurable yet.
+in the profile and prompt but not enforced by the runtime, the per-role token, wall-clock
+and CNY budgets stop a ticket at the usage callback, knowledge sources have paths and
+freshness metadata but no automatic expiry or retrieval index, and the live eval scores
+text behaviour rather than tool-using trajectories. Prices are entered directly in CNY per
+million tokens; the runtime does no USD conversion. Approval tiers exist as a global policy
+(`allow` / `deny` / `approval` with one-shot, quorum and expiry); per-role approval
+thresholds are not configurable yet.
 Process isolation is now real: worker Sessions are set to the DSH host's
 `workspace-write` preset, so the mounted `windows-acl` / Landlock / Seatbelt backend
 confines shell and file writes to that worker's workspace. See

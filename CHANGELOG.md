@@ -1,4 +1,4 @@
-﻿# Changelog
+# Changelog
 
 All notable changes are recorded here. Versions follow semantic versioning for the
 bundle; the role profile version is tracked separately because a role contract can change
@@ -8,12 +8,12 @@ without changing the bundle's tool surface.
 
 ### Added
 
-- **21 role profiles** (`RoleProfile 1.3.0`) for project staffing: responsibilities,
+- **21 role profiles** (`RoleProfile 1.4.0`) for project staffing: responsibilities,
   non-goals, tool boundaries, definition of done, handoff, stop/escalation conditions,
   five output contracts, layered memory scopes, grounded knowledge sources and a
   per-ticket token/minute/cost budget per role.
 - **Role budget stop** (`src/app/role-budget.ts`): the runtime usage callback reads the
-  ticket owner's role budget and stops the ticket at its token, wall-clock or USD ceiling
+  ticket owner's role budget and stops the ticket at its token, wall-clock or CNY ceiling
   with an audit event; a zero ceiling means not configured. Cost is estimated from the
   input/output/cache counters and the configured per-million prices.
 - **Knowledge grounding registry** (`src/app/knowledge-registry.ts`): 46 labels resolve to

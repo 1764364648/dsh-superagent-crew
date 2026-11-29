@@ -9,7 +9,7 @@ export interface RoleBudgetUsage {
   totalTokens: number
   elapsedMinutes: number
   /** Estimated spend for the ticket, computed from token counts and configured prices. */
-  costUsd?: number
+  costCny?: number
 }
 
 export interface RoleBudgetBreach {
@@ -26,8 +26,8 @@ export function roleBudgetBreach(budget: RoleBudget, usage: RoleBudgetUsage): Ro
   if (budget.maxMinutes > 0 && usage.elapsedMinutes >= budget.maxMinutes) {
     return { metric: 'minutes', used: Math.round(usage.elapsedMinutes), limit: budget.maxMinutes }
   }
-  if (budget.maxCostUsd > 0 && usage.costUsd !== undefined && usage.costUsd >= budget.maxCostUsd) {
-    return { metric: 'cost', used: usage.costUsd, limit: budget.maxCostUsd }
+  if (budget.maxCostCny > 0 && usage.costCny !== undefined && usage.costCny >= budget.maxCostCny) {
+    return { metric: 'cost', used: usage.costCny, limit: budget.maxCostCny }
   }
   return undefined
 }

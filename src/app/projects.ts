@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Project intake and staffing for the software-company mode.
  *
  * A Project is a requirement with a chosen team, a DRI, a task DAG, and the gates a delivery must pass. The planner is
@@ -270,7 +270,7 @@ export interface RoleMemoryScopes {
 export interface RoleBudget {
   maxTokens: number
   maxMinutes: number
-  maxCostUsd: number
+  maxCostCny: number
 }
 
 export interface RoleDefinition {
@@ -622,27 +622,27 @@ const ROLE_POLICY: Record<ProjectRoleId, { allowPaths: string[]; allowCommands: 
 
 /** Per-ticket envelope by role: a lead can spend more than a documentarian, but no role is unbounded. */
 const ROLE_BUDGET: Record<ProjectRoleId, RoleBudget> = {
-  pm: { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
-  delivery: { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
-  research: { maxTokens: 90_000, maxMinutes: 180, maxCostUsd: 2.5 },
-  'tech-lead': { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
-  dba: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
-  frontend: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
-  backend: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
-  mobile: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
-  data: { maxTokens: 90_000, maxMinutes: 180, maxCostUsd: 2.5 },
-  performance: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
-  compliance: { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
-  implementer: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
-  debugger: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
-  reviewer: { maxTokens: 90_000, maxMinutes: 180, maxCostUsd: 2.5 },
-  qa: { maxTokens: 90_000, maxMinutes: 180, maxCostUsd: 2.5 },
-  'ui-operator': { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
-  devops: { maxTokens: 90_000, maxMinutes: 180, maxCostUsd: 2.5 },
-  docs: { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
-  release: { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
-  ux: { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
-  security: { maxTokens: 90_000, maxMinutes: 180, maxCostUsd: 2.5 },
+  pm: { maxTokens: 60_000, maxMinutes: 120, maxCostCny: 10.8 },
+  delivery: { maxTokens: 60_000, maxMinutes: 120, maxCostCny: 10.8 },
+  research: { maxTokens: 90_000, maxMinutes: 180, maxCostCny: 18 },
+  'tech-lead': { maxTokens: 120_000, maxMinutes: 240, maxCostCny: 21.6 },
+  dba: { maxTokens: 120_000, maxMinutes: 240, maxCostCny: 21.6 },
+  frontend: { maxTokens: 120_000, maxMinutes: 240, maxCostCny: 21.6 },
+  backend: { maxTokens: 120_000, maxMinutes: 240, maxCostCny: 21.6 },
+  mobile: { maxTokens: 120_000, maxMinutes: 240, maxCostCny: 21.6 },
+  data: { maxTokens: 90_000, maxMinutes: 180, maxCostCny: 18 },
+  performance: { maxTokens: 120_000, maxMinutes: 240, maxCostCny: 21.6 },
+  compliance: { maxTokens: 60_000, maxMinutes: 120, maxCostCny: 10.8 },
+  implementer: { maxTokens: 120_000, maxMinutes: 240, maxCostCny: 21.6 },
+  debugger: { maxTokens: 120_000, maxMinutes: 240, maxCostCny: 21.6 },
+  reviewer: { maxTokens: 90_000, maxMinutes: 180, maxCostCny: 18 },
+  qa: { maxTokens: 90_000, maxMinutes: 180, maxCostCny: 18 },
+  'ui-operator': { maxTokens: 60_000, maxMinutes: 120, maxCostCny: 10.8 },
+  devops: { maxTokens: 90_000, maxMinutes: 180, maxCostCny: 18 },
+  docs: { maxTokens: 60_000, maxMinutes: 120, maxCostCny: 10.8 },
+  release: { maxTokens: 60_000, maxMinutes: 120, maxCostCny: 10.8 },
+  ux: { maxTokens: 60_000, maxMinutes: 120, maxCostCny: 10.8 },
+  security: { maxTokens: 90_000, maxMinutes: 180, maxCostCny: 18 },
 }
 
 const ROLE_PROFILE_SETTINGS: Record<ProjectRoleId, {
@@ -734,7 +734,7 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
     permissions.merge ? '合并前必须有审查通过和测试证据，不绕过保护分支。' : '不得合并受保护分支。',
   ]
   return {
-    version: '1.3.0',
+    version: '1.4.0',
     instructions: [
       `你是「${definition.name}」。`,
       `职责：${definition.charter}`,
@@ -747,7 +747,7 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
       `门禁：开工前必须逐个加载门禁技能：${settings.gateSkills.join(', ')}。未加载时宿主会拒绝写文件、改文件和执行命令；不要声称加载过但实际没调用 skill 工具。`,
       '记忆分层：working 记忆 24 小时内可读写；episodic 30 天只读；semantic 只读且必须能引用知识源。不要把临时推断写成长期记忆。',
       `知识接地：${settings.knowledge.map(label => `${label} → ${knowledgeSources[label]!.path}#${knowledgeSources[label]!.section}`).join('；')}。引用知识时必须给出路径；打不开来源就停下来上报，不要凭印象补。`,
-      `预算：单个工单最多 ${budget.maxTokens} tokens、${budget.maxMinutes} 分钟、$${budget.maxCostUsd}；接近上限先收口，把未完成项交给下一班。`,
+      `预算：单个工单最多 ${budget.maxTokens} tokens、${budget.maxMinutes} 分钟、¥${budget.maxCostCny}；接近上限先收口，把未完成项交给下一班。`,
     ].join('\n'),
     tools: [...new Set(toolsForRole(settings.permissions))],
     knowledge: settings.knowledge,

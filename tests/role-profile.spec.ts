@@ -43,7 +43,7 @@ it('gives every role a complete versioned profile with a real gate skill', () =>
     expect(profile.memoryScopes.semantic).toMatchObject({ read: true, write: false, requiresSource: true })
     expect(profile.budget.maxTokens).toBeGreaterThan(0)
     expect(profile.budget.maxMinutes).toBeGreaterThan(0)
-    expect(profile.budget.maxCostUsd).toBeGreaterThan(0)
+    expect(profile.budget.maxCostCny).toBeGreaterThan(0)
     expect(profile.memory.length).toBeGreaterThan(0)
     expect(profile.permissions).toBeDefined()
     expect(profile.gateSkills.length).toBeGreaterThan(0)
@@ -72,8 +72,8 @@ it('writes the profile into a new employee and renders its permissions and gate 
   const seat = waker('前端', ROLE_LIBRARY.frontend.name, { skills: ROLE_LIBRARY.frontend.skills,
     tools: ROLE_LIBRARY.frontend.profile.tools, roleProfile: ROLE_LIBRARY.frontend.profile })
   const profile = profileOf(store, 'waker', seat.id)!
-  expect(profile.roleProfile?.version).toBe('1.3.0')
-  expect(profilePrompt(profile)).toContain('Role profile v1.3.0')
+  expect(profile.roleProfile?.version).toBe('1.4.0')
+  expect(profilePrompt(profile)).toContain('Role profile v1.4.0')
   expect(profilePrompt(profile)).toContain('Hard gate: before write/edit')
   expect(profilePrompt(profile)).toContain('frontend-design')
   expect(profilePrompt(profile)).toContain('write=yes')
@@ -89,9 +89,19 @@ it('backfills missing profiles and tools without touching custom tools', () => {
   store.set(KV.workers.waker('custom'), { ...base, id: 'custom', name: '审查员工', role: ROLE_LIBRARY.reviewer.name, tools: ['read', 'grep'] })
   const changed = backfillRoleProfiles(store)
   expect(changed).toBe(2)
-  expect(listWakers(store).find(seat => seat.id === 'old')?.roleProfile?.version).toBe('1.3.0')
+  expect(listWakers(store).find(seat => seat.id === 'old')?.roleProfile?.version).toBe('1.4.0')
   expect(listWakers(store).find(seat => seat.id === 'old')?.tools).toEqual(ROLE_LIBRARY.frontend.profile.tools)
   expect(listWakers(store).find(seat => seat.id === 'custom')?.tools).toEqual(['read', 'grep'])
+})
+
+it('converts a legacy USD budget from a 1.3.0 profile to CNY', () => {
+  const at = '2026-10-28T00:00:00Z'
+  const legacy = { ...ROLE_LIBRARY.frontend.profile, version: '1.3.0',
+    budget: { maxTokens: 1_000, maxMinutes: 10, maxCostUsd: 1.5 } }
+  store.set(KV.workers.waker('legacy'), { id: 'legacy', name: '前端员工', role: ROLE_LIBRARY.frontend.name,
+    brief: '', instruction: '', directory: '', skills: [], tools: [], memory: '', match: [], enabled: true,
+    createdAt: at, updatedAt: at, roleProfile: legacy } as never)
+  expect(listWakers(store).find(seat => seat.id === 'legacy')?.roleProfile?.budget.maxCostCny).toBe(10.8)
 })
 
 it('denies mutating and command tools until a successful skill load is recorded, while reads stay open', () => {
