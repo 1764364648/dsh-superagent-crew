@@ -12,13 +12,13 @@ artifact in the repository; an unchecked item has none.
 | Contribution guide | Done | `CONTRIBUTING.md` |
 | Code of conduct | Done | `CODE_OF_CONDUCT.md` |
 | Security policy and threat model | Done | `SECURITY.md` |
-| Changelog | Done | `CHANGELOG.md` (0.2.0) |
+| Changelog | Done | `CHANGELOG.md` (0.3.3) |
 | CI workflow | Added, **not run on a public remote** | `.github/workflows/ci.yml` |
 | Dependency update bot | Added, not active | `.github/dependabot.yml` |
 | SBOM | Generated locally; CI uploads it | `sbom.json` (not committed) |
 | License gate | Passed | `docs/licenses.md`; 289 components, 277 allowed, 12 MPL-2.0, 0 forbidden, 0 unknown |
-| Secret heuristic | Passed | `node scripts/check-secrets.mjs`, 304 files |
-| Role live eval | Passed against a real model endpoint | `docs/role-live-baseline.md`; 63 calls, 21/21 roles, average 100 |
+| Secret heuristic | Passed | `node scripts/check-secrets.mjs`, 322 files |
+| Role live eval | Passed against a real model endpoint | `docs/role-live-baseline.md`; 84 calls (63 text + 21 tool trajectories), 21/21 roles, average 100 |
 | gitleaks history scan | **Not run** | CI only |
 | Git repository initialized | Done | `main`, root commit `6d06f52` |
 | Public remote configured | **No** | `git remote -v` empty |
@@ -53,7 +53,7 @@ artifact in the repository; an unchecked item has none.
 
 ## Release artifact
 
-- Version: `0.2.0`.
+- Version: `0.3.3`.
 - Artifact: source tarball from the tag, plus `sbom.json`.
 - Checksums: publish SHA-256 for the tarball and the SBOM.
 - No npm package until the maintainers decide; the `private` flag prevents an accidental

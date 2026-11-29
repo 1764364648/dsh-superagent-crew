@@ -7,7 +7,7 @@ compatibility: Designed for DSH Superagent flow gates; Markdown-only, no scripts
 metadata:
   author: dsh-superagent
   source: adapted
-  adapted-from: "obra/superpowers finishing-a-development-branch (89.9K installs, MIT)"
+  adapted-from: "obra/superpowers finishing-a-development-branch (MIT)"
   node: done
   last-reviewed: "2026-11-29"
 ---

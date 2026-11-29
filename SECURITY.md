@@ -4,7 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| `0.2.x` | Yes |
+| `0.3.x` | Yes |
+| `0.2.x` | No |
 | `0.1.x` | No |
 
 This is a research prototype. A fix is best-effort, not a commercial SLA.
@@ -73,18 +74,23 @@ Trust boundaries:
 
 ## Known limitations
 
-- **No OS-level sandbox.** The policy is an input filter, not a kernel boundary.
-  `python -c`, `node -e`, `npx`, a build script inside an allowed program, or a
-  compromised dependency can write files or execute code once the role can run that
-  program. Run untrusted work in a container or a disposable VM with no host credentials.
+- **The OS sandbox is partial.** Worker Sessions use the DSH host's `workspace-write`
+  preset, so shell and file writes are confined to the session workspace. On Windows the
+  ACL backend is partial: reads stay unconfined, NTFS hard links can alias a file across
+  paths, and the workspace integrity label needs an elevated host process. The role policy
+  remains an input filter, not a kernel boundary.
+  `python -c`, `node -e`, `npx` or a build script inside an allowed program can still read
+  what the process can read, and can write inside the workspace. Run untrusted work in a
+  container or a disposable VM with no host credentials.
 - **Prompt injection is not solved.** Gate skills and role policies reduce the blast
   radius; they do not make a model immune to instructions inside a repository, issue or
   web page. Treat every model decision that reaches a tool as untrusted.
 - **Skill text is code-adjacent.** A `scan=review` skill may contain scripts. The role
   matrix decides whether the worker can run them; review the skill before enabling a
   role that has shell access.
-- **No role-level live eval yet.** The 21 × 3 baseline is static coverage, not a
-  model-quality or safety benchmark.
+- **The live eval is not a real-repository run.** It covers 21 roles × 3 text scenarios
+  plus 21 virtual tool trajectories; no virtual tool has side effects, and the trajectory
+  score measures planning and tool discipline rather than execution against a live repo.
 - **Local Windows test suite has host-specific failures.** Passing role and documentation
   tests is not proof that every host integration works.
 

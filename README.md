@@ -19,7 +19,7 @@ DAG runs with independent review and QA branches.
 - **21 role profiles** in `src/app/projects.ts`, each with responsibilities, non-goals,
   tool boundaries, definition of done, handoff, stop/escalation rules, five output
   contracts, layered memory scopes, grounded knowledge sources, an approval tier and a
-  per-ticket budget. Version `1.6.0`.
+  per-ticket budget. Version `1.8.0`.
 - **Layered memory at runtime** in `src/app/memory.ts`: working/episodic/semantic scopes
   per role and ticket, TTL pruning, read/write enforcement, a required source for
   semantic entries, secret-shaped text refused, and read/write/prune audits.
@@ -57,15 +57,13 @@ DAG runs with independent review and QA branches.
   budget limits.
 
 The honest comparison is in [docs/industry-benchmark.md](docs/industry-benchmark.md):
-this is a **strong, runnable baseline**, not "industry best". Gaps that remain are listed
-there and repeated in [docs/role-skills.md](docs/role-skills.md): memory scopes are carried
-in the profile and prompt but not enforced by the runtime, the per-role token, wall-clock
-and CNY budgets stop a ticket at the usage callback, knowledge sources have paths and
-freshness metadata but no automatic expiry or retrieval index, and the live eval scores
-text behaviour rather than tool-using trajectories. Prices are entered directly in CNY per
-million tokens; the runtime does no USD conversion. Approval tiers exist as a global policy
-(`allow` / `deny` / `approval` with one-shot, quorum and expiry); per-role approval
-thresholds are not configurable yet.
+this is a **strong, runnable baseline**, not "industry best". The gaps that remain are
+public remote CI, typed handoff schemas, per-role default model routing, Windows ACL read
+isolation and a real worker replay; they are repeated in
+[docs/role-skills.md](docs/role-skills.md). Memory scopes are enforced at runtime, knowledge
+freshness and retrieval are indexed, the live eval scores both text and virtual tool
+trajectories, and every role uses a one-signer approval window with an expiry.
+Prices are entered directly in CNY per million tokens; the runtime does no USD conversion.
 Process isolation is now real: worker Sessions are set to the DSH host's
 `workspace-write` preset, so the mounted `windows-acl` / Landlock / Seatbelt backend
 confines shell and file writes to that worker's workspace. See
@@ -143,7 +141,7 @@ writes `status: not-run` and exits non-zero; it does not invent a pass.
 ### Test locally
 
 ```powershell
-pnpm check   # typecheck, 1264 tests, build
+pnpm check   # typecheck, 1281 tests, build
 ```
 
 On Windows the runner skips 11 cases and four suites that start POSIX `sh`/`sleep`/`ps`,

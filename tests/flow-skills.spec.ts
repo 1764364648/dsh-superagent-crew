@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { FLOW_SKILL_NAMES, FLOW_SKILLS, FLOW_SPECIALIST_SKILLS, flowSkillFor, flowSkillGate, flowSkillGateForSkills, flowSkillHealth, flowSkillsFor, flowStageFor } from '../src/app/flow-skills.ts'
+import { skillManifest } from '../src/app/role-skills.ts'
 
 let home: string
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'flow-skills-')) })
@@ -36,6 +37,16 @@ it('certifies every flow package and exposes a per-node state', () => {
   expect(health.byNode.intake).toBe('clean')
   expect(health.byNode.release).toBe('human')
   expect(health.specs).toHaveLength(8)
+})
+
+it('labels every flow package with explicit provenance, never local/unverified', () => {
+  for (const name of FLOW_SKILL_NAMES) writeSkill(name, `---\nname: ${name}\ndescription: ${name} test pack.\n---\nDo the flow work.\n`)
+  for (const name of FLOW_SKILL_NAMES) {
+    const manifest = skillManifest(name, home)
+    expect(manifest.found).toBe(true)
+    expect(manifest.source).not.toBe('local/unverified')
+    expect(manifest.license).not.toBe('unknown')
+  }
 })
 
 it('marks a missing flow package and a script-bearing package, never silently', () => {

@@ -76,6 +76,8 @@ const SKILL_SOURCES: Record<string, { source: string; license: string }> = {
   'flow-execute': { source: 'obra/superpowers (executing-plans), adapted', license: 'MIT' },
   'flow-review': { source: 'mattpocock/skills (code-review), adapted', license: 'MIT' },
   'flow-quality': { source: 'obra/superpowers (verification-before-completion), adapted', license: 'MIT' },
+  'flow-debug': { source: 'obra/superpowers (systematic-debugging), adapted', license: 'MIT' },
+  'flow-security': { source: 'Anthropic security guidance, adapted (reference only, no text copied)', license: 'Reference-only' },
   'flow-closeout': { source: 'obra/superpowers (finishing-a-development-branch), adapted', license: 'MIT' },
   'baseline-ui': { source: 'community/declared', license: 'unknown' },
   'frontend-ui-engineering': { source: 'community/declared', license: 'unknown' },

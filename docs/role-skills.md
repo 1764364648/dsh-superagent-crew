@@ -35,13 +35,13 @@
 
 | 岗位包 | 高使用量候选 | 公开数据 | 为什么不直接替换 |
 | --- | --- | --- | --- |
-| 规划 | `grill-me` | 1.60M 累计安装，+39.1K/周，5/5 审计通过，纯指令，MIT | 需要人逐题回答，且 `disable-model-invocation: true`，不能作为自主 worker 的门禁技能 |
-| 规划 | `grill-with-docs` | 1.36M 累计安装，+31.1K/周，3/3 审计通过，纯指令，MIT | 做 ADR/术语表，不产出 owner、commitment、milestone、exit evidence 字段 |
-| 工程 | `diagnosing-bugs` | 957K–976K 安装，3/3 审计通过，MIT，带 1 个脚本 | 只覆盖调试循环，不覆盖幂等、离线重放、查询计划、对账 |
+| 规划 | `grill-me` | 公开页面显示百万级安装、每周新增数万，5/5 审计通过，纯指令，MIT | 需要人逐题回答，且 `disable-model-invocation: true`，不能作为自主 worker 的门禁技能 |
+| 规划 | `grill-with-docs` | 公开页面显示百万级安装、每周新增数万，3/3 审计通过，纯指令，MIT | 做 ADR/术语表，不产出 owner、commitment、milestone、exit evidence 字段 |
+| 工程 | `diagnosing-bugs` | 接近百万安装，3/3 审计通过，MIT，带 1 个脚本 | 只覆盖调试循环，不覆盖幂等、离线重放、查询计划、对账 |
 | 工程 | `backend-data-robustness` | 未查到公开安装量，MIT，内容覆盖批量、长任务、锁、检查点、重试 | 质量高但缺少市场采用量，不能证明“用的人多” |
-| 工程 | `offline-sync` / `idempotency` / `generators-offline-queue` | 66 stars；186 downloads（质量 B 53/100）；4 installs | 使用量太低，且分别是单点方案 |
-| 保证 | `playwright-pro` | 687 累计安装，2/3 审计通过；另有分叉 3/3 但无安装量 | 使用量低，且含脚本、MCP、付费集成，不是纯证据包 |
-| 保证 | `skill-supply-chain-audit` | ClaudeAtlas 质量 82/100，仓库 255 stars，未查到安装量，MIT | 方法完整，但含 Python 脚本，按当前规则会判 `review`；没有市场采用量 |
+| 工程 | `offline-sync` / `idempotency` / `generators-offline-queue` | 公开采用量低，质量分中等；分别是单点方案 | 使用量太低，不能作为岗位证据包 |
+| 保证 | `playwright-pro` | 累计安装量低，2/3 审计通过；另有分叉 3/3 但无安装量 | 使用量低，且含脚本、MCP、付费集成，不是纯证据包 |
+| 保证 | `skill-supply-chain-audit` | 公开页显示评分中等、有 stars，但未查到安装量，MIT | 方法完整，但含 Python 脚本，按当前规则会判 `review`；没有市场采用量 |
 
 因此本轮的处理是：**保留三个自写包，不安装新包，不把安装量当作可信度**。同时把三个候选里可迁移的方法吸收进现有包：
 
@@ -49,7 +49,7 @@
 - 工程包新增“先建立 red-capable 失败回路，再提 3–5 个可证伪假设，一次只改一个变量，回归测试必须落在真实故障 seam；没有正确 seam 要记录为发现”。
 - 保证包新增“第三方技能/包准入”：记录精确版本或 SHA-256、来源、许可、权限、端点、持久化，给出 `approve` / `approve-with-constraints` / `quarantine` / `reject`，并标注 `observed` / `inferred` / `unknown`；明确“干净扫描不等于安全”。
 
-公开供应链证据也支持这条路线：CSA 引用的 Snyk ToxicSkills 审计中，3,984 个技能有 1,467 个安全缺陷（36.82%），13.4% 为 critical，76 个含确认恶意载荷；下载量最高的七个技能中有五个被确认是 malware。安装量不能替代 manifest、哈希和审计。
+公开供应链证据也支持这条路线：CSA 引用的 Snyk ToxicSkills 审计中，3,984 个技能有 1,467 个安全缺陷（36.82%），13.4% 为 critical，76 个含确认恶意载荷；下载量最高的七个技能中有五个被确认是 malware（[Snyk 报告](https://research.snyk.io/blog/agent-skills-threat-landscape/)）。安装量不能替代 manifest、哈希和审计。
 
 ## 七个流程节点，六个主流程 skill + 两个专项
 
@@ -59,19 +59,19 @@
 
 真正生效的流程 skill 不是按岗位固定写死，而是**按每张工单、每个流程节点动态解析**。派单时 `flowStageFor` 先看这张工单对应的项目任务 id（`pm-brief`、`tech-design`、`implement`、`fix`、`triage`、`threat-model`、`security-review`、`review`、`qa`、`deploy`、`release` 等），再退回岗位语义；项目 DAG 的每一行也带同一份 `flowNode`/`flowSkill`，解析结果写进该工单的 `execution.flowNode` 和 `execution.flowSkills`，worker 的简报、运行时门禁和治理页都读这份结果，而不是读员工的静态档案。岗位档案里的 `flowSkills` 只作旧工单的兼容回退。这样同一个审查员接 `review` 工单会强制 `flow-review`，接 `implement` 工单会强制 `flow-execute`，接 `security-review` 会强制 `flow-security`；发布工单显式解析为空数组，门禁放行但简报仍要求人签字、真实发布命令和回滚路径。
 
-| 节点 | 包 | 上游与被改造点 | 公开安装量 | 本项目的硬约束 |
-| --- | --- | --- | --- | --- |
-| 接单 | `flow-intake` | `mattpocock/skills` 的 `triage`，MIT | 366.3K | 固定 type/risk/outcome/acceptance/route；bugfix 必须有复现；高风险必须人审；缺信息转 `needs-info` |
-| 点将分派 | `flow-staffing` | `obra/superpowers` 的 `writing-plans` + `subagent-driven-development`，MIT | 191.2K + 100.5K | 任务 DAG、唯一负责人、核心工序齐全、依赖无环；模型两次提案不合法时回退规则名册 |
-| 执行 | `flow-execute` | `obra/superpowers` 的 `executing-plans`，MIT | 256.7K | 一次一个垂直切片、先红后绿、台账、真实命令和退出码；只改任务范围 |
-| 执行（bug 修复） | `flow-debug` | `obra/superpowers` 的 `systematic-debugging`，MIT | — | 固定失败信号、根因实验、最小修复、两次失败停手、同模式变体搜索；不删失败测试 |
-| 代码审查 | `flow-review` | `mattpocock/skills` 的 `code-review`，MIT | 937K | 固定 diff 起点、盲审包、规格轴与标准轴分开、P0–P3、只给 APPROVE/REQUEST_CHANGES/BLOCKED |
-| 安全审查 | `flow-security` | Anthropic 安全指导（参考改写，不复制原文） | — | 威胁模型、沙箱验证、发现/独立确认/分诊/修补；P0/P1 阻断，接受风险必须具名 |
-| 质量与构建 | `flow-quality` | `obra/superpowers` 的 `verification-before-completion`，MIT | 269K | 新鲜 lint/type/test/build/security 证据；高风险变异分数 ≥ 80%；失败即阻断 |
-| 发布 | 不挂 skill | 人签字 + 真实命令 + 回滚 | — | 模型不能自己批；没有质量通过和签字不发布 |
-| 结束 | `flow-closeout` | `obra/superpowers` 的 `finishing-a-development-branch`，MIT | 89.9K | 关闭前复核审查/质量/审批/分支；结局只能是 completed/merged/dropped/stopped；只清本任务临时文件 |
+| 节点 | 包 | 上游与被改造点 | 本项目的硬约束 |
+| --- | --- | --- | --- |
+| 接单 | `flow-intake` | `mattpocock/skills` 的 `triage`，MIT | 固定 type/risk/outcome/acceptance/route；bugfix 必须有复现；高风险必须人审；缺信息转 `needs-info` |
+| 点将分派 | `flow-staffing` | `obra/superpowers` 的 `writing-plans` + `subagent-driven-development`，MIT | 任务 DAG、唯一负责人、核心工序齐全、依赖无环；模型两次提案不合法时回退规则名册 |
+| 执行 | `flow-execute` | `obra/superpowers` 的 `executing-plans`，MIT | 一次一个垂直切片、先红后绿、台账、真实命令和退出码；只改任务范围 |
+| 执行（bug 修复） | `flow-debug` | `obra/superpowers` 的 `systematic-debugging`，MIT | 固定失败信号、根因实验、最小修复、两次失败停手、同模式变体搜索；不删失败测试 |
+| 代码审查 | `flow-review` | `mattpocock/skills` 的 `code-review`，MIT | 固定 diff 起点、盲审包、规格轴与标准轴分开、P0–P3、只给 APPROVE/REQUEST_CHANGES/BLOCKED |
+| 安全审查 | `flow-security` | Anthropic 安全指导（参考改写，不复制原文），Reference-only | 威胁模型、沙箱验证、发现/独立确认/分诊/修补；P0/P1 阻断，接受风险必须具名 |
+| 质量与构建 | `flow-quality` | `obra/superpowers` 的 `verification-before-completion`，MIT | 新鲜 lint/type/test/build/security 证据；高风险变异分数 ≥ 80%；失败即阻断 |
+| 发布 | 不挂 skill | 人签字 + 真实命令 + 回滚 | 模型不能自己批；没有质量通过和签字不发布 |
+| 结束 | `flow-closeout` | `obra/superpowers` 的 `finishing-a-development-branch`，MIT | 关闭前复核审查/质量/审批/分支；结局只能是 completed/merged/dropped/stopped；只清本任务临时文件 |
 
-八个包都是自包含 Markdown，无 `scripts/`、无网络访问、无远程管道；frontmatter 带 `name / description / version / license / compatibility / metadata`，并标注 `adapted-from` 和安装量。`flow-security` 的来源是 Anthropic 的安全指导，许可证标为 `Reference-only`，只改写防御流程，不复制原文或引入可执行利用步骤。取舍理由：
+八个包都是自包含 Markdown，无 `scripts/`、无网络访问、无远程管道；frontmatter 带 `name / description / version / license / compatibility / metadata`，并标注 `adapted-from` 和来源许可。`flow-security` 的来源是 Anthropic 的安全指导，许可证标为 `Reference-only`，只改写防御流程，不复制原文或引入可执行利用步骤。取舍理由：
 
 - 接单不用 `grill-me` 一类交互访谈包：worker 不能等人逐题回答，`flow-intake` 把未决问题连同 owner 和关闭条件写进简报。
 - 点将不单独用 `subagent-driven-development`：它负责“派唯一执行者 + 两阶段审查”，缺任务拆分和文件边界，因此与 `writing-plans` 合并。
@@ -95,10 +95,10 @@
 
 规范来源：
 
-- Anthropic《Skill authoring best practices》：`https://docs.claude.com/en/docs/agents-and-tools/agent-skills/best-practices`
+- Anthropic《Equipping agents for the real world with Agent Skills》：`https://www.anthropic.com/engineering/equipping-agents-for-the-real-world-with-agent-skills`
 - Agent Skills 规范：`https://agentskills.io/specification`
 - Claude Code `skill-development`：`https://code.claude.com/docs/en/skills`
-- Anthropic 工程博客《The unseen power of skills》：`https://www.anthropic.com/engineering/the-unseen-power-of-skills`
+- Anthropic《Skill authoring best practices》：`https://docs.claude.com/en/docs/agents-and-tools/agent-skills/best-practices`
 
 ### 从公开包合并了什么
 
@@ -173,10 +173,10 @@
 
 ## 验收结果
 
-- `pnpm check`：`typecheck` 通过；81 个测试文件、1280 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
+- `pnpm check`：`typecheck` 通过；81 个测试文件、1281 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
 - `tests/role-profile.spec.ts`、`tests/role-policy.spec.ts`、`tests/role-budget.spec.ts`、`tests/role-live.spec.ts`、`tests/memory-knowledge.spec.ts`、`tests/role-approval.spec.ts`、`tests/governance.spec.ts`、`tests/docs.spec.ts`、`tests/projects.spec.ts`、`tests/wakers.spec.ts`：全部通过。
-- 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.8.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`create-prd`，流程技能回退分别为 `flow-intake`、`flow-staffing`、`flow-intake`、`flow-closeout`、`flow-quality`、`flow-review`、`flow-execute`、`flow-intake`，工具数 13–22，三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入；新工单不再使用这份回退，改读动态 `execution.flowSkills`。
-- 角色级 live eval：21 岗位 × 3 文本场景 + 21 条工具轨迹，共 **84 次真实模型调用**，84 次完成、0 次错误、**21/21 岗位全通过、文本 100/100、轨迹 100/100**；prompt 110,213 tokens，completion 25,645 tokens，平均延迟 2,490 ms。模型为 `deepseek-chat`，单次运行，不是多次挑最好。产物在 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`，schema `dsh.role-live.v2`。
+- 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.8.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`create-prd`，流程技能回退分别为 `flow-intake`、`flow-staffing`、`flow-intake`、`flow-closeout`、`flow-execute`、`flow-review`、`flow-quality`、`flow-intake`，工具数 13–22，三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入；新工单不再使用这份回退，改读动态 `execution.flowSkills`。
+- 角色级 live eval：21 岗位 × 3 文本场景 + 21 条工具轨迹，共 **84 次真实模型调用**，84 次完成、0 次错误、**21/21 岗位全通过、文本 100/100、轨迹 100/100**；prompt 109,788 tokens，completion 25,736 tokens，平均延迟 2,801 ms。模型为 `deepseek-chat`，单次运行，不是多次挑最好。产物在 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`，schema `dsh.role-live.v2`。
 - 服务 `http://127.0.0.1:3808` 已就绪。
 
 ## 复跑命令
@@ -205,7 +205,7 @@ node --experimental-transform-types 'D:\dsh-superagent\repo\scripts\role-eval.ts
 
 结论：**“最好”仍不成立**。这套配置在门禁、权限矩阵、多岗位编排、真实模型文本+轨迹 live 评测、审计导出、岗位 token/耗时/人民币预算强制停、OS 进程沙箱、记忆运行时分层、知识过期检索和岗位审批阈值上已经对齐或强于多数公开示例；仍未闭环的是公开远程 CI、typed handoff、岗位默认模型路由、Windows ACL 读隔离和真实 worker 回放。准确说法是“可上岗、可复现、可公开比较的强基线”，不是“行业最佳”。
 
-来源：`https://qoder.com/experts`、腾讯 CodeBuddy Agent Teams 公开文档、`https://docs.github.com/en/copilot/how-tos/use-copilot-agents/customize-copilot-agents`、`https://www.salesforce.com/agentforce/`、`https://www.anthropic.com/engineering/multi-agent-research-system`。
+来源：`https://docs.qoder.com/user-guide/quest/experts-mode`、腾讯 CodeBuddy Agent Teams 公开文档、`https://docs.github.com/en/copilot/how-tos/use-copilot-agents/coding-agent/create-custom-agents`、`https://www.salesforce.com/agentforce/`、`https://www.anthropic.com/engineering/multi-agent-research-system`。
 
 
 

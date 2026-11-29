@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-29T07:03:38.328Z",
+  "generatedAt": "2026-11-29T07:18:35.516Z",
   "mode": "static-coverage",
   "liveEval": false,
   "dshHome": "D:\\dsh-superagent\\home",
@@ -2861,8 +2861,8 @@
       "version": "1.0.0",
       "source": "obra/superpowers (finishing-a-development-branch), adapted",
       "license": "MIT",
-      "sha256": "02a5446b00fcff25d6242aa1217f3bab8d77ff8f350b01ec3c32398e012562b8",
-      "bytes": 4971,
+      "sha256": "212d9ba9c1f63b4202fb6095b2aebfab5c0a6d9cf2dc7502db8a86be2f01a3f0",
+      "bytes": 4955,
       "scan": {
         "status": "clean",
         "findings": []
@@ -2874,8 +2874,8 @@
       "name": "flow-debug",
       "found": true,
       "version": "1.0.0",
-      "source": "local/unverified",
-      "license": "unknown",
+      "source": "obra/superpowers (systematic-debugging), adapted",
+      "license": "MIT",
       "sha256": "2ae7dc53c79074817a9c7e018b9bea3cf107af7eff1e3acd518fee290d718da6",
       "bytes": 6511,
       "scan": {
@@ -2891,8 +2891,8 @@
       "version": "1.0.0",
       "source": "obra/superpowers (executing-plans), adapted",
       "license": "MIT",
-      "sha256": "1fcf090bd157d1b8c0952c5b6f38ad76690cbc6e449709b06fc3e79d6eb13913",
-      "bytes": 4952,
+      "sha256": "40afe8edcc6f99822d221c144e744132ab689cdfeef9ed41b6f52a0099d480c1",
+      "bytes": 4935,
       "scan": {
         "status": "clean",
         "findings": []
@@ -2906,8 +2906,8 @@
       "version": "1.0.0",
       "source": "mattpocock/skills (triage), adapted",
       "license": "MIT",
-      "sha256": "00b35067426a6ec264fb3ee8d43edfa4f47c6107886b697682b750fb0be9f500",
-      "bytes": 5398,
+      "sha256": "9651b7bd8017b23f295f79fc40037680d21771b1521ba31978653ef1eff66c1e",
+      "bytes": 5381,
       "scan": {
         "status": "clean",
         "findings": []
@@ -2921,8 +2921,8 @@
       "version": "1.0.0",
       "source": "obra/superpowers (verification-before-completion), adapted",
       "license": "MIT",
-      "sha256": "79450e364e386203b9e54fae27d0b6c57625ccb6ebb6bf1f7246ef0ee770e8ea",
-      "bytes": 4505,
+      "sha256": "5c4847d915519f9607c326838373ad3300c80b2d438bfbb922d0e849791afdc4",
+      "bytes": 4490,
       "scan": {
         "status": "clean",
         "findings": []
@@ -2936,8 +2936,8 @@
       "version": "1.0.0",
       "source": "mattpocock/skills (code-review), adapted",
       "license": "MIT",
-      "sha256": "a3745b01ab9308394d973d075a0e8b6cccf37d5a5be4d782135cd5d08f17ab58",
-      "bytes": 4848,
+      "sha256": "47205f03c7389c4407fc10dc8167a3dd65515dca8d28ecb5973b0dcb954bea34",
+      "bytes": 4833,
       "scan": {
         "status": "clean",
         "findings": []
@@ -2949,8 +2949,8 @@
       "name": "flow-security",
       "found": true,
       "version": "1.0.0",
-      "source": "local/unverified",
-      "license": "unknown",
+      "source": "Anthropic security guidance, adapted (reference only, no text copied)",
+      "license": "Reference-only",
       "sha256": "57985de20d476693746e039f0365d79c4565817aca833c03c0f133c3b0dd8a09",
       "bytes": 7421,
       "scan": {
@@ -2966,8 +2966,8 @@
       "version": "1.0.0",
       "source": "obra/superpowers (writing-plans + subagent-driven-development), adapted",
       "license": "MIT",
-      "sha256": "e455c3bca989d32099dbe5e30fce072f6aff0121374d9a65a8f1764d2d117fc4",
-      "bytes": 5810,
+      "sha256": "ef3b42815e658b8541ebdc9d4ef8b6d664c01fbed3ed636b9c5154f925912a5a",
+      "bytes": 5784,
       "scan": {
         "status": "clean",
         "findings": []
