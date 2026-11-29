@@ -30,7 +30,7 @@ Every new project gets `verification.policy`:
 | `maxReviewDiffLines` | Default 400. Hard ceiling on the whole packet diff; anything beyond it is truncated and marked incomplete, which blocks the gate instead of pretending the full change was reviewed |
 | `required` | Deterministic evidence kinds the gate expects. The base list includes typecheck, build, unit, SAST, secret and dependency; medium risk adds integration, high risk adds mutation |
 | `mutationThreshold` | Default 80%. A mutation score below it blocks release even when tests are green |
-| `requireHumanSignoff` | The model never approves a gate; a named person records the verdict and evidence |
+| `requireHumanSignoff` | The model never approves a gate; a named person records the verdict, while the test/review evidence stays linked and a free-text note is optional on approval, required on rejection |
 | `allowRiskAcceptance` | A high-risk release may record one reasoned risk acceptance alongside its single named signer; the acceptance is an audit note, not a second signature |
 | `maxContextFiles` | Read-only repository files included with the diff; default 6, `0` keeps the packet diff-only |
 | `maxContextChars` | Hard character ceiling for the context portion; default 48000 |

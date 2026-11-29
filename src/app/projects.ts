@@ -1712,27 +1712,30 @@ export function decideProjectGate(store: Store, projectId: string, gateId: Proje
   if (gate.status !== 'awaiting-review' && gate.status !== 'awaiting-owner') throw new Error('这个门禁现在还不能判定')
   if (gateId === 'release' && project.pullRequest && project.pullRequest.checksStatus !== 'passed') throw new Error('GitHub PR 检查尚未通过，不能批准发布')
   const cleanEvidence = evidence.replace(/\s+/g, ' ').trim().slice(0, 1200)
-  if (!cleanEvidence) throw new Error('判定门禁必须写证据或理由')
+  // Industry practice records the signature and links the test/review evidence; a free-text approval note is
+  // optional. Rejection still needs a reason so the failed gate explains what must change.
+  if (state === 'denied' && !cleanEvidence) throw new Error('拒绝必须写理由')
+  const auditNote = cleanEvidence || '面板批准：未填写补充说明'
   const at = now()
   if (state === 'approved') {
     const blockers = gateBlockers(project, gateId)
     if (blockers.length) throw new Error(`验证未完成：${blockers.join('；')}`)
     const approvals = gate.approvals ??= []
     if (approvals.some(item => item.actor === actor)) throw new Error('同一个审批人不能重复签字，多签需要另一位有权限的人')
-    approvals.push({ actor, evidence: cleanEvidence, at })
+    approvals.push({ actor, evidence: auditNote, at })
     const needed = Math.max(1, gate.requiredApprovals ?? 1)
     gate.decision = 'passed'
-    gate.evidence = cleanEvidence
+    gate.evidence = auditNote
     gate.decidedAt = at
     if (approvals.length >= needed) {
       gate.status = 'passed'
       gate.decidedBy = actor
       project.events.push({ at, actor, action: 'gate-approved',
-        detail: `${gate.label}：第 ${approvals.length}/${needed} 位签字 — ${cleanEvidence.slice(0, 160)}` })
+        detail: `${gate.label}：第 ${approvals.length}/${needed} 位签字 — ${auditNote.slice(0, 160)}` })
     } else {
       gate.status = 'awaiting-review'
       project.events.push({ at, actor, action: 'gate-approval-recorded',
-        detail: `${gate.label}：第 ${approvals.length}/${needed} 位签字，等待另一位审批人 — ${cleanEvidence.slice(0, 140)}` })
+        detail: `${gate.label}：第 ${approvals.length}/${needed} 位签字，等待另一位审批人 — ${auditNote.slice(0, 140)}` })
     }
   } else {
     gate.decision = 'failed'

@@ -204,13 +204,13 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   const start = (id: string) => act(() => call('POST governance/projects/:id/start', { id, body: {} }))
   const judgeGate = (id: string, gateId: string, state: 'approved' | 'denied') => {
     const evidence = (gateEvidence[gateId] ?? '').trim()
-    if (!evidence) { notify('判定门禁必须写证据：测试结果、审查结论或拒绝理由。'); return }
-    act(() => call('POST governance/projects/:id/gates/:gateId', { id, gateId, body: { state, evidence } }))
+    if (state === 'denied' && !evidence) { notify('拒绝必须写理由，说明哪一项没通过。'); return }
+    act(() => call('POST governance/projects/:id/gates/:gateId', { id, gateId, body: { state, ...(evidence ? { evidence } : {}) } }))
   }
   const release = (id: string, state: 'approved' | 'denied') => {
     const evidence = (gateEvidence.release ?? '').trim()
-    if (!evidence) { notify('发布确认必须写理由。'); return }
-    act(() => call('POST governance/projects/:id/release', { id, body: { state, evidence } }))
+    if (state === 'denied' && !evidence) { notify('拒绝发布必须写理由。'); return }
+    act(() => call('POST governance/projects/:id/release', { id, body: { state, ...(evidence ? { evidence } : {}) } }))
   }
   const attachPullRequest = (id: string) =>
     act(() => call('POST governance/projects/:id/pull-request', { id, body: { url: prUrl.trim() } }))
@@ -623,7 +623,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
           {(gate.requiredApprovals ?? 1) > 1 && <small>多签 {(gate.approvals ?? []).length}/{gate.requiredApprovals}：{(gate.approvals ?? []).map(item => item.actor).join('、') || '尚无签字'}</small>}
           {gate.evidence && <small>{gate.decision === 'failed' ? '不通过' : '通过'}：{gate.evidence}</small>}
           {(gate.status === 'awaiting-review' || gate.status === 'awaiting-owner') && <div className="dt-gov-gate-judge">
-            <Input value={gateEvidence[gate.id] ?? ''} placeholder="测试/审查证据，必填"
+            <Input value={gateEvidence[gate.id] ?? ''} placeholder="证据或理由（拒绝必填；同意可留空）"
               onChange={event => setGateEvidence({ ...gateEvidence, [gate.id]: event.target.value })} />
             <Button size="sm" variant="outline" disabled={busy} onClick={() => judgeGate(current.id, gate.id, 'approved')}>通过</Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => judgeGate(current.id, gate.id, 'denied')}>不通过</Button>

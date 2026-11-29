@@ -332,8 +332,8 @@ function routes(runtime: HttpHost): Routes {
     },
     'POST governance/projects/:id/gates/:gateId': async ({ actor, params, body }) => {
       const gateId = z.enum(['design', 'security', 'code-review', 'qa', 'release']).parse(params.gateId)
-      const request = z.object({ state: z.enum(['approved', 'denied']), evidence: z.string().trim().min(1).max(1200) }).strict().parse(await body())
-      return runtime.decideProjectGate(params.id, gateId, request.state, request.evidence, actor)
+      const request = z.object({ state: z.enum(['approved', 'denied']), evidence: z.string().trim().max(1200).optional() }).strict().parse(await body())
+      return runtime.decideProjectGate(params.id, gateId, request.state, request.evidence ?? '', actor)
     },
     'POST governance/projects/:id/quality/run': async ({ actor, params, body }) => {
       const request = z.object({ commands: z.array(z.string().trim().min(1).max(500)).max(16).optional(),
@@ -402,8 +402,8 @@ function routes(runtime: HttpHost): Routes {
       return runtime.rollbackProjectRelease(params.id, request.evidence, actor)
     },
     'POST governance/projects/:id/release': async ({ actor, params, body }) => {
-      const request = z.object({ state: z.enum(['approved', 'denied']), evidence: z.string().trim().min(1).max(1200) }).strict().parse(await body())
-      return runtime.decideProjectRelease(params.id, request.state, actor, request.evidence)
+      const request = z.object({ state: z.enum(['approved', 'denied']), evidence: z.string().trim().max(1200).optional() }).strict().parse(await body())
+      return runtime.decideProjectRelease(params.id, request.state, actor, request.evidence ?? '')
     },
     'DELETE governance/projects/:id': ({ actor, params }) => runtime.cancelProject(params.id, actor),
     'POST governance/config/restore': async ({ actor, body }) => {

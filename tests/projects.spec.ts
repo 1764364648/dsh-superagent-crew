@@ -273,13 +273,16 @@ it('runs ready DAG branches in parallel and forks review and QA after implementa
   expect(nextReadyItems(project).map(item => item.id)).toEqual(['review', 'qa'])
   expect(nextReadyItems(project, 1).map(item => item.id)).toEqual(['review'])
 })
-it('refuses a gate verdict without evidence and keeps a pending PR gate unpassable', () => {
+it('allows a gate approval without a note, requires a reason to reject, and keeps a pending PR gate unpassable', () => {
   const project = saveProject(store, planProject(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
   for (const item of project.workItems) item.status = 'done'
   syncProjectGates(project)
   expect(project.gates.find(gate => gate.id === 'design')?.status).toBe('awaiting-review')
   saveProject(store, project)
-  expect(() => decideProjectGate(store, project.id, 'design', 'approved', 'Admin', '   ')).toThrow('证据')
+  const approved = decideProjectGate(store, project.id, 'design', 'approved', 'Admin', '   ')
+  expect(approved.gates.find(gate => gate.id === 'design')?.status).toBe('passed')
+  expect(approved.gates.find(gate => gate.id === 'design')?.evidence).toBe('面板批准：未填写补充说明')
+  expect(() => decideProjectGate(store, project.id, 'qa', 'denied', 'Admin', '   ')).toThrow('拒绝必须写理由')
   const pullRequest = { provider: 'github' as const, repository: 'owner/repo', number: 9, url: 'https://github.com/owner/repo/pull/9',
     state: 'open' as const, checksStatus: 'pending' as const, checkedAt: '2026-11-28T10:00:00Z', checks: [] }
   const pending = attachProjectPullRequest(store, project.id, pullRequest, 'Admin')
@@ -321,11 +324,12 @@ it('passes a high-risk release with one named approver and refuses a second sign
     state: 'open' as const, checksStatus: 'passed' as const, checkedAt: '2026-11-28T10:00:00Z', checks: [] }
   attachProjectPullRequest(store, project.id, pullRequest, 'Admin')
   syncProjectStatus(project)
-  const first = decideProjectGate(store, project.id, 'release', 'approved', 'Admin', '安全扫描通过，可发')
+  const first = decideProjectGate(store, project.id, 'release', 'approved', 'Admin')
   const release = first.gates.find(gate => gate.id === 'release')
   expect(release?.status).toBe('passed')
   expect(release?.requiredApprovals).toBe(1)
   expect(release?.approvals).toHaveLength(1)
+  expect(release?.evidence).toBe('面板批准：未填写补充说明')
   expect(() => decideProjectGate(store, project.id, 'release', 'approved', 'Owner-B', '再签一次')).toThrow('还不能判定')
 })
 

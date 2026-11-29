@@ -52,7 +52,7 @@ export interface Api {
   'POST governance/projects/:id/items/:itemId/reopen': { body: { reason: string }; response: Project }
   'POST governance/projects/:id/pull-request': { body: { url: string }; response: Project }
   'POST governance/projects/:id/pull-request/refresh': { body: Record<string, never>; response: Project }
-  'POST governance/projects/:id/gates/:gateId': { body: { state: 'approved' | 'denied'; evidence: string }; response: Project }
+  'POST governance/projects/:id/gates/:gateId': { body: { state: 'approved' | 'denied'; evidence?: string }; response: Project }
   'POST governance/projects/:id/reviews/:pass': { body: { checklist?: 'correctness' | 'spec'; verdict: 'passed' | 'failed'; summary: string
     coverage?: 'complete' | 'partial'; tokens?: number; durationMs?: number
     model?: { provider: string; model: string; reasoningEffort?: string; family?: string; variant?: string }
@@ -68,7 +68,7 @@ export interface Api {
     mutationThreshold?: number; requireHumanSignoff?: boolean; allowRiskAcceptance?: boolean
     blindReview?: boolean; required?: string[] }; response: Project }
   'POST governance/projects/:id/risk-acceptance': { body: { reason: string }; response: Project }
-  'POST governance/projects/:id/release': { body: { state: 'approved' | 'denied'; evidence: string }; response: Project }
+  'POST governance/projects/:id/release': { body: { state: 'approved' | 'denied'; evidence?: string }; response: Project }
   'POST governance/projects/:id/release/run': { body: { environment?: string; commands?: string[]; rollback?: string[]; monitor?: string[]; evidence: string }; response: Project }
   'POST governance/projects/:id/release/rollback': { body: { evidence: string }; response: Project }
   'POST governance/projects/:id/quality/run': { body: { commands?: string[]; checks?: { kind?: string; command: string }[] }; response: Project }

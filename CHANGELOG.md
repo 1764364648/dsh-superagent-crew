@@ -4,6 +4,18 @@ All notable changes are recorded here. Versions follow semantic versioning for t
 bundle; the role profile version is tracked separately because a role contract can change
 without changing the bundle's tool surface.
 
+## 0.3.3 — 2026-11-29
+
+### Changed
+
+- **Project gate approvals no longer require a free-text note** (`src/app/projects.ts`,
+  `src/app/http.ts`, `src/client/governance.tsx`): approving a design, security, review, QA or
+  release gate records the named signer plus a generated audit note when the box is left empty.
+  Rejection still requires a reason. The panel and API accept an omitted approval note.
+- This matches common change-management practice: the approval record carries signer, timestamp
+  and linked test/review evidence, while the approval justification lives in the change record;
+  a separate reason is expected when rejecting, not when approving.
+
 ## 0.3.2 — 2026-11-29
 
 ### Changed
