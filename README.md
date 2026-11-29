@@ -1,4 +1,4 @@
-# dsh-superagent
+﻿# dsh-superagent
 
 A proactive coding agent for one repository, packaged as a bundle for
 [DeepSeek Harness](https://www.deepseek.com/en/harness/). It listens to GitHub and,
@@ -46,13 +46,16 @@ DAG runs with independent review and QA branches.
 
 The honest comparison is in [docs/industry-benchmark.md](docs/industry-benchmark.md):
 this is a **strong, runnable baseline**, not "industry best". Gaps that remain are listed
-there and repeated in [docs/role-skills.md](docs/role-skills.md): no OS-level process
-sandbox, memory scopes are carried in the profile and prompt but not enforced by the
-runtime, token and wall-clock budgets stop a ticket at the usage callback while the USD
-cost ceiling is recorded but not enforced, knowledge sources have paths and freshness
-metadata but no automatic expiry or retrieval index, and the live eval scores text
-behaviour rather than tool-using trajectories. No result here is fabricated: the live
-report is one run, warts included.
+there and repeated in [docs/role-skills.md](docs/role-skills.md): memory scopes are carried
+in the profile and prompt but not enforced by the runtime, token and wall-clock budgets
+stop a ticket at the usage callback while the USD cost ceiling is recorded but not
+enforced, knowledge sources have paths and freshness metadata but no automatic expiry or
+retrieval index, and the live eval scores text behaviour rather than tool-using
+trajectories. Process isolation is now real: worker Sessions are set to the DSH host's
+`workspace-write` preset, so the mounted `windows-acl` / Landlock / Seatbelt backend
+confines shell and file writes to that worker's workspace. See
+[docs/010-sandbox.md](docs/010-sandbox.md) for the probe evidence and its limits. No result here
+is fabricated: the live report is one run, warts included.
 
 ## Quick start
 
@@ -132,9 +135,12 @@ writes `status: not-run` and exits non-zero; it does not invent a pass.
 - Security policy and threat model: [SECURITY.md](SECURITY.md).
 
 Known boundary: the role policy blocks paths, commands and hosts at the tool input
-layer, but there is no OS-level sandbox. Interpreters such as `python -c`, `node -e` and
-`npx` can still write files or execute code once a role is allowed to run that program.
-Do not run untrusted roles against a repository or host you would not give a shell.
+layer, and the DSH host adds a real OS process sandbox under `workspace-write`. On
+Windows the ACL backend is partial: reads stay unconfined, NTFS hard links can alias a
+file across paths, and the workspace integrity label needs an elevated host process.
+Interpreters such as `python -c`, `node -e` and `npx` can still read what the process can
+read; they cannot write outside the session workspace. Do not run untrusted roles against
+a repository or host you would not give a shell.
 
 ## Repository layout
 
@@ -183,3 +189,4 @@ Participation is covered by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 [MIT](LICENSE). Third-party dependency licenses are listed in
 [docs/licenses.md](docs/licenses.md); the three evidence skills carry their own MIT
 license and an `Attribution` section.
+

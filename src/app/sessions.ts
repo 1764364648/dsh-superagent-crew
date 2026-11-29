@@ -188,7 +188,7 @@ export class Sessions {
       if (status === 'idle' && !this.host.closing()) { this.retryHealth.clear(agent.id); this.updateModelHealth() }
     })
   }
-  /** Resolves or creates session `id` in workspace `cwd`, initializes its role model, decorates it with prompts/skills/tools, sets `danger-full-access` permissions, and renames it to `title`. */
+  /** Resolves or creates session `id` in workspace `cwd`, initializes its role model, decorates it with prompts/skills/tools, sets workers to `workspace-write`, and renames it to `title`. */
   async ensure(id: string, cwd: string, title: string, role: 'orchestrator' | 'worker'): Promise<Agent> {
     const ctx = this.ctx
     // A restart or a second panel load may find the session already live in this host. Resolving it again would fail
@@ -219,7 +219,12 @@ export class Sessions {
       fallback, this.circuit)
     if (fellBack) this.host.audit?.('system', 'model-fallback', `${role} Session ${id} used the configured fallback model`)
     await this.decorate(agent)
-    ctx.permissionPresets.set(agent.session, 'danger-full-access')
+    // The DSH host mounts a real confinement backend (windows-acl, landlock or bwrap).
+    // Workers run under workspace-write rather than danger-full-access: writes stay
+    // inside their own worktree, and anything outside asks the user before escalation.
+    // The orchestrator is left at the host default (workspace-write scoped to its own
+    // state workspace) so control-plane bookkeeping is not widened to the whole disk.
+    if (role === 'worker') ctx.permissionPresets.set(agent.session, 'workspace-write')
     await ctx.sessionController.rename({ sessionId: id as SessionId, title })
     return agent
   }

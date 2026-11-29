@@ -1,4 +1,4 @@
-# Changelog
+﻿# Changelog
 
 All notable changes are recorded here. Versions follow semantic versioning for the
 bundle; the role profile version is tracked separately because a role contract can change
@@ -54,20 +54,30 @@ without changing the bundle's tool surface.
   scopes, grounded knowledge sources and a per-ticket budget.
 - `README.md` rewritten for external readers: quick start, reproducible baseline,
   security boundary, governance links and an explicit "not industry best" statement.
+- Every Session now uses the DSH host's `workspace-write` preset instead of
+  `danger-full-access`. The mounted `windows-acl` / Landlock / Seatbelt backend confines
+  tool writes to the Session workspace; `docs/010-sandbox.md` records a Windows probe where
+  an outside write was denied and an inside write succeeded. The Windows deployment
+  wrapper starts the service elevated because the ACL label needs administrator rights.
 
 ### Security
 
 - Path traversal (`docs/../../.env`) is rejected before glob matching.
 - Shell command substitution, backticks, redirection and background `&` are rejected;
   command chains are checked segment by segment.
+- Tool child processes run in the DSH `workspace-write` sandbox; an outside write is
+  rejected by the OS, not by a prompt.
 - Strong-copyleft dependencies are blocked by the license gate.
 
 ### Known gaps
 
-- No OS-level sandbox; interpreters can still write files once allowed.
-- No role-level live model eval; the baseline is static coverage.
-- Memory is not layered; knowledge is label-only; role-level model/cost routing is not
-  configured.
+- Windows ACL sandbox is partial: reads are unconfined, NTFS hard links can alias an
+  outside file, and the host must run elevated. There is no approval tiering yet.
+- Role live eval exists (63 real calls, 21/21) but scores text contracts, not tool-using
+  trajectories, and is not yet in CI.
+- Memory scopes and knowledge sources are in the profile and prompt but the runtime does
+  not enforce memory-layer writes or knowledge expiry.
+- The USD role budget ceiling is recorded but not enforced.
 - The full local suite on Windows has 46 host-specific failures; role, policy and
   documentation tests pass.
 
@@ -75,3 +85,4 @@ without changing the bundle's tool surface.
 
 - Initial research prototype: GitHub/Feishu intake, tickets, sessions, policy,
   project mode, gates, panel, model fallback, audit and role skill gate.
+

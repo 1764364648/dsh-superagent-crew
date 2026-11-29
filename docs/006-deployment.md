@@ -1,4 +1,4 @@
-# 006 Deployment
+﻿# 006 Deployment
 
 Use this guide to install, configure and operate dsh-superagent. It covers accounts, startup checks, upgrades and troubleshooting, building on [001 Domain model](001-domain.md) through [005 Panel](005-panel.md).
 
@@ -16,10 +16,22 @@ The bundle defines `dsh-superagent-worker` for Executors and `dsh-superagent-rou
 
 Opening a blank managed Session in the Web UI can select the profile's default preset. dsh-superagent restores its role-specific preset before the first turn.
 
-Both presets run with `danger-full-access` as the operator's OS user and read messages from subscribed Threads. Account wrappers choose the agent's credentials by default; they do not isolate the process. A worker can execute programs by path and read the operator's home directory. For isolation, use a dedicated OS account containing only the agent's credentials.
+Both presets run with `workspace-write` as the operator's OS user and read messages from subscribed Threads. Account wrappers choose the agent's credentials by default; they do not isolate the process. The DSH host's sandbox backend confines writes to each Session's workspace: `windows-acl` on Windows, Landlock or bwrap on Linux, Seatbelt on macOS. A worker can read the operator's home directory because the Windows ACL backend does not confine reads, and it cannot write there. The Windows backend must run in an elevated host process because lowering a workspace's integrity label requires administrator rights; the deployment wrapper re-launches `start/stop/restart` elevated. For defence in depth, still use a dedicated OS account containing only the agent's credentials. See `docs/010-sandbox.md` for the probe evidence and the full limit list.
+
+### Windows service control
+
+Windows has no tmux or POSIX signals, so the Python launcher cannot supervise the host. `scripts/windows-service.ps1` is the replacement: it starts the detached node host, waits for `runtime=ready` rather than a bare listener, kills the process tree on stop, and cleans the `state/superagent.lock` left by the exiting host.
+
+```powershell
+$env:DSH_SUPERAGENT_ROOT = 'D:\dsh-superagent'
+powershell -ExecutionPolicy Bypass -File .\repo\scripts\windows-service.ps1 start
+powershell -ExecutionPolicy Bypass -File .\repo\scripts\windows-service.ps1 status
+powershell -ExecutionPolicy Bypass -File .\repo\scripts\windows-service.ps1 restart
+```
+
+`-Root` (or `DSH_SUPERAGENT_ROOT`) points at the directory that holds `home/`, `logs/`, `npm-global/` and `repo/`. Because the Windows ACL backend must lower a workspace integrity label, a Medium-integrity token cannot materialise the sandbox; the script re-launches `start/stop/restart` through `Start-Process -Verb RunAs`, which is silent when UAC is set to auto-elevate administrators. `restart` stops first, waits for the old node and the lock to disappear, then starts a new host.
 
 ## Prerequisites
-
 - Node.js 22.19+ or 24+, pnpm, git 2.32+, Python 3.8+ and tmux
 - GitHub CLI (`gh`) 2.48 or later. Source CLI fields must point to `gh` or `lark-cli` wrappers; the host relies on their subcommands and output formats.
 - A repository on github.com; GitHub Enterprise Server is not supported. To create a checkout per Ticket, keep a local clone from which the prepare command can add worktrees. Install `git-lfs` if that repository uses Git LFS.
@@ -272,3 +284,4 @@ Setup problems appear on the overview with a link to the fix, in the panel's lan
 | The log says the plugin is incompatible with the running dsh | Install a DeepSeek Harness version within the `engines.dsh` range |
 | The panel shows "Failed to load plugins" after a DeepSeek Harness upgrade | Restart the running instance |
 | Nothing happens after a mention | Check that the author is on the Source's allowed list, the Source is on, and processing is not paused. On GitHub, a mention added by editing an Issue's body is not received; mention the agent in a comment |
+
