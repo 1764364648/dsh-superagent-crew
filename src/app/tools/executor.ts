@@ -9,6 +9,9 @@ import type { Store } from '../store.ts'
 import { reportRelay, threadFollowedNotice } from '../notices.ts'
 import type { Sessions } from '../sessions.ts'
 import type { Verification } from '../../executor/verification.ts'
+import type { MemoryService, MemoryLayer } from '../memory.ts'
+import type { KnowledgeIndex } from '../knowledge.ts'
+import type { RoleProfile } from '../projects.ts'
 import { AcknowledgementSchema, readTool, tool, type Tool } from './tool.ts'
 
 export interface ExecutorToolsHost {
@@ -20,6 +23,10 @@ export interface ExecutorToolsHost {
   readonly verification?: Pick<Verification, 'enabled' | 'run' | 'ready'>
   /** GitHub Source context whose pull-request rules govern claiming a reported PR. */
   readonly github: SourceContext
+  /** Layered memory and the versioned profile that governs this ticket's role. */
+  readonly memory: MemoryService
+  readonly knowledge: KnowledgeIndex
+  readonly profileFor: (ticketId: string) => RoleProfile | undefined
   sendReplies(): Promise<void>
 }
 
@@ -34,6 +41,52 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
     })] : [],
     readTool('Read one page of a resource of this ticket that the resource parameter lists. Follow next_offset, and next_resource where a page names one.',
       true, (resource, offset, limit, signal) => readResource(host.resources, resource, offset, limit, ticketId, signal)),
+    tool({
+      name: 'orchestrator_memory',
+      description: 'Read, write or inspect this role\'s layered memory: working (short-lived task state), episodic (ticket history), semantic (durable facts and only with a knowledge source). The host enforces scope permissions, TTL and source rules; a refused write must not be bypassed or restated as if saved.',
+      schema: z.object({
+        action: z.enum(['read', 'write', 'status']).describe('read a page, write one entry, or show layer counts and permissions.'),
+        scope: z.enum(['working', 'episodic', 'semantic']).optional().describe('Required for read and write.'),
+        query: z.string().trim().max(300).optional().describe('Read only: words to match against text, tags and source; omit for the newest entries.'),
+        text: z.string().trim().min(1).max(2000).optional().describe('Write only: one fact or task state, never secret material.'),
+        source: z.string().trim().max(300).optional().describe('Semantic write: one of this role\'s knowledge labels or a source path it owns.'),
+        tags: z.array(z.string().trim().min(1).max(30)).max(8).optional().describe('Write only: short retrieval tags.'),
+        limit: z.number().int().min(1).max(20).optional().describe('Read only: maximum entries, 8 by default.'),
+      }).strict(),
+      execute: async args => {
+        const profile = host.profileFor(ticketId)
+        const role = ticket.execution?.waker?.role ?? 'unassigned'
+        if (args.action === 'status') return host.memory.status({ role, ticket: ticketId, profile })
+        if (!args.scope) throw new Error('scope is required for read and write')
+        const scope = args.scope as MemoryLayer
+        if (args.action === 'read') {
+          const records = host.memory.read({ role, ticket: ticketId, profile, scope, ...(args.query ? { query: args.query } : {}),
+            ...(args.limit ? { limit: args.limit } : {}) })
+          return { scope, count: records.length, records: records.map(item => ({ id: item.id, text: item.text,
+            ...(item.source ? { source: item.source } : {}), tags: item.tags, createdAt: item.createdAt, expiresAt: item.expiresAt })) }
+        }
+        if (!args.text) throw new Error('text is required for write')
+        const record = host.memory.write({ role, ticket: ticketId, profile, scope, text: args.text,
+          ...(args.source ? { source: args.source } : {}), ...(args.tags ? { tags: args.tags } : {}) })
+        return { written: true, id: record.id, scope, expiresAt: record.expiresAt }
+      },
+    }),
+    tool({
+      name: 'orchestrator_knowledge',
+      description: 'Search the role\'s registered knowledge sources and check their freshness. Expired sources are excluded; stale sources are returned with a warning and must be verified before being cited as current.',
+      schema: z.object({
+        action: z.enum(['search', 'status']).describe('search a query, or list every registered source with its freshness.'),
+        query: z.string().trim().min(1).max(300).optional().describe('Search only: the query or exact wording to find.'),
+        limit: z.number().int().min(1).max(10).optional().describe('Search only: maximum hits, 5 by default.'),
+      }).strict(),
+      execute: async args => {
+        const profile = host.profileFor(ticketId)
+        if (!profile) throw new Error('This ticket has no versioned role profile; knowledge is closed')
+        if (args.action === 'status') return { sources: host.knowledge.status(profile) }
+        if (!args.query) throw new Error('query is required for search')
+        return { hits: host.knowledge.search(profile, args.query, args.limit ?? 5) }
+      },
+    }),
     tool({
       name: 'orchestrator_ack',
       description: 'Acknowledge one original human request before substantial work, as the replies section says; it posts as a reply to that message.',

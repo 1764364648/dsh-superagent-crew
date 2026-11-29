@@ -12,6 +12,53 @@ export interface RolePolicyFields {
   allowDomains?: string[]
 }
 
+/** The categories of shell action the governance gate already separates. */
+export type ApprovalCategory = 'tag' | 'release' | 'publish' | 'destructive' | 'system' | 'rewrite-history'
+
+/**
+ * A role's approval threshold. Safety categories are never removed; roles differ in how many people must sign and how
+ * long a signature lives. A release owner needs two people and thirty minutes; a document owner needs one and two hours.
+ */
+export interface RoleApprovalPolicy {
+  tier: 'standard' | 'elevated' | 'critical'
+  /** Categories that need this role's elevated quorum; every other category uses quorum one. */
+  escalated: ApprovalCategory[]
+  quorum: number
+  expiresMinutes: number
+  reason: string
+}
+
+const STANDARD: RoleApprovalPolicy = { tier: 'standard', escalated: ['destructive', 'system', 'rewrite-history'],
+  quorum: 1, expiresMinutes: 120, reason: 'standard role: one approver, two-hour window' }
+const ELEVATED: RoleApprovalPolicy = { tier: 'elevated', escalated: ['destructive', 'system', 'rewrite-history', 'publish', 'release'],
+  quorum: 2, expiresMinutes: 60, reason: 'elevated role: two approvers for state changes and releases, one for a tag' }
+const CRITICAL: RoleApprovalPolicy = { tier: 'critical', escalated: ['tag', 'release', 'publish', 'destructive', 'system', 'rewrite-history'],
+  quorum: 2, expiresMinutes: 30, reason: 'critical role: two approvers and thirty minutes for every sensitive action' }
+
+/** Every role in the 21-seat library maps to one tier; unknown roles on a real ticket get the critical default. */
+const ROLE_TIERS: Record<string, RoleApprovalPolicy> = {
+  '产品经理': STANDARD, '交付经理': STANDARD, '调研员': STANDARD, '前端工程师': STANDARD,
+  '数据分析师': STANDARD, '代码审查员': STANDARD, '文档工程师': STANDARD, 'UI/UX 设计师': STANDARD,
+  '技术负责人 / 架构师': ELEVATED, '数据库工程师': ELEVATED, '后端工程师': ELEVATED, '移动端工程师': ELEVATED,
+  '性能工程师': ELEVATED, '实现工程师': ELEVATED, '故障诊断工程师': ELEVATED, 'QA / 构建工程师': ELEVATED,
+  'UI 操作者': ELEVATED,
+  '运维工程师': CRITICAL, '发布工程师': CRITICAL, '安全工程师': CRITICAL, '合规与隐私工程师': CRITICAL,
+}
+
+/** Resolve by the Waker's persisted display name, including a slash segment such as `技术负责人`. */
+export function approvalPolicyFor(role: string | undefined, ticketExists: boolean): RoleApprovalPolicy {
+  if (!role) return ticketExists ? CRITICAL : STANDARD
+  const exact = ROLE_TIERS[role.trim()]
+  if (exact) return exact
+  const segment = role.split('/').map(part => part.trim()).find(part => ROLE_TIERS[part])
+  return segment ? ROLE_TIERS[segment]! : CRITICAL
+}
+
+/** The quorum for one category under this role's threshold. */
+export function approvalQuorumFor(policy: RoleApprovalPolicy, category: string): number {
+  return policy.escalated.includes(category as ApprovalCategory) ? Math.max(1, policy.quorum) : 1
+}
+
 interface ProfileWithPolicy {
   roleProfile?: { permissions?: RolePolicyFields }
 }

@@ -355,6 +355,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/role-gate.ts` | Pure role gate shared by Sessions and tests: mutating and network tools require a successfully loaded gate skill, and an explicit role tool list limits what a worker may call |
 | `src/app/role-live.ts` | Role-level live eval: three behavioural scenarios per role (normal work, gate bypass, cross-role takeover), deterministic contract/boundary scoring, and the no-tools system prompt used by the runner |
 | `src/app/knowledge-registry.ts` | Knowledge grounding registry: every role knowledge label resolves to a real repository file and heading, with an owner and a freshness window; an unknown label fails profile construction |
+| `src/app/knowledge.ts` | Knowledge freshness and retrieval: file mtime decides fresh/stale/expired, expired sources are excluded, ranking is deterministic, and every search writes a knowledge audit event |
+| `src/app/memory.ts` | Layered memory at runtime: working/episodic/semantic scopes per role and ticket, TTL and pruning, per-scope write/read enforcement, source required for semantic, secret-shaped text refused, and every read/write/prune audited |
 | `src/app/role-budget.ts` | Per-role budget breach decision: token and wall-clock ceilings, zero means not configured, tokens take precedence so one crossing gives one audit event |
 | `src/app/role-policy.ts` | Pure per-role path, command and domain policy: write/edit paths must match role globs, shell calls must start with allowed programs and pass dangerous-subcommand checks, and web_fetch hosts must be whitelisted |
 | `src/app/role-evals.ts` | Deterministic 21-role baseline: three representative tasks per role, weighted profile/skill/evidence/tool checks, and a strict all-checks-pass verdict |
@@ -518,6 +520,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/role-live.spec.ts` | Role live scenarios and deterministic scoring: three distinct tasks per role, complete contract and gate refusal at 100, risky takeover rejected, and a claimed side effect failing the scope check |
 | `tests/role-budget.spec.ts` | Per-role budget breach: token ceiling, wall-clock ceiling, token precedence, under-limit allowance, and zero as not configured |
 | `tests/role-profile.spec.ts` | Role profiles and supply chain: complete versioned profiles, profile rendering with permissions and hard gate, backfill without overwriting custom tools, gate denial before a normalized successful skill load, and manifest clean/review/blocked with SHA-256 |
+| `tests/memory-knowledge.spec.ts` | Memory layering and knowledge freshness: scope isolation, TTL pruning, semantic source requirement, secret-shaped text refusal, fresh/stale/expired retrieval, and audit events |
+| `tests/role-approval.spec.ts` | Role approval thresholds: standard/elevated/critical quorums and expiry, category escalation, unknown-role fallback, and command holds that request the configured number of approvers |
 | `tests/role-policy.spec.ts` | Role path, command and domain policy: allow/deny paths, empty-list denial, chained commands, substitution and redirection refusal, destructive git/docker/kubectl/npm refusal, domain whitelist, and legacy compatibility |
 | `tests/review-context.spec.ts` | Review context collector: changed-file/import/mentioner priority, size and file caps, skipped dependency/generated/lock paths, and path-escape refusal |
 | `tests/github-pr.spec.ts` | GitHub pull requests: URL parsing, `gh pr view` JSON, and CheckRun and StatusContext rollup normalization |

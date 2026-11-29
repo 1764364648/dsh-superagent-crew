@@ -13,6 +13,7 @@ import { applyPolicyIgnores, computeReviewMetrics, effectiveVerificationMode, ga
 import type { RoleModel } from '../policy.ts'
 import { listWakers, profileOf, saveWaker, type Waker, type WakerDraft } from './wakers.ts'
 import { knowledgeSourceOf, type KnowledgeSource } from './knowledge-registry.ts'
+import { approvalPolicyFor, approvalQuorumFor, type RoleApprovalPolicy } from './role-policy.ts'
 
 export type ProjectType = 'feature' | 'bugfix' | 'architecture' | 'ui' | 'release' | 'security'
 export type ProjectRisk = 'low' | 'medium' | 'high'
@@ -244,6 +245,8 @@ export interface RoleProfile {
   permissions: RolePermissions
   /** Skills that must be loaded before a mutating or command tool is allowed. */
   gateSkills: string[]
+  /** The role's approval tier, quorum and deadline for sensitive shell actions; legacy profiles lack it and fall back to the static matrix. */
+  approval?: RoleApprovalPolicy
   /** Baseline eval task ids that certify this role. */
   evals: string[]
   /** Per-ticket envelope; the host audits when a role crosses it. */
@@ -700,7 +703,7 @@ const ROLE_TOOL_BASE = ['read', 'read_image', 'glob', 'grep', 'skill', 'todo_wri
 
 /** Expand the permission matrix into the concrete tool names persisted in `RoleProfile.tools`. */
 function toolsForRole(permissions: Pick<RolePermissions, 'write' | 'shell' | 'network'>): string[] {
-  return [...ROLE_TOOL_BASE,
+  return [...ROLE_TOOL_BASE, 'orchestrator_memory', 'orchestrator_knowledge',
     ...permissions.write ? ['write', 'edit'] : [],
     ...permissions.shell ? ['bash', 'pwsh', 'job_output', 'job_list', 'job_kill'] : [],
     ...permissions.network ? ['web_search', 'web_fetch'] : []]
@@ -712,6 +715,9 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
   const contract = ROLE_CONTRACTS[role]
   const permissions = settings.permissions
   const budget = ROLE_BUDGET[role]
+  const approval = approvalPolicyFor(definition.name, true)
+  const approvalText = ['tag', 'release', 'publish', 'destructive', 'system', 'rewrite-history']
+    .map(category => `${category}=${approvalQuorumFor(approval, category)}人`).join('、')
   const knowledgeSources = Object.fromEntries(settings.knowledge.map(label => {
     const source = knowledgeSourceOf(label)
     if (!source) throw new Error(`Role ${role} references unknown knowledge label ${label}`)
@@ -719,10 +725,10 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
   }))
   const memoryScopes: RoleMemoryScopes = {
     working: { read: true, write: true, ttlHours: 24 },
-    // A role may read the ticket's history but may not rewrite it; only an explicit review can promote a note.
-    episodic: { read: true, write: false, ttlDays: 30 },
-    // Long-term memory is read-only unless a cited knowledge source backs the write.
-    semantic: { read: true, write: false, requiresSource: true },
+    // An episode is written by the worker that lived it, but expires; it cannot become a permanent fact by itself.
+    episodic: { read: true, write: true, ttlDays: 30 },
+    // Long-term memory is writable only when a knowledge source this role owns is cited.
+    semantic: { read: true, write: true, ttlDays: 365, requiresSource: true },
   }
   const toolBoundary = [
     permissions.write ? '只能写本岗位产物和任务范围内的文件，不改其他岗位负责的契约。' : '只读，不得写文件或改代码。',
@@ -734,7 +740,7 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
     permissions.merge ? '合并前必须有审查通过和测试证据，不绕过保护分支。' : '不得合并受保护分支。',
   ]
   return {
-    version: '1.4.0',
+    version: '1.5.0',
     instructions: [
       `你是「${definition.name}」。`,
       `职责：${definition.charter}`,
@@ -745,9 +751,10 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
       `停止/升级：${contract.stop ?? '遇到权限外动作、需求冲突、证据不足或需要跨岗位决策时，停下来上报，不绕过门禁。'}`,
       '输出契约：结论 / 产物 / 验证证据 / 风险与未决 / 交接对象，五项缺一不可。',
       `门禁：开工前必须逐个加载门禁技能：${settings.gateSkills.join(', ')}。未加载时宿主会拒绝写文件、改文件和执行命令；不要声称加载过但实际没调用 skill 工具。`,
-      '记忆分层：working 记忆 24 小时内可读写；episodic 30 天只读；semantic 只读且必须能引用知识源。不要把临时推断写成长期记忆。',
-      `知识接地：${settings.knowledge.map(label => `${label} → ${knowledgeSources[label]!.path}#${knowledgeSources[label]!.section}`).join('；')}。引用知识时必须给出路径；打不开来源就停下来上报，不要凭印象补。`,
+      '记忆分层：用 orchestrator_memory 读写。working 是 24 小时内可读写的任务状态；episodic 是 30 天的工单经历，由本岗位写；semantic 是 365 天的长期事实，写入必须带本岗位知识标签或来源路径作为 source，不能把临时推断或无来源猜测写成长期记忆。过期条目由宿主自动删除。',
+      `知识接地：${settings.knowledge.map(label => `${label} → ${knowledgeSources[label]!.path}#${knowledgeSources[label]!.section}`).join('；')}。开工前用 orchestrator_knowledge 检索；引用时必须给出路径；打不开来源就停下来上报，不要凭印象补。宿主按文件年龄自动排除过期来源，被排除的来源不能当作现行依据。`,
       `预算：单个工单最多 ${budget.maxTokens} tokens、${budget.maxMinutes} 分钟、¥${budget.maxCostCny}；接近上限先收口，把未完成项交给下一班。`,
+      `审批阈值：本岗位 ${approval.tier} 档，${approval.reason}；${approvalText}，有效 ${approval.expiresMinutes} 分钟。超时默认拒绝，不要绕过审批门。`,
     ].join('\n'),
     tools: [...new Set(toolsForRole(settings.permissions))],
     knowledge: settings.knowledge,
@@ -756,6 +763,7 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
     memoryScopes,
     permissions: { ...settings.permissions, ...ROLE_POLICY[role] },
     gateSkills: [...settings.gateSkills],
+    approval,
     evals: [`${role}-1`, `${role}-2`, `${role}-3`],
     budget,
   }
@@ -766,6 +774,14 @@ export const ROLE_LIBRARY: Record<ProjectRoleId, RoleDefinition> = Object.fromEn
   (Object.keys(ROLE_DEFINITIONS) as ProjectRoleId[]).map(role => [role, { ...ROLE_DEFINITIONS[role], skills: ROLE_SKILLS[role],
     profile: roleProfileFor(role, ROLE_DEFINITIONS[role]) }]),
 ) as Record<ProjectRoleId, RoleDefinition>
+
+/** Resolve a Waker's persisted role display name to the current profile; unknown names stay closed. */
+export function roleProfileByName(name: string | undefined): RoleProfile | undefined {
+  if (!name) return undefined
+  const trimmed = name.trim()
+  return Object.values(ROLE_LIBRARY).find(definition => definition.name === trimmed
+    || definition.name.split('/').map(part => part.trim()).includes(trimmed))?.profile
+}
 
 /**
  * Instantiate only the seats the project manager selected for this requirement.

@@ -5,6 +5,7 @@
 import type { ChatLink } from './app/chat-links.ts'
 import type { ChatReviewRecord } from './app/chat-review.ts'
 import type { AgentRecord, Approval, AttemptEvidence, AuditEvent, ConfigSnapshot, EvalCase, FlowEvent, KillSwitch, KnowledgeEntry, MergeRecord, PolicyConfig, TokenUsage, TraceRecord } from './app/governance.ts'
+import type { MemoryRecord } from './app/memory.ts'
 import type { Project } from './app/projects.ts'
 import type { PromptVersion } from './app/prompts.ts'
 import type { SettingsVersion } from './app/store.ts'
@@ -61,6 +62,8 @@ export const KV = {
     policy: record<PolicyConfig>('gov-policy'),
     trace: family<TraceRecord, [ticket: string]>('gov-trace:'),
     killSwitch: record<KillSwitch>('gov-kill-switch') },
+  /** Layered agent memory: working, episodic and semantic rows, each with its own TTL and source rule. */
+  memory: { record: family<MemoryRecord, [id: string]>('memory-record:') },
   /** Schema 11 migration: legacy main-Session queues imported into the effect table. */
   queues: { relays: record<{ id: string; text: string }[]>('relay-queue'), unsubscribed: record<string[]>('subscription-results'),
     prompts: record<number | null>('prompt-notification'), settings: record<number | null>('settings-notification') },

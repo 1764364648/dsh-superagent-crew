@@ -69,6 +69,12 @@ const RoleMemoryScopeSchema = z.object({
 const RoleMemoryScopesSchema = z.object({
   working: RoleMemoryScopeSchema, episodic: RoleMemoryScopeSchema, semantic: RoleMemoryScopeSchema,
 }).strict()
+const RoleApprovalSchema = z.object({
+  tier: z.enum(['standard', 'elevated', 'critical']),
+  escalated: z.array(z.enum(['tag', 'release', 'publish', 'destructive', 'system', 'rewrite-history'])).max(6),
+  quorum: z.number().int().min(1).max(5), expiresMinutes: z.number().int().min(1).max(1440),
+  reason: z.string().trim().min(1).max(300),
+}).strict()
 const RoleBudgetSchema = z.object({
   maxTokens: z.number().int().positive(), maxMinutes: z.number().int().positive(),
   maxCostCny: z.number().positive().optional(), maxCostUsd: z.number().positive().optional(),
@@ -93,6 +99,7 @@ const RoleProfileSchema = z.object({
   memoryScopes: RoleMemoryScopesSchema,
   permissions: RolePermissionsSchema,
   gateSkills: z.array(z.string().trim().min(1).max(80)).max(12),
+  approval: RoleApprovalSchema.optional(),
   evals: z.array(z.string().trim().min(1).max(80)).max(20),
   budget: RoleBudgetSchema,
 }).strict()

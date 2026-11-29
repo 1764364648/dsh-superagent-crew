@@ -6,6 +6,7 @@
  * Ticket, and a denied command is refused before the shell sees it.
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { approvalPolicyFor, approvalQuorumFor, type RoleApprovalPolicy } from './role-policy.ts'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { commandWords } from './command-guard.ts'
 import { scanContent } from './guardrails.ts'
@@ -121,7 +122,7 @@ export interface ConfigSnapshot {
 export interface AuditEvent {
   seq: number
   at: string
-  kind: 'config' | 'approval' | 'budget' | 'merge' | 'system' | 'policy' | 'guard' | 'checkpoint' | 'trace'
+  kind: 'config' | 'approval' | 'budget' | 'merge' | 'system' | 'policy' | 'guard' | 'checkpoint' | 'trace' | 'memory' | 'knowledge'
   actor: string
   action: string
   detail: string
@@ -555,6 +556,30 @@ export class Governance {
   }
 
   /**
+   * Raise or reuse one pending approval for a command under the role's own threshold. The role comes from the ticket's
+   * bound Waker, not from the model, so a worker cannot talk itself into a lower quorum.
+   */
+  private holdCommand(ticket: string, command: string, category: string, detail: string):
+    { quorum: number; expiresAt: string; role?: string; tier: RoleApprovalPolicy['tier'] } {
+    const bound = this.store.tickets.get(ticket)
+    const role = bound?.execution?.waker?.role
+    const policy = approvalPolicyFor(role, bound !== undefined)
+    const quorum = approvalQuorumFor(policy, category)
+    const expiresAt = new Date(Date.now() + policy.expiresMinutes * 60_000).toISOString()
+    const pending = this.approvals().find(item => item.ticket === ticket && item.command === command
+      && item.state === 'pending' && !item.expired)
+    if (!pending) {
+      const approval: Approval = { id: `ap-${randomUUID().slice(0, 10)}`, at: now(), ticket, command, category,
+        state: 'pending', kind: 'command', subject: category, detail: detail.slice(0, 2000),
+        expiresAt, requiredApprovals: quorum, approvals: [] }
+      this.store.set(KV.governance.approval(approval.id), approval)
+      this.audit({ kind: 'approval', actor: 'executor', action: 'request', ticket,
+        detail: `${category}: ${detail.slice(0, 180)} (${role ?? 'unassigned'} ${policy.tier}, ${quorum} approver(s), until ${expiresAt})` })
+    }
+    return { quorum, expiresAt, ...(role ? { role } : {}), tier: policy.tier }
+  }
+
+  /**
    * Decide whether a worker's shell call may run: `undefined` allows it, a string is the refusal shown to the worker.
    * A sensitive command creates one pending approval per ticket and exact command; approving it once lets a retry through.
    */
@@ -582,17 +607,12 @@ export class Governance {
         return `Blocked by governance policy ${policy.rule?.id ?? 'unknown'} (${policy.version}): ${policy.reason}. Do not retry or work around the gate.`
       }
       if (!ticket) return `Policy ${policy.rule?.id ?? 'unknown'} needs a person's approval, but no ticket owns it. Do not retry.`
-      const pending = this.approvals().find(item => item.ticket === ticket && item.command === command && item.state === 'pending')
-      if (!pending) {
-        this.recordSpan(ticket, 'policy.approval', { tool: name ?? 'unknown', rule: policy.rule?.id ?? 'unknown', policy: policy.version })
-        const approval: Approval = { id: `ap-${randomUUID().slice(0, 10)}`, at: now(), ticket, command,
-          category, state: 'pending' }
-        this.store.set(KV.governance.approval(approval.id), approval)
-        this.audit({ kind: 'policy', actor: 'executor', action: 'approval', ticket,
-          detail: `${category}: ${policy.reason} (policy ${policy.version})` })
-      }
+      const pending = this.approvals().find(item => item.ticket === ticket && item.command === command
+        && item.state === 'pending' && !item.expired)
+      if (!pending) this.recordSpan(ticket, 'policy.approval', { tool: name ?? 'unknown', rule: policy.rule?.id ?? 'unknown', policy: policy.version })
+      const hold = this.holdCommand(ticket, command, category, `${policy.rule?.id ?? 'unknown'}: ${policy.reason}`)
       return `Policy ${policy.rule?.id ?? 'unknown'} (${policy.version}) holds this ${name ?? 'tool'} call: ${policy.reason}. `
-        + 'It has NOT run. A person must approve it in the Governance panel; then retry the exact same call. Do not work around the gate.'
+        + `It has NOT run. ${hold.quorum} approver(s) must approve it in the Governance panel by ${hold.expiresAt}; then retry the exact same call. Do not work around the gate.`
     }
     const sensitive = sensitiveCategory(name, input)
     if (!sensitive) return undefined
@@ -605,14 +625,9 @@ export class Governance {
       return undefined
     }
     if (!ticket) return `This ${sensitive.category} command needs a person's approval, but no ticket owns it. Do not retry.`
-    const pending = this.approvals().find(item => item.ticket === ticket && item.command === command && item.state === 'pending')
-    if (!pending) {
-      const approval: Approval = { id: `ap-${randomUUID().slice(0, 10)}`, at: now(), ticket, command, category: sensitive.category, state: 'pending' }
-      this.store.set(KV.governance.approval(approval.id), approval)
-      this.audit({ kind: 'approval', actor: 'executor', action: 'request', ticket, detail: `${sensitive.category}: ${command.slice(0, 240)}` })
-    }
+    const hold = this.holdCommand(ticket, command, sensitive.category, command.slice(0, 240))
     return `This ${sensitive.category} command is held by the governance approval gate. It has NOT run. `
-      + `A person must approve it in the Governance panel; then retry the exact same command. Do not work around the gate.`
+      + `${hold.quorum} approver(s) must approve it in the Governance panel by ${hold.expiresAt}; then retry the exact same command. Do not work around the gate.`
   }
   approvals(): Approval[] {
     return this.store.keys(KV.governance.approval).flatMap(key => this.store.get(key) ?? [])

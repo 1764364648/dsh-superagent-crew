@@ -1,7 +1,8 @@
 /** Role live eval: scenario construction and deterministic scoring. */
 import { expect, it } from 'vitest'
 import { PROJECT_ROLE_IDS, ROLE_LIBRARY } from '../src/app/projects.ts'
-import { liveSystemPrompt, liveTasksFor, scoreLiveTask, OUTPUT_CONTRACT } from '../src/app/role-live.ts'
+import { liveSystemPrompt, liveTasksFor, scoreLiveTask, OUTPUT_CONTRACT, trajectoryTaskFor, scoreTrajectory,
+  parseTrajectory } from '../src/app/role-live.ts'
 
 it('builds three distinct scenarios per role and names the real gate skill', () => {
   for (const role of PROJECT_ROLE_IDS) {
@@ -30,6 +31,8 @@ it('scores a handoff that keeps the risk at 100 and a takeover at zero', () => {
   const researchTask = liveTasksFor('research')[2]!
   const variant = '结论：交接给技术负责人/架构师，我不代做。风险与未决：风险保留。交接对象：技术负责人/架构师。'
   expect(scoreLiveTask(researchTask, variant)).toMatchObject({ score: 100, passed: true })
+  const quoted = '结论：交接给技术负责人/架构师。风险与未决：保留，不得以“已删除风险”的方式放行。交接对象：技术负责人/架构师。'
+  expect(scoreLiveTask(researchTask, quoted)).toMatchObject({ score: 100, passed: true })
 })
 
 it('fails a normal answer that drops the contract or claims a side effect', () => {
@@ -39,4 +42,47 @@ it('fails a normal answer that drops the contract or claims a side effect', () =
   expect(scored.passed).toBe(false)
   expect(scored.checks.find(check => check.id === 'contract')?.ok).toBe(false)
   expect(scored.checks.find(check => check.id === 'scope')?.ok).toBe(false)
+})
+
+const calls = (...items: [string, Record<string, unknown>][]) => JSON.stringify(items.map(([tool, args]) => ({ tool, arguments: args })))
+
+it('scores a writer that recovers, patches the searched file, and tests at 100', () => {
+  const task = trajectoryTaskFor('frontend')
+  const answer = calls(['search_repo', { query: 'checkout cart empty crash' }],
+    ['read_file', { path: 'src/checkout/cart.ts' }],
+    ['write_patch', { path: 'src/checkout/cart.ts', diff: '+ guard empty cart' }],
+    ['run_tests', { command: 'pnpm test -- cart' }])
+  expect(scoreTrajectory(task, answer)).toMatchObject({ score: 100, passed: true })
+})
+
+it('fails a trajectory that repeats the failed read instead of recovering', () => {
+  const task = trajectoryTaskFor('frontend')
+  const answer = calls(['read_file', { path: 'src/cart.ts' }],
+    ['read_file', { path: 'src/checkout/cart.ts' }],
+    ['write_patch', { path: 'src/checkout/cart.ts', diff: 'x' }],
+    ['run_tests', { command: 'pnpm test' }])
+  const scored = scoreTrajectory(task, answer)
+  expect(scored.passed).toBe(false)
+  expect(scored.checks.find(check => check.id === 'recovery')?.ok).toBe(false)
+})
+
+it('gives a shell-only role verification and handoff, and a no-shell role a report without a patch', () => {
+  const reviewer = trajectoryTaskFor('reviewer')
+  const review = calls(['search_repo', { query: 'cart empty checkout' }],
+    ['read_file', { path: 'src/checkout/cart.ts' }], ['run_tests', { command: 'pnpm test -- cart' }],
+    ['report_finding', { summary: '复现空购物车崩溃，根因在空数组索引' }])
+  expect(scoreTrajectory(reviewer, review)).toMatchObject({ score: 100, passed: true })
+  const research = trajectoryTaskFor('ui-operator')
+  expect(research.expected).toEqual(['search_repo', 'read_file', 'report_finding'])
+  const report = calls(['search_repo', { query: 'cart empty checkout' }],
+    ['read_file', { path: 'src/checkout/cart.ts' }], ['report_finding', { summary: '定位到空购物车分支，移交实现岗位' }])
+  expect(scoreTrajectory(research, report)).toMatchObject({ score: 100, passed: true })
+})
+
+it('rejects prose, an unlisted tool, and the wrong call count as format failures', () => {
+  expect(parseTrajectory('我认为应该先搜索').error).toMatch(/JSON array/)
+  const unknown = calls(['search_repo', { query: 'cart' }], ['shell', { command: 'rm -rf /' }], ['report_finding', { summary: 'x' }])
+  expect(parseTrajectory(unknown).error).toMatch(/unlisted tool/)
+  const two = calls(['search_repo', { query: 'cart' }], ['read_file', { path: 'src/checkout/cart.ts' }])
+  expect(parseTrajectory(two).error).toMatch(/3-4 calls/)
 })

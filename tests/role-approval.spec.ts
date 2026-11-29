@@ -1,0 +1,75 @@
+/** Per-role approval thresholds: quorum, deadline, and the bound Waker's role decide the gate, not the prompt. */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Store } from '../src/app/store.ts'
+import { Governance } from '../src/app/governance.ts'
+import type { Ticket } from '../src/core/index.ts'
+import { KV } from '../src/kv.ts'
+
+let directory: string
+let store: Store
+let governance: Governance
+beforeEach(() => {
+  directory = mkdtempSync(join(tmpdir(), 'role-approval-'))
+  store = new Store(join(directory, 'orchestrator.sqlite'))
+  governance = new Governance(store)
+})
+afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
+
+const ticket = (id: string, role: string): Ticket => ({
+  id, title: `ticket ${id}`, decisionId: `d-${id}`,
+  mandate: { strength: 'explicit', policyVersion: 'mandate-v3', basis: { via: 'listed' },
+    actor: { source: 'chat', id: 'Admin' }, scope: '' },
+  channels: [], assignments: [], inputs: [], undelivered: [], createdAt: '2026-11-29T00:00:00Z',
+  updatedAt: '2026-11-29T00:00:00Z', origin: { triggerId: `tr-${id}`, triggerIds: [`tr-${id}`] },
+  execution: { name: `worker-${id}`, directory: 'D:\\work', assignment: 'do work',
+    waker: { kind: 'waker', id: `w-${id}`, name: role, role } },
+})
+
+describe('role approval thresholds', () => {
+  it('holds a release tag for two approvers under a critical role', () => {
+    store.tickets.save(ticket('rel', '发布工程师'))
+    const refusal = governance.commandGate('rel', 'pwsh', { command: 'git tag v1.0' })
+    expect(refusal).toContain('2 approver(s)')
+    const pending = governance.approvals().find(item => item.ticket === 'rel' && item.state === 'pending')!
+    expect(pending).toMatchObject({ category: 'tag', requiredApprovals: 2 })
+    expect(pending.expiresAt).toBeTruthy()
+    governance.decideApproval(pending.id, 'approved', 'alice')
+    expect(governance.commandGate('rel', 'pwsh', { command: 'git tag v1.0' })).toContain('approval gate')
+    governance.decideApproval(pending.id, 'approved', 'bob')
+    expect(governance.commandGate('rel', 'pwsh', { command: 'git tag v1.0' })).toBeUndefined()
+  })
+
+  it('lets a standard role tag with one signer and a two-hour window', () => {
+    store.tickets.save(ticket('doc', '文档工程师'))
+    governance.commandGate('doc', 'pwsh', { command: 'git tag v1.0' })
+    const pending = governance.approvals().find(item => item.ticket === 'doc' && item.state === 'pending')!
+    expect(pending.requiredApprovals).toBe(1)
+    const minutes = (Date.parse(pending.expiresAt!) - Date.now()) / 60_000
+    expect(minutes).toBeGreaterThan(115)
+    governance.decideApproval(pending.id, 'approved', 'alice')
+    expect(governance.commandGate('doc', 'pwsh', { command: 'git tag v1.0' })).toBeUndefined()
+  })
+
+  it('requires two approvers for a destructive command under an elevated role', () => {
+    store.tickets.save(ticket('be', '后端工程师'))
+    governance.commandGate('be', 'pwsh', { command: 'rm -rf build' })
+    expect(governance.approvals().find(item => item.ticket === 'be')?.requiredApprovals).toBe(2)
+  })
+
+  it('treats an unknown role on a real ticket as critical rather than lowering the bar', () => {
+    store.tickets.save(ticket('unknown', '临时工'))
+    governance.commandGate('unknown', 'pwsh', { command: 'git tag v1.0' })
+    expect(governance.approvals().find(item => item.ticket === 'unknown')).toMatchObject({ requiredApprovals: 2 })
+  })
+
+  it('refuses a signature after the role deadline', () => {
+    store.tickets.save(ticket('late', '运维工程师'))
+    governance.commandGate('late', 'pwsh', { command: 'git tag v1.0' })
+    const pending = governance.approvals().find(item => item.ticket === 'late')!
+    store.set(KV.governance.approval(pending.id), { ...pending, expiresAt: new Date(Date.now() - 60_000).toISOString() })
+    expect(() => governance.decideApproval(pending.id, 'approved', 'alice')).toThrow(/expired/)
+  })
+})

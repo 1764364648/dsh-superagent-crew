@@ -28,6 +28,9 @@ import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjec
   acceptProjectRisk, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
   triageProjectReviewFinding, updateProjectVerification, type Project, type ProjectPlanInput, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
 import { proposeStaffing } from './staffing.ts'
+import { MemoryService } from './memory.ts'
+import { KnowledgeIndex } from './knowledge.ts'
+import { roleProfileByName } from './projects.ts'
 import { buildReviewPacket, checkBlockers, CHECK_LABELS, classifyCheckKind, effectiveVerificationMode, ensureReviewDirectory, initVerification, parseMutationScore,
   readReviewFile, recordReviewFailure, reviewFilePath, VERIFICATION_CHECK_KINDS, type ReviewChecklist, type ReviewInput, type ReviewTriage,
   type VerificationCheck, type VerificationCheckKind } from './verification.ts'
@@ -138,6 +141,10 @@ export class Runtime extends Service implements SourceHost {
       const report = (error: unknown) => { ctx.logger.warn('dsh-superagent: %s', String(error)) }
       const store = opened = this.store = new Store(join(machine.stateDir, 'orchestrator.sqlite'), report)
       const governance = this.governance = new Governance(store)
+      const memory = new MemoryService(store, event => { governance.audit(event) })
+      const repoRoot = process.env.DSH_SUPERAGENT_ROOT ? join(process.env.DSH_SUPERAGENT_ROOT, 'repo') : process.cwd()
+      const knowledge = new KnowledgeIndex(repoRoot, event => { governance.audit(event) })
+      memory.prune()
       // A process that died mid-ticket leaves a registry row with no live owner; mark it instead of pretending it is healthy.
       governance.sweepAgents()
       governance.expireApprovals()
@@ -331,6 +338,8 @@ export class Runtime extends Service implements SourceHost {
         get deployment() { return setup.deployment }, configured: () => setup.configured(),
         get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem }, receive: trigger => passes.receive(trigger) }
       this.toolHost = { context: ctx, engine, store, prompts, sessions, settings: this.settings, assessor, resources,
+        memory, knowledge,
+        profileFor: ticketId => roleProfileByName(store.tickets.get(ticketId)?.execution?.waker?.role),
         get github() { return runtime.context({ kind: 'github', health: ['github'] }) },
         verification,
         requestPass: () => { passes.request() }, sendReplies: () => outbox.sent(),

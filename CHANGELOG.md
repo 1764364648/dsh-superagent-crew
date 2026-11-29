@@ -4,6 +4,42 @@ All notable changes are recorded here. Versions follow semantic versioning for t
 bundle; the role profile version is tracked separately because a role contract can change
 without changing the bundle's tool surface.
 
+## 0.3.0 — 2026-11-29
+
+### Added
+
+- **Layered memory enforced at runtime** (`src/app/memory.ts`, `orchestrator_memory`): working,
+  episodic and semantic records isolated by role and ticket; per-scope read/write checks,
+  TTL pruning, 400-record caps, a required source for semantic entries, secret-shaped text
+  refused, and `memory` audit events for read/write/prune/evict.
+- **Knowledge freshness and retrieval** (`src/app/knowledge.ts`, `orchestrator_knowledge`):
+  file mtime plus `freshnessDays` classify a source as fresh, stale, expired or external;
+  expired sources are excluded, stale hits carry a warning and a score penalty, and every
+  search records the hit and excluded counts in a `knowledge` audit event.
+- **Role-specific approval thresholds** (`src/app/role-policy.ts`): standard, elevated and
+  critical tiers with per-category quorum and expiry; command holds record
+  `requiredApprovals`, `expiresAt` and `kind:'command'`, and approvals accumulate until
+  quorum is met. The 21 roles are split across the three tiers.
+- **Tool-trajectory live eval** (`src/app/role-live.ts`, `scripts/role-live-eval.ts`):
+  21 roles × 1 virtual tool loop plus the existing 63 text calls. The model emits one
+  JSON tool call at a time, receives a deterministic observation, and is scored on
+  recovery, tool selection, argument paths, test command and handoff. `RoleProfile` is
+  `1.5.0`.
+- **Recorded baseline**: 84 completed calls, 0 errors, 21/21 roles, text 100/100,
+  trajectories 100/100. Report: `docs/role-live-baseline.md` and `.json`.
+
+### Changed
+
+- `RoleProfile` versions below `1.5.0` are backfilled once at startup; old `maxCostUsd`
+  records are read as CNY at the fixed 7.2 rate.
+- The worker model-surface budget is 42,000 characters, raised from 40,500 for the two
+  new grounded tools; the orchestrator budget stays 59,000.
+
+### Tests
+
+- `pnpm check`: 80 files, 1264 passed, 11 skipped on Windows (POSIX-only shell, chmod and
+  symlink cases), build clean. Linux CI runs those skipped cases.
+
 ## 0.2.0 — 2026-11-29
 
 ### Added

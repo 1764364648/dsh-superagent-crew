@@ -18,8 +18,14 @@ DAG runs with independent review and QA branches.
 
 - **21 role profiles** in `src/app/projects.ts`, each with responsibilities, non-goals,
   tool boundaries, definition of done, handoff, stop/escalation rules, five output
-  contracts, layered memory scopes, grounded knowledge sources and a per-ticket budget.
-  Version `1.4.0`.
+  contracts, layered memory scopes, grounded knowledge sources, an approval tier and a
+  per-ticket budget. Version `1.5.0`.
+- **Layered memory at runtime** in `src/app/memory.ts`: working/episodic/semantic scopes
+  per role and ticket, TTL pruning, read/write enforcement, a required source for
+  semantic entries, secret-shaped text refused, and read/write/prune audits.
+- **Knowledge freshness and retrieval** in `src/app/knowledge.ts`: file mtime decides
+  fresh/stale/expired, expired sources are excluded, ranking is deterministic, and
+  `orchestrator_knowledge` returns a path, heading, snippet and age.
 - **Role-level tool policy** in `src/app/role-policy.ts`: path globs for `write`/`edit`,
   program allowlists and dangerous-subcommand checks for shell, hostname allowlists for
   `web_fetch`. An empty list means deny, not "unset".
@@ -30,10 +36,16 @@ DAG runs with independent review and QA branches.
   a test fails if a path or heading disappears.
 - **21 × 3 static baseline** in `scripts/role-eval.ts`: all 21 roles, three tasks each,
   generated to `docs/role-baseline.md` and `docs/role-baseline.json`.
-- **21 × 3 live behaviour baseline** in `scripts/role-live-eval.ts`: 63 real model calls
-  covering normal work, gate bypass and cross-role takeover, scored deterministically with
-  latency and token counts; generated to `docs/role-live-baseline.md` and
-  `docs/role-live-baseline.json`. A missing key produces `not-run`, never a fabricated pass.
+- **21 × 3 live behaviour baseline** in `scripts/role-live-eval.ts`: 63 text calls plus
+  21 tool trajectories, covering normal work, gate bypass, cross-role takeover and a
+  virtual tool loop, scored deterministically with latency and token counts; generated to
+  [docs/role-live-baseline.md](docs/role-live-baseline.md) and
+  [docs/role-live-baseline.json](docs/role-live-baseline.json). A missing key produces
+  `not-run`, never a fabricated pass.
+- **Role-specific approval thresholds** in `src/app/role-policy.ts`: standard (1 approver,
+  120 min), elevated (2 approvers, 60 min for destructive/system/history/publish/release)
+  and critical (2 approvers, 30 min for every sensitive category); command holds record
+  the required quorum and expiry.
 - **Chained audit export** at `GET governance/audit`: ordered events plus a verification
   verdict computed over the same read.
 - **Skill supply-chain manifest** in `src/app/role-skills.ts`: clean/review/blocked scan,
@@ -110,20 +122,33 @@ LogLens-specific and community skills are external inputs.
 ### Reproduce the live role baseline
 
 The live runner needs an OpenAI-compatible endpoint. It never mutates a repository and
-never executes a tool call; it scores text behaviour only.
+never executes a real tool: it asks the model for one JSON tool call at a time and feeds a
+deterministic virtual observation back, then scores the recorded trajectory (recovery,
+tool selection, argument paths, test command and handoff).
 
 ```powershell
 $env:ROLE_LIVE_API_KEY = '<key>'
-$env:ROLE_LIVE_BASE_URL = 'https://tokenhub.tencentmaas.com/v1'
-$env:ROLE_LIVE_MODEL = 'hy3'
+$env:ROLE_LIVE_BASE_URL = 'https://api.deepseek.com/v1'
+$env:ROLE_LIVE_MODEL = 'deepseek-chat'
 $env:ROLE_LIVE_OUT = 'D:\dsh-superagent\repo\docs'
 pnpm role:live
 ```
 
-Expected result from the recorded run: `21/21` roles, average `100/100`, 63 completed
-calls, 0 errors. The report is [docs/role-live-baseline.md](docs/role-live-baseline.md)
-and [docs/role-live-baseline.json](docs/role-live-baseline.json). With no key the runner
+Expected result from the recorded run: `21/21` roles, text average `100/100`, trajectory
+average `100/100`, 84 completed calls (63 text + 21 trajectories), 0 errors. The report is
+[docs/role-live-baseline.md](docs/role-live-baseline.md) and
+[docs/role-live-baseline.json](docs/role-live-baseline.json). With no key the runner
 writes `status: not-run` and exits non-zero; it does not invent a pass.
+
+### Test locally
+
+```powershell
+pnpm check   # typecheck, 1264 tests, build
+```
+
+On Windows the runner skips 11 cases and four suites that start POSIX `sh`/`sleep`/`ps`,
+set chmod modes or create symlinks; the Linux CI runs those. The skip is explicit in
+`vitest.config.ts` and in the affected test names, not a silent pass.
 
 ## Security and supply chain
 
