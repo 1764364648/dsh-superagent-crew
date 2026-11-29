@@ -592,7 +592,12 @@ export class Governance {
     const policy = this.policyGate(ticket, name, input)
     if (policy.action !== 'allow') {
       const command = safeJson([name, input]).slice(0, 4000)
-      const category = `policy:${policy.rule?.id ?? 'unknown'}`
+      const rawCommand = (input as { command?: unknown } | undefined)?.command
+      const words = typeof rawCommand === 'string' ? commandWords(rawCommand).map(word => word.toLowerCase()) : []
+      // A policy approval still has to use the role matrix's category, or release/publish would silently keep quorum one.
+      const category = policy.rule?.id === 'publish-approval'
+        ? (words.includes('release') ? 'release' : 'publish')
+        : `policy:${policy.rule?.id ?? 'unknown'}`
       const known = this.approvals().find(item => item.ticket === (ticket ?? '') && item.command === command && this.approvalLive(item))
       if (policy.action === 'approval' && known) {
         this.store.set(KV.governance.approval(known.id), { ...known, usedAt: now() })
@@ -696,6 +701,11 @@ export class Governance {
       if (!revocable) throw new Error(`Approval ${id} is already ${found.state}`)
     }
     if (found.expired || found.expiresAt && Date.parse(found.expiresAt) <= Date.now()) throw new Error(`Approval ${id} has expired`)
+    if (state === 'approved') {
+      const signer = actor.trim().toLowerCase()
+      if ((found.approvals ?? []).some(item => item.actor.trim().toLowerCase() === signer))
+        throw new Error(`Approval ${id} already has a signature from ${actor}; a quorum needs distinct approvers`)
+    }
     if (state === 'denied') {
       const denied: Approval = { ...found, state: 'denied', decidedAt: now(), decidedBy: actor, ...note ? { note } : {} }
       this.store.set(KV.governance.approval(id), denied)

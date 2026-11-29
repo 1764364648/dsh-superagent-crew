@@ -65,6 +65,26 @@ describe('role approval thresholds', () => {
     expect(governance.approvals().find(item => item.ticket === 'unknown')).toMatchObject({ requiredApprovals: 2 })
   })
 
+  it('does not let one operator fill a two-person quorum', () => {
+    store.tickets.save(ticket('dup', '发布工程师'))
+    governance.commandGate('dup', 'pwsh', { command: 'git tag v1.0' })
+    const pending = governance.approvals().find(item => item.ticket === 'dup')!
+    governance.decideApproval(pending.id, 'approved', 'alice')
+    expect(() => governance.decideApproval(pending.id, 'approved', 'ALICE')).toThrow(/distinct approvers/)
+    expect(governance.commandGate('dup', 'pwsh', { command: 'git tag v1.0' })).toContain('approval gate')
+  })
+
+  it('applies the role threshold to a policy-held publish instead of keeping quorum one', () => {
+    store.tickets.save(ticket('pub', '发布工程师'))
+    const refusal = governance.commandGate('pub', 'pwsh', { command: 'npm publish' })
+    expect(refusal).toContain('2 approver(s)')
+    const pending = governance.approvals().find(item => item.ticket === 'pub')!
+    expect(pending).toMatchObject({ category: 'publish', requiredApprovals: 2 })
+    const minutes = (Date.parse(pending.expiresAt!) - Date.now()) / 60_000
+    expect(minutes).toBeGreaterThan(25)
+    expect(minutes).toBeLessThan(35)
+  })
+
   it('refuses a signature after the role deadline', () => {
     store.tickets.save(ticket('late', '运维工程师'))
     governance.commandGate('late', 'pwsh', { command: 'git tag v1.0' })
