@@ -134,7 +134,7 @@
 - `npm run typecheck`：通过。
 - `npm run build`：通过。
 - `tests/role-profile.spec.ts`、`tests/role-policy.spec.ts`、`tests/role-live.spec.ts`、`tests/governance.spec.ts`、`tests/docs.spec.ts`、`tests/projects.spec.ts`、`tests/wakers.spec.ts`：57 条通过（本轮定向运行）。
-- 全量 `npx vitest run`：1295 通过、46 失败。失败集中在 `commands`、`deployment`、`environment`、`index`、`runtime`、`service-script`、`sources`、`store`，原因是 Windows 缺 `sleep`、文件权限位断言等宿主差异；岗位、项目、员工、文档相关测试没有失败。
+- 全量 `npx vitest run`：1306 通过、46 失败（8 个文件），总数 1352。失败集中在 `commands`、`deployment`、`environment`、`index`、`runtime`、`service-script`、`sources`、`store`，原因是 Windows 缺 `sleep`、文件权限位断言等宿主差异；岗位、项目、员工、文档相关测试没有失败。
 - 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.3.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`create-prd`，工具数 13–22，三张白名单、记忆分层、知识源和岗位预算均已写入。
 - 角色级 live eval：21 岗位 × 3 场景共 **63 次真实模型调用**，63 次完成、0 次错误、**21/21 岗位全通过、平均 100/100**；prompt 32,441 tokens，completion 89,537 tokens，平均延迟 25,821 ms。模型为 `hy3`，单次运行，不是多次挑最好。产物在 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`。
 - 服务 `http://127.0.0.1:3808` 已就绪。
