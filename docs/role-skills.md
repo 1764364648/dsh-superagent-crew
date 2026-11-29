@@ -5,7 +5,7 @@
 ## 结论
 
 - 21 个岗位都有版本化的 `RoleProfile`：指令、工具范围、知识范围与真实来源、记忆分层、岗位预算、权限矩阵、门禁技能、流程技能和 3 个评测任务 ID。
-- `RoleProfile` 已升级到 `1.7.0`：每个档案由岗位契约生成，强制写清职责、不承担、工具边界、完成定义、交接对象、停止/升级条件和五项输出契约；`1.7.0` 新增 `flowSkills`，把岗位绑定到它所在的流程节点技能。
+- `RoleProfile` 已升级到 `1.7.0`：每个档案由岗位契约生成，强制写清职责、不承担、工具边界、完成定义、交接对象、停止/升级条件和五项输出契约；`1.7.0` 新增 `flowSkills`，作为旧工单的流程技能兼容回退。真正的流程节点按每张工单的项目任务动态解析，写入 `execution.flowNode` 与 `execution.flowSkills`。
 - `1.7.0` 同时加入岗位级 `allowPaths`、`allowCommands`、`allowDomains` 三张白名单、`memoryScopes` 三层记忆窗口、`knowledgeSources` 真实文件+标题、`approval` 审批档位、以及 `budget` 单工单 token/分钟/成本上限：写文件按路径拦截，shell 按程序白名单和危险子命令拦截，`web_fetch` 按域名拦截。空数组是明确拒绝，不是“没配置”。
 - 白名单在 `tools.guard` 的工具入参层执行，早于命令真正运行；`git push`、`gh pr create/merge`、`rm -rf`、`docker prune`、`kubectl delete`、`npm publish` 等动作即使程序在白名单里也会被拒绝。
 - 三个自写证据包已升级到 `1.2.0`：补齐官方 frontmatter 字段、`Use when / Do not use` 路由描述、Gotchas、固定输出契约和失败复跑回路，并从公开高使用量包合并了可迁移方法；21 岗位基线仍为 21/21。
@@ -55,7 +55,7 @@
 
 岗位 skill 回答“我是谁”，流程 skill 回答“这个节点必须按什么规程做”。这两层不能互相替代：21 个岗位原来只有岗位 skill，7 个流程节点没有独立规程。发布节点明确不挂 skill，保留“人签字 + 真实发布命令 + 回滚方案”；结束节点保留 `flow-closeout`，因为它有最终验证、清理和交接动作，不只是状态机改字。
 
-真正生效的流程 skill 不是按岗位固定写死，而是**按每张工单、每个流程节点动态解析**。派单时 `flowStageFor` 先看这张工单对应的项目任务 id（`pm-brief`、`tech-design`、`implement`、`review`、`qa`、`deploy`、`release` 等），再退回岗位语义；解析结果写进该工单的 `execution.flowNode` 和 `execution.flowSkills`，worker 的简报、运行时门禁和治理页都读这份结果，而不是读员工的静态档案。岗位档案里的 `flowSkills` 只作旧工单的兼容回退。这样同一个审查员接 `review` 工单会强制 `flow-review`，接 `implement` 工单会强制 `flow-execute`；发布工单显式解析为空数组，门禁放行但简报仍要求人签字、真实发布命令和回滚路径。
+真正生效的流程 skill 不是按岗位固定写死，而是**按每张工单、每个流程节点动态解析**。派单时 `flowStageFor` 先看这张工单对应的项目任务 id（`pm-brief`、`tech-design`、`implement`、`review`、`qa`、`deploy`、`release` 等），再退回岗位语义；项目 DAG 的每一行也带同一份 `flowNode`/`flowSkill`，解析结果写进该工单的 `execution.flowNode` 和 `execution.flowSkills`，worker 的简报、运行时门禁和治理页都读这份结果，而不是读员工的静态档案。岗位档案里的 `flowSkills` 只作旧工单的兼容回退。这样同一个审查员接 `review` 工单会强制 `flow-review`，接 `implement` 工单会强制 `flow-execute`；发布工单显式解析为空数组，门禁放行但简报仍要求人签字、真实发布命令和回滚路径。
 
 | 节点 | 包 | 上游与被改造点 | 公开安装量 | 本项目的硬约束 |
 | --- | --- | --- | --- | --- |
@@ -169,7 +169,7 @@
 
 - `pnpm check`：`typecheck` 通过；81 个测试文件、1277 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
 - `tests/role-profile.spec.ts`、`tests/role-policy.spec.ts`、`tests/role-budget.spec.ts`、`tests/role-live.spec.ts`、`tests/memory-knowledge.spec.ts`、`tests/role-approval.spec.ts`、`tests/governance.spec.ts`、`tests/docs.spec.ts`、`tests/projects.spec.ts`、`tests/wakers.spec.ts`：全部通过。
-- 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.7.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`create-prd`，流程技能分别为 `flow-intake`、`flow-staffing`、`flow-intake`、`flow-closeout`、`flow-quality`、`flow-review`、`flow-execute`、`flow-intake`，工具数 13–22，三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入。
+- 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.7.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`create-prd`，流程技能回退分别为 `flow-intake`、`flow-staffing`、`flow-intake`、`flow-closeout`、`flow-quality`、`flow-review`、`flow-execute`、`flow-intake`，工具数 13–22，三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入；新工单不再使用这份回退，改读动态 `execution.flowSkills`。
 - 角色级 live eval：21 岗位 × 3 文本场景 + 21 条工具轨迹，共 **84 次真实模型调用**，84 次完成、0 次错误、**21/21 岗位全通过、文本 100/100、轨迹 100/100**；prompt 110,213 tokens，completion 25,645 tokens，平均延迟 2,490 ms。模型为 `deepseek-chat`，单次运行，不是多次挑最好。产物在 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`，schema `dsh.role-live.v2`。
 - 服务 `http://127.0.0.1:3808` 已就绪。
 

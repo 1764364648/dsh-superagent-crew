@@ -678,11 +678,12 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
         </div>}
         <h4>任务 DAG</h4>
         <table className="dt-table dt-gov-project-items">
-          <thead><tr><th>#</th><th>任务</th><th>岗位 / 负责人</th><th>前置</th><th>状态</th><th /></tr></thead>
+          <thead><tr><th>#</th><th>任务</th><th>岗位 / 负责人</th><th>流程节点 / skill</th><th>前置</th><th>状态</th><th /></tr></thead>
           <tbody>{current.workItems.map((item, index) => <tr key={item.id}>
             <td>{index + 1}</td>
             <td><strong>{item.title}</strong><br /><span className="dt-gov-muted">{item.objective}</span></td>
             <td>{item.roleName}<br /><span className="dt-gov-muted">{item.owner?.profileName ?? '空缺'}</span></td>
+            <td><span className="dt-gov-muted">{item.flowNode ?? '—'}</span><br /><span className="dt-gov-muted">{item.flowSkill ?? (item.flowNode === 'release' ? '人签字' : '—')}</span></td>
             <td>{item.dependsOn.length ? item.dependsOn.join(', ') : '—'}</td>
             <td><span className="dt-gov-project-item-state" data-state={item.status}>{itemState[item.status] ?? item.status}</span></td>
             <td className="dt-gov-row-actions">{item.status === 'blocked' && <Button size="sm" variant="outline"

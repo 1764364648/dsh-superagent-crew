@@ -11,6 +11,7 @@ import { KV } from '../kv.ts'
 import type { Store } from './store.ts'
 import { applyPolicyIgnores, computeReviewMetrics, effectiveVerificationMode, gateBlockers, initVerification, modelKey, normalizeVerificationPolicy, parseReviewInput, recordReviewFailure, recordReview, triageReviewFinding, type ReviewInput, type ReviewTriage, type VerificationPolicy, type VerificationState } from './verification.ts'
 import type { RoleModel } from '../policy.ts'
+import { flowStageFor, type FlowNodeKey } from './flow-skills.ts'
 import { listWakers, profileOf, saveWaker, type Waker, type WakerDraft } from './wakers.ts'
 import { knowledgeSourceOf, type KnowledgeSource } from './knowledge-registry.ts'
 import { approvalPolicyFor, approvalQuorumFor, type RoleApprovalPolicy } from './role-policy.ts'
@@ -67,6 +68,10 @@ export interface ProjectWorkItem {
   endedAt?: string
   outcome?: string
   detail?: string
+  /** The process node this task serves, resolved when the DAG is planned. */
+  flowNode?: FlowNodeKey
+  /** The package the task owner must load; absent on release tasks, which stay human. */
+  flowSkill?: string
 }
 
 export interface ProjectGate {
@@ -1074,13 +1079,21 @@ const ownerOf = (member: ProjectMember | undefined): ProjectOwner | undefined =>
     profileName: member.profileName ?? member.roleName, ...(member.model ? { model: member.model } : {}),
     ...(member.modelSource ? { modelSource: member.modelSource } : {}) } : undefined
 
+/** Stamp every planned task with the process node and package its eventual ticket must load. */
+function withFlowSkills(items: ProjectWorkItem[]): ProjectWorkItem[] {
+  return items.map(item => {
+    const flow = flowStageFor({ itemId: item.id, role: item.role })
+    return { ...item, flowNode: flow.node, ...flow.skills[0] ? { flowSkill: flow.skills[0] } : {} }
+  })
+}
+
 /** Add the high-risk security checkpoint before implementation; it is a real ticket, not a paper sign-off. */
 function workItemsFor(project: Pick<Project, 'type' | 'risk' | 'team' | 'requirement'>): ProjectWorkItem[] {
   const staffed = new Set(project.team.map(member => member.role))
   // A seat the model did not choose must not leave an orphan task behind: remove its base steps before wiring the
   // remaining DAG, so a lean team really runs a lean workflow instead of blocking on an unstaffed role.
   const items = baseWorkItemsFor(project).filter(item => staffed.has(item.role))
-  if (project.risk !== 'high' || project.type === 'security') return pruneWorkItems(withSpecialistWorkItems(project, items), project.team)
+  if (project.risk !== 'high' || project.type === 'security') return withFlowSkills(pruneWorkItems(withSpecialistWorkItems(project, items), project.team))
   const member = project.team.find(item => item.role === 'security')
   const designId = project.type === 'release' ? '' : project.type === 'ui' ? 'ux-spec' : project.type === 'bugfix' ? 'triage' : 'tech-design'
   const owner = ownerOf(member)
@@ -1100,7 +1113,7 @@ function workItemsFor(project: Pick<Project, 'type' | 'risk' | 'team' | 'require
   if (release && !items.some(item => item.id === 'implement' || item.id === 'fix')) {
     release.dependsOn = [...new Set([...release.dependsOn, 'security-review'])]
   }
-  return pruneWorkItems(withSpecialistWorkItems(project, items), project.team)
+  return withFlowSkills(pruneWorkItems(withSpecialistWorkItems(project, items), project.team))
 }
 
 /** Add real work for signal-selected specialists, then wire the existing review/QA/release chain around them. */

@@ -85,6 +85,11 @@ it('classifies a feature, staffs the core plus specialist seats, and names the t
     'mobile-impl', 'compliance-check', 'review', 'qa', 'ui-e2e', 'deploy', 'delivery-check', 'release'])
   expect(project.workItems.find(item => item.id === 'tech-design')?.dependsOn).toEqual(['research'])
   expect(project.workItems.find(item => item.id === 'review')?.dependsOn).toEqual(['implement', 'mobile-impl', 'compliance-check'])
+  expect(project.workItems.find(item => item.id === 'review')).toMatchObject({ flowNode: 'review', flowSkill: 'flow-review' })
+  expect(project.workItems.find(item => item.id === 'implement')).toMatchObject({ flowNode: 'work', flowSkill: 'flow-execute' })
+  expect(project.workItems.find(item => item.id === 'delivery-check')).toMatchObject({ flowNode: 'done', flowSkill: 'flow-closeout' })
+  expect(project.workItems.find(item => item.id === 'release')).toMatchObject({ flowNode: 'release' })
+  expect(project.workItems.find(item => item.id === 'release')?.flowSkill).toBeUndefined()
 })
 it('adds only the specialists named by the requirement and gives each a real task', () => {
   const project = planProject(store, { requirement: '给网页加登录页，接后端 API，记录埋点，优化启动性能，补使用文档，处理脱敏，支持 Android 客户端', type: 'feature' }, 'Admin')
