@@ -175,7 +175,14 @@ export class Runtime extends Service implements SourceHost {
         usage: (ticket, value, assignment) => {
           governance.recordUsage(ticket, value, assignment)
           const config = store.settings().executor
-          const total = governance.usage(ticket)?.totalTokens ?? 0
+          const usage = governance.usage(ticket)
+          const total = usage?.totalTokens ?? 0
+          // Price the ticket from the same counters the panel shows; cache reads use the
+          // input price and cache writes the output price as a conservative estimate.
+          const costUsd = usage
+            ? ((usage.inputTokens + usage.cacheReadTokens) * config.inputPricePerMillion
+              + (usage.outputTokens + usage.cacheWriteTokens) * config.outputPricePerMillion) / 1_000_000
+            : undefined
           const ticketRecord = store.tickets.get(ticket)
           const owner = ticketRecord?.execution?.waker?.kind === 'waker'
             ? listWakers(store).find(item => item.id === ticketRecord.execution?.waker?.id) : undefined
@@ -183,14 +190,15 @@ export class Runtime extends Service implements SourceHost {
           if (roleBudget && !this.budgetStopped.has(`role:${ticket}`)) {
             const started = Date.parse(ticketRecord?.createdAt ?? '')
             const elapsedMinutes = Number.isFinite(started) ? Math.max(0, (Date.now() - started) / 60_000) : 0
-            const breach = roleBudgetBreach(roleBudget, { totalTokens: total, elapsedMinutes })
+            const breach = roleBudgetBreach(roleBudget, { totalTokens: total, elapsedMinutes, costUsd })
             if (breach) {
               this.budgetStopped.add(`role:${ticket}`)
               governance.audit({ kind: 'budget', actor: 'executor', action: `role-${breach.metric}-limit`, ticket,
                 detail: `${owner?.name ?? owner?.role ?? 'role'} reached ${breach.used} ${breach.metric} (limit ${breach.limit}); stopping the ticket` })
               this.engine?.stopTicket(ticket)
+              const label = breach.metric === 'tokens' ? 'token' : breach.metric === 'minutes' ? '耗时' : '美元成本'
               sessions.notify(`budget:role:${ticket}`, { ticket, metric: breach.metric, limit: breach.limit, used: breach.used },
-                `工单 ${ticket} 已达到岗位 ${owner?.name ?? owner?.role ?? ''} 的 ${breach.metric === 'tokens' ? 'token' : '耗时'}上限 ${breach.limit}，已自动停止；调整岗位预算或拆分任务后重试。`)
+                `工单 ${ticket} 已达到岗位 ${owner?.name ?? owner?.role ?? ''} 的 ${label}上限 ${breach.limit}，已自动停止；调整岗位预算或拆分任务后重试。`)
             }
           }
           if (config.ticketTokenLimit > 0 && total >= config.ticketTokenLimit && !this.budgetStopped.has(`ticket:${ticket}`)) {

@@ -19,7 +19,16 @@ describe('role budget breach', () => {
   })
 
   it('allows a ticket below every ceiling', () => {
-    expect(roleBudgetBreach(budget, { totalTokens: 59_999, elapsedMinutes: 119 })).toBeUndefined()
+    expect(roleBudgetBreach(budget, { totalTokens: 59_999, elapsedMinutes: 119, costUsd: 1.49 })).toBeUndefined()
+  })
+
+  it('stops a ticket at its cost ceiling', () => {
+    expect(roleBudgetBreach(budget, { totalTokens: 5_000, elapsedMinutes: 10, costUsd: 1.51 }))
+      .toEqual({ metric: 'cost', used: 1.51, limit: 1.5 })
+  })
+
+  it('does not enforce cost when the ticket has no price estimate', () => {
+    expect(roleBudgetBreach(budget, { totalTokens: 5_000, elapsedMinutes: 10 })).toBeUndefined()
   })
 
   it('treats a zero ceiling as not configured', () => {

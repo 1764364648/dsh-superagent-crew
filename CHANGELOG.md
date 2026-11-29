@@ -13,9 +13,9 @@ without changing the bundle's tool surface.
   five output contracts, layered memory scopes, grounded knowledge sources and a
   per-ticket token/minute/cost budget per role.
 - **Role budget stop** (`src/app/role-budget.ts`): the runtime usage callback reads the
-  ticket owner's role budget and stops the ticket at its token or wall-clock ceiling with
-  an audit event; a zero ceiling means not configured, and the USD ceiling is recorded
-  but not enforced.
+  ticket owner's role budget and stops the ticket at its token, wall-clock or USD ceiling
+  with an audit event; a zero ceiling means not configured. Cost is estimated from the
+  input/output/cache counters and the configured per-million prices.
 - **Knowledge grounding registry** (`src/app/knowledge-registry.ts`): 46 labels resolve to
   a real repository file and heading, with owner and freshness window; a test fails when a
   path or heading disappears.
@@ -77,7 +77,8 @@ without changing the bundle's tool surface.
   trajectories, and is not yet in CI.
 - Memory scopes and knowledge sources are in the profile and prompt but the runtime does
   not enforce memory-layer writes or knowledge expiry.
-- The USD role budget ceiling is recorded but not enforced.
+- Approval tiers are global policy rules; per-role approval thresholds are not configurable
+  yet.
 - The full local suite on Windows has 46 host-specific failures; role, policy and
   documentation tests pass.
 

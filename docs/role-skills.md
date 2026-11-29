@@ -156,16 +156,16 @@ node --experimental-transform-types 'D:\dsh-superagent\repo\scripts\role-eval.ts
 | 维度 | 本系统当前状态 | 公开方案共同做法 | 判断 |
 | --- | --- | --- | --- |
 | 角色指令 | 1.3.0 每个档案有职责、不承担、工具边界、完成定义、交接、停止/升级、五项输出契约 | 把角色说明当配置代码，明确身份、范围、步骤和反模式 | 已对齐 |
-| 工具权限 | 五个布尔开关 + 岗位级路径/命令/域名三张白名单，在工具入参层拦截；Session 统一 `workspace-write`，由官方 OS 沙箱兜底 | 路径、命令前缀、域名、allow/ask/deny 分级，sandbox 隔离 | 部分，进程沙箱已落地；审批分级仍缺，Windows ACL 读未隔离 |
+| 工具权限 | 五个布尔开关 + 岗位级路径/命令/域名三张白名单，在工具入参层拦截；worker Session 统一 `workspace-write`，由官方 OS 沙箱兜底 | 路径、命令前缀、域名、allow/ask/deny 分级，sandbox 隔离 | 部分，进程沙箱已落地；岗位级审批阈值未分化，Windows ACL 读未隔离 |
 | 门禁与审计 | 未真实加载门禁技能前拒绝写文件/改文件/执行命令；新增 `GET governance/audit` 导出链式审计事件和完整性判决 | 多数只靠提示词或人工检查 | 强项；审计导出已产品化，真实 worker 回放仍缺 |
 | 记忆策略 | 档案有 working 24h 读写、episodic 30d 只读、semantic 只读且必须引用来源，并写入提示 | 分 working/episodic/semantic，规定读写范围和过期 | 部分，档案与提示已分层，运行时未强制拦截越层写入 |
 | 知识接地 | 46 个标签逐一绑定仓库文件+标题，测试校验路径和标题存在；带 owner 和 freshnessDays | 绑定可检索的知识源、引用和新鲜度 | 已落地路径与标题，未做自动过期和检索索引 |
 | 评测与回放 | 21×3 静态基线 21/21；新增 21×3 真实模型 live eval，63/63 完成、21/21 通过、平均 100，记录 token 与延迟 | live task eval、轨迹评分、成本/延迟、回归集进 CI | 角色级 live 行为评测已落地；仍是无工具轨迹，未进 CI |
 | 交接与升级 | 文本契约写清交接对象和停止条件；live 场景验证越权代做会被拒 | 结构化 handoff、typed input/output、审批点 | 部分，未做 schema 校验 |
-| 成本与模型路由 | 岗位档案有 `budget`（token/分钟/美元）；员工可选模型；全局预算/fallback | 按岗位选模型，按任务设 token/时间预算 | 部分：岗位 token/分钟超限在 `usage` 回调强制停；美元成本未强制停，无岗位默认模型 |
+| 成本与模型路由 | 岗位档案有 `budget`（token/分钟/美元）；员工可选模型；全局预算/fallback | 按岗位选模型，按任务设 token/时间预算 | 部分：岗位 token/分钟超限在 `usage` 回调强制停；美元成本已按单价估算并强制停，无岗位默认模型 |
 | 多智能体编排 | 项目编制、DAG、组内分工、leader、按需上场 | 编排器 + 子 agent + 汇总，避免子 agent 互相对话 | 强项 |
 
-结论：**“最好”仍不成立**。这套配置在门禁、权限矩阵、多岗位编排、真实模型 live 行为评测、审计导出、岗位 token/耗时预算强制停和 OS 进程沙箱上已经强于多数公开示例；但审批分级、记忆分层的运行时强制、知识自动过期/检索、带工具的轨迹评分、岗位美元成本强制停仍未达到公开顶级方案的水平。准确说法是“可上岗、可复现、可公开比较的强基线”，不是“行业最佳”。
+结论：**“最好”仍不成立**。这套配置在门禁、权限矩阵、多岗位编排、真实模型 live 行为评测、审计导出、岗位 token/耗时预算强制停和 OS 进程沙箱上已经强于多数公开示例；但记忆分层的运行时强制、知识自动过期/检索、带工具的轨迹评分、岗位级差异化审批阈值仍未达到公开顶级方案的水平。准确说法是“可上岗、可复现、可公开比较的强基线”，不是“行业最佳”。
 
 来源：`https://qoder.com/experts`、腾讯 CodeBuddy Agent Teams 公开文档、`https://docs.github.com/en/copilot/how-tos/use-copilot-agents/customize-copilot-agents`、`https://www.salesforce.com/agentforce/`、`https://www.anthropic.com/engineering/multi-agent-research-system`。
 
