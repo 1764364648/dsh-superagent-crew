@@ -22,7 +22,7 @@ export type ApprovalCategory = 'tag' | 'release' | 'publish' | 'destructive' | '
  */
 export interface RoleApprovalPolicy {
   tier: 'standard' | 'elevated' | 'critical'
-  /** Legacy category list retained for stored 1.5.0 profiles; it no longer raises the signature count. */
+  /** Legacy category list retained for schema compatibility with stored profiles; it no longer raises the signature count. */
   escalated: ApprovalCategory[]
   quorum: number
   expiresMinutes: number
