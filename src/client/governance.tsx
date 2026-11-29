@@ -1051,18 +1051,21 @@ function Capabilities({ data, remove, confirm, reload }: { data: GovernanceView;
 function Flows({ data, open }: { data: GovernanceView; open: (id: string) => void }) {
   const { t } = usePanel()
   return <Section title={t('governance.flows')} count={data.flows.length} icon="lanes">
-    <p className="dt-hint">接单、点将、执行、审查、质量、收尾各挂一个流程 skill；发布由人签字并执行真实命令，不挂 skill。</p>
+    <p className="dt-hint">接单、点将、执行、审查、质量、收尾各有一个主流程 skill；bug 修复再挂 flow-debug，威胁建模与安全审查再挂 flow-security；发布由人签字并执行真实命令，不挂 skill。</p>
     {data.flows.length === 0 ? <p className="dt-hint">{t('governance.noData')}</p> : data.flows.map(flow =>
       <div className="dt-gov-flow" key={flow.ticketId}>
         <header><button type="button" className="dt-gov-ticket-link" onClick={() => open(flow.ticketId)}>{flow.title}</button>
           <span className="dt-gov-muted">{flow.state}</span>
           {flow.execution && <span className="dt-gov-muted">当前节点 {flow.execution.node} · {flow.execution.skills.join(', ') || '人签字'}</span>}</header>
-        <div className="dt-gov-flow-track">{flow.nodes.map((node, index) => <Fragment key={node.key}>
-          {index > 0 && <span className="dt-gov-flow-arrow">→</span>}
-          <span className="dt-gov-node" data-state={node.status} data-skill-state={node.skillState}
-            title={[node.at ? at(node.at) : '', node.skill ? `${node.skill} · ${node.skillState}` : ''].filter(Boolean).join(' · ') || undefined}>{node.label}
-            {node.skill && <small className="dt-gov-muted"> · {node.skill}</small>}</span>
-        </Fragment>)}</div>
+        <div className="dt-gov-flow-track">{flow.nodes.map((node, index) => {
+          const nodeSkills = node.skills ?? (node.skill ? [node.skill] : [])
+          return <Fragment key={node.key}>
+            {index > 0 && <span className="dt-gov-flow-arrow">→</span>}
+            <span className="dt-gov-node" data-state={node.status} data-skill-state={node.skillState}
+              title={[node.at ? at(node.at) : '', nodeSkills.length ? `${nodeSkills.join(' + ')} · ${node.skillState}` : ''].filter(Boolean).join(' · ') || undefined}>{node.label}
+              {nodeSkills.length > 0 && <small className="dt-gov-muted"> · {nodeSkills.join(' + ')}</small>}</span>
+          </Fragment>
+        })}</div>
       </div>)}
   </Section>
 }

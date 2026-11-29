@@ -6,7 +6,7 @@ import type { Store } from '../store.ts'
 import { listWakers } from '../wakers.ts'
 import { listProjects, type Project } from '../projects.ts'
 import type { AgentRecord, Approval, AuditEvent, ConfigSnapshot, EvalCase, EvalResult, FlowEvent, KillSwitch, KnowledgeEntry, MergeRecord, PolicyConfig, TokenUsage, TraceRecord } from '../governance.ts'
-import { flowSkillFor, flowSkillHealth, type FlowNodeKey, type FlowSkillHealth, type FlowSkillState } from '../flow-skills.ts'
+import { flowSkillHealth, flowSkillsFor, type FlowNodeKey, type FlowSkillHealth, type FlowSkillState } from '../flow-skills.ts'
 
 export interface DoctorCheck { id: string; area: string; status: 'ok' | 'warn' | 'error'; title: string; detail: string; fix?: string }
 export interface DoctorReport { at: string; overall: 'ok' | 'warn' | 'error'; checks: DoctorCheck[] }
@@ -31,7 +31,7 @@ export interface AttemptTicket {
     merged: boolean; mergeCommit?: string; revertedAt?: string }
 }
 export interface FlowNode { key: string; label: string; status: 'done' | 'active' | 'pending' | 'blocked'; at?: string; detail?: string
-  skill?: string; skillState?: FlowSkillState }
+  skill?: string; skills?: string[]; skillState?: FlowSkillState }
 export interface FlowView { ticketId: string; title: string; state: string; nodes: FlowNode[]; events: FlowEvent[]
   /** What the ticket was actually dispatched to load, resolved from its project item or role. */
   execution?: { node: FlowNodeKey; skills: string[] } }
@@ -231,10 +231,11 @@ export function governanceView(input: {
     for (const event of events) latest.set(event.node, event)
     const nodes: FlowNode[] = (Object.keys(nodeLabels) as FlowEvent['node'][]).map(node => {
       const event = latest.get(node)
-      const spec = flowSkillFor(node)
+      const specs = flowSkillsFor(node)
       return { key: node, label: nodeLabels[node], status: event?.status ?? 'pending', ...event ? { at: event.at } : {},
         ...event?.detail ? { detail: event.detail } : {},
-        ...spec ? { skill: spec.skill } : {}, ...spec ? { skillState: flowSkills.byNode[node] } : {} }
+        ...specs.length ? { skill: specs[0]!.skill, skills: specs.map(spec => spec.skill) } : {},
+        ...specs.length ? { skillState: flowSkills.byNode[node] } : {} }
     })
     const ended = !!ticket.ended
     const active = !ended && ticket.assignments.at(-1)?.state === 'running'

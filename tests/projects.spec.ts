@@ -144,6 +144,7 @@ it('adds a security role, a security-review task, and an independent security ga
   expect(project.team.find(member => member.role === 'security')).toMatchObject({ profileName: '安全与合规工程师', missing: false })
   const securityItem = project.workItems.find(item => item.id === 'security-review')
   expect(securityItem?.dependsOn).toEqual(['tech-design'])
+  expect(securityItem).toMatchObject({ flowNode: 'review', flowSkill: 'flow-security' })
   expect(project.workItems.find(item => item.id === 'implement')?.dependsOn).toEqual(['tech-design', 'security-review'])
   expect(project.gates.find(gate => gate.id === 'security')).toMatchObject({ ownerRoles: ['security'],
     itemIds: ['security-review'] })
@@ -366,5 +367,6 @@ it('does not put an orphan task into the DAG when a high-risk roster omits an op
   expect(project.team.map(member => member.role)).toEqual(['pm', 'tech-lead', 'security', 'implementer', 'reviewer', 'qa', 'devops', 'release'])
   expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'sec-design', 'threat-model', 'implement', 'review', 'qa', 'deploy', 'release'])
   expect(project.workItems.find(item => item.id === 'threat-model')?.dependsOn).toEqual(['sec-design'])
+  expect(project.workItems.find(item => item.id === 'threat-model')).toMatchObject({ flowNode: 'work', flowSkill: 'flow-security' })
   expect(project.workItems.find(item => item.id === 'review')?.dependsOn).toEqual(['implement'])
 })

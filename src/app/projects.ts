@@ -339,7 +339,7 @@ export const ROLE_FLOW_SKILLS: Record<ProjectRoleId, string[]> = {
   performance: ['flow-execute'],
   compliance: ['flow-review'],
   implementer: ['flow-execute'],
-  debugger: ['flow-execute'],
+  debugger: ['flow-debug'],
   reviewer: ['flow-review'],
   qa: ['flow-quality'],
   'ui-operator': ['flow-quality'],
@@ -347,7 +347,7 @@ export const ROLE_FLOW_SKILLS: Record<ProjectRoleId, string[]> = {
   docs: ['flow-closeout'],
   release: ['flow-closeout'],
   ux: ['flow-intake'],
-  security: ['flow-review'],
+  security: ['flow-security'],
 }
 
 /**
@@ -772,7 +772,7 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
     permissions.merge ? '合并前必须有审查通过和测试证据，不绕过保护分支。' : '不得合并受保护分支。',
   ]
   return {
-    version: '1.7.0',
+    version: '1.8.0',
     instructions: [
       `你是「${definition.name}」。`,
       `职责：${definition.charter}`,

@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-11-29T06:27:30.907Z",
+  "generatedAt": "2026-11-29T07:03:38.328Z",
   "mode": "static-coverage",
   "liveEval": false,
   "dshHome": "D:\\dsh-superagent\\home",
-  "skillCount": 54,
+  "skillCount": 56,
   "scanCounts": {
-    "clean": 49,
+    "clean": 51,
     "review": 5,
     "blocked": 0
   },
@@ -17,7 +17,7 @@
     {
       "role": "pm",
       "name": "产品经理",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -35,7 +35,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -75,7 +75,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -115,7 +115,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -147,7 +147,7 @@
     {
       "role": "delivery",
       "name": "交付经理",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -165,7 +165,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -205,7 +205,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -245,7 +245,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -277,7 +277,7 @@
     {
       "role": "research",
       "name": "调研员",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -295,7 +295,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -335,7 +335,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -375,7 +375,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -407,7 +407,7 @@
     {
       "role": "tech-lead",
       "name": "技术负责人 / 架构师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -425,7 +425,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -465,7 +465,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -505,7 +505,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -537,7 +537,7 @@
     {
       "role": "dba",
       "name": "数据库工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -555,7 +555,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -595,7 +595,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -635,7 +635,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -667,7 +667,7 @@
     {
       "role": "frontend",
       "name": "前端工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -685,7 +685,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -725,7 +725,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -765,7 +765,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -797,7 +797,7 @@
     {
       "role": "backend",
       "name": "后端工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -815,7 +815,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -855,7 +855,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -895,7 +895,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -927,7 +927,7 @@
     {
       "role": "mobile",
       "name": "移动端工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -945,7 +945,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -985,7 +985,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1025,7 +1025,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1057,7 +1057,7 @@
     {
       "role": "data",
       "name": "数据分析师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1075,7 +1075,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1115,7 +1115,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1155,7 +1155,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1187,7 +1187,7 @@
     {
       "role": "performance",
       "name": "性能工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1205,7 +1205,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1245,7 +1245,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1285,7 +1285,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1317,7 +1317,7 @@
     {
       "role": "compliance",
       "name": "合规与隐私工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1335,7 +1335,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1375,7 +1375,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1415,7 +1415,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1447,7 +1447,7 @@
     {
       "role": "implementer",
       "name": "实现工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1465,7 +1465,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1505,7 +1505,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1545,7 +1545,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1577,7 +1577,7 @@
     {
       "role": "debugger",
       "name": "故障诊断工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1595,7 +1595,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1635,7 +1635,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1675,7 +1675,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1707,7 +1707,7 @@
     {
       "role": "reviewer",
       "name": "代码审查员",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1725,7 +1725,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1765,7 +1765,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1805,7 +1805,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1837,7 +1837,7 @@
     {
       "role": "qa",
       "name": "QA / 构建工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1855,7 +1855,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1895,7 +1895,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1935,7 +1935,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -1967,7 +1967,7 @@
     {
       "role": "ui-operator",
       "name": "UI 操作者",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1985,7 +1985,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2025,7 +2025,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2065,7 +2065,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2097,7 +2097,7 @@
     {
       "role": "devops",
       "name": "运维工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -2115,7 +2115,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2155,7 +2155,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2195,7 +2195,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2227,7 +2227,7 @@
     {
       "role": "docs",
       "name": "文档工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -2245,7 +2245,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2285,7 +2285,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2325,7 +2325,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2357,7 +2357,7 @@
     {
       "role": "release",
       "name": "发布工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -2375,7 +2375,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2415,7 +2415,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2455,7 +2455,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2487,7 +2487,7 @@
     {
       "role": "ux",
       "name": "UI/UX 设计师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -2505,7 +2505,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2545,7 +2545,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2585,7 +2585,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2617,7 +2617,7 @@
     {
       "role": "security",
       "name": "安全工程师",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -2635,7 +2635,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2675,7 +2675,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2715,7 +2715,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.7.0"
+              "detail": "v1.8.0"
             },
             {
               "id": "skills",
@@ -2870,6 +2870,21 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\flow-closeout"
     },
+    "flow-debug": {
+      "name": "flow-debug",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "2ae7dc53c79074817a9c7e018b9bea3cf107af7eff1e3acd518fee290d718da6",
+      "bytes": 6511,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\flow-debug"
+    },
     "flow-execute": {
       "name": "flow-execute",
       "found": true,
@@ -2929,6 +2944,21 @@
       },
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\flow-review"
+    },
+    "flow-security": {
+      "name": "flow-security",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "57985de20d476693746e039f0365d79c4565817aca833c03c0f133c3b0dd8a09",
+      "bytes": 7421,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\flow-security"
     },
     "flow-staffing": {
       "name": "flow-staffing",

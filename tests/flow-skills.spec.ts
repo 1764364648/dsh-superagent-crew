@@ -1,9 +1,9 @@
-/** Process-node skills: one package per stage, release left to a human signature. */
+/** Process-node skills: six primary packages plus two node specialists, release left to a human signature. */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { FLOW_SKILL_NAMES, FLOW_SKILLS, flowSkillFor, flowSkillGate, flowSkillGateForSkills, flowSkillHealth, flowStageFor } from '../src/app/flow-skills.ts'
+import { FLOW_SKILL_NAMES, FLOW_SKILLS, FLOW_SPECIALIST_SKILLS, flowSkillFor, flowSkillGate, flowSkillGateForSkills, flowSkillHealth, flowSkillsFor, flowStageFor } from '../src/app/flow-skills.ts'
 
 let home: string
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'flow-skills-')) })
@@ -16,9 +16,14 @@ const writeSkill = (name: string, body: string, script = false) => {
   if (script) { mkdirSync(join(folder, 'scripts'), { recursive: true }); writeFileSync(join(folder, 'scripts', 'run.sh'), 'echo hi', 'utf8') }
 }
 
-it('maps six process nodes and leaves release to a human signature', () => {
-  expect(FLOW_SKILL_NAMES).toHaveLength(6)
+it('maps six primary process nodes plus two specialists and leaves release to a human signature', () => {
+  expect(FLOW_SKILL_NAMES).toHaveLength(8)
   expect(Object.keys(FLOW_SKILLS)).toEqual(['intake', 'dispatch', 'work', 'review', 'quality', 'done'])
+  expect(FLOW_SPECIALIST_SKILLS.work?.map(spec => spec.skill)).toEqual(['flow-debug'])
+  expect(FLOW_SPECIALIST_SKILLS.review?.map(spec => spec.skill)).toEqual(['flow-security'])
+  expect(flowSkillsFor('work').map(spec => spec.skill)).toEqual(['flow-execute', 'flow-debug'])
+  expect(flowSkillsFor('review').map(spec => spec.skill)).toEqual(['flow-review', 'flow-security'])
+  expect(flowSkillsFor('release')).toEqual([])
   expect(flowSkillFor('release')).toBeUndefined()
   expect(flowSkillFor('intake')?.skill).toBe('flow-intake')
   expect(flowSkillFor('done')?.skill).toBe('flow-closeout')
@@ -30,7 +35,7 @@ it('certifies every flow package and exposes a per-node state', () => {
   expect(health.ready).toBe(true)
   expect(health.byNode.intake).toBe('clean')
   expect(health.byNode.release).toBe('human')
-  expect(health.specs).toHaveLength(6)
+  expect(health.specs).toHaveLength(8)
 })
 
 it('marks a missing flow package and a script-bearing package, never silently', () => {
@@ -42,6 +47,16 @@ it('marks a missing flow package and a script-bearing package, never silently', 
   expect(health.byNode.work).toBe('missing')
   expect(health.ready).toBe(false)
   expect(health.missing).toContain('flow-execute')
+})
+
+it('certifies a node specialist separately from its primary package', () => {
+  for (const name of FLOW_SKILL_NAMES.filter(name => name !== 'flow-security')) {
+    writeSkill(name, `---\nname: ${name}\ndescription: ${name} test pack.\n---\nDo the flow work.\n`)
+  }
+  const health = flowSkillHealth(home)
+  expect(health.byNode.review).toBe('missing')
+  expect(health.missing).toContain('flow-security')
+  expect(health.ready).toBe(false)
 })
 
 it('gates a stage until the named package has actually loaded', () => {
@@ -58,6 +73,15 @@ it('resolves a project ticket to the node of its own work item', () => {
   expect(flowStageFor({ itemId: 'ui-e2e' })).toMatchObject({ node: 'quality', skills: ['flow-quality'] })
   expect(flowStageFor({ itemId: 'release' })).toMatchObject({ node: 'release', skills: [] })
   expect(flowStageFor({ itemId: 'deploy' })).toMatchObject({ node: 'release', skills: [] })
+})
+
+it('routes bug fixes and security work to their specialists', () => {
+  expect(flowStageFor({ itemId: 'fix' })).toMatchObject({ node: 'work', skills: ['flow-debug'] })
+  expect(flowStageFor({ itemId: 'triage' })).toMatchObject({ node: 'work', skills: ['flow-debug'] })
+  expect(flowStageFor({ itemId: 'threat-model' })).toMatchObject({ node: 'work', skills: ['flow-security'] })
+  expect(flowStageFor({ itemId: 'security-review' })).toMatchObject({ node: 'review', skills: ['flow-security'] })
+  expect(flowStageFor({ role: 'security' })).toMatchObject({ node: 'review', skills: ['flow-security'] })
+  expect(flowStageFor({ role: 'debugger' })).toMatchObject({ node: 'work', skills: ['flow-debug'] })
 })
 
 it('falls back to what an ad-hoc ticket role actually does', () => {
