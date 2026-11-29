@@ -67,7 +67,7 @@ export interface HttpHost {
   teamAvailable(): boolean
   /** Governance records and the projected governance page, including live startup diagnostics. */
   readonly governance: Pick<Governance, 'snapshot' | 'snapshots' | 'restore' | 'approvals' | 'decideApproval' | 'knowledge' | 'saveKnowledge'
-    | 'deleteKnowledge' | 'searchKnowledge' | 'audit' | 'verifyAudit' | 'resealAudit' | 'confirmKnowledge' | 'evalCases' | 'saveEval'
+    | 'deleteKnowledge' | 'searchKnowledge' | 'audit' | 'auditExport' | 'verifyAudit' | 'resealAudit' | 'confirmKnowledge' | 'evalCases' | 'saveEval'
     | 'deleteEval' | 'sweepAgents' | 'retireAgent' | 'policyConfig' | 'savePolicy' | 'killSwitch' | 'setKillSwitch'
     | 'metricsText' | 'otlpTrace' | 'trace' | 'promoteEval'>
   governanceView(actor?: string): Promise<GovernanceView>
@@ -199,6 +199,7 @@ const DecisionsQuery = z.object({ kind: z.string().default(''), window: z.litera
   limit: limit(30, 200) })
 const count = z.coerce.number().int().nonnegative()
 const PromptsQuery = z.object({ revision: count.optional(), offset: count.default(0) })
+const AuditQuery = z.object({ limit: limit(1000, 10_000) })
 const SourceBlock = z.templateLiteral(['source:', z.string().regex(/^[a-z][a-z0-9-]*$/)])
 const SettingsBlockSchema = z.union([z.enum(['policy', 'eval', 'executor', 'chatRouter']), SourceBlock])
 const SaveRequest = z.object({ value: z.unknown(), revision: z.number().int().nonnegative() })
@@ -422,6 +423,7 @@ function routes(runtime: HttpHost): Routes {
     },
     'POST governance/knowledge/:id/confirm': ({ actor, params }) => runtime.governance.confirmKnowledge(params.id, actor),
     'DELETE governance/knowledge/:id': ({ params }) => { runtime.governance.deleteKnowledge(params.id); return { deleted: params.id } },
+    'GET governance/audit': ({ query }) => runtime.governance.auditExport(AuditQuery.parse(query).limit),
     'POST governance/audit/reseal': ({ actor }) => runtime.governance.resealAudit(actor),
     'GET governance/metrics': () => runtime.governance.metricsText(),
     'GET governance/traces/:id': ({ params }) => ({ traceId: runtime.governance.trace(params.id)?.traceId ?? '',

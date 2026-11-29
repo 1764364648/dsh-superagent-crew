@@ -389,6 +389,8 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'POST governance/knowledge/:id/confirm': { answer: ({ params }) => ({ id: params.id, title: 'Note', body: 'Body', tags: [],
     updatedAt: '2026-09-22T00:00:00Z', status: 'confirmed' }) },
   'DELETE governance/knowledge/:id': { answer: ({ params }) => ({ deleted: params.id }) },
+  'GET governance/audit': { query: ['limit'], answer: () => ({ schema: 'dsh.audit.v1',
+    exportedAt: '2026-09-22T00:00:00Z', verification: { ok: true, checked: 0 }, events: [] }) },
   'POST governance/audit/reseal': { answer: () => ({ sealed: 0 }) },
   'POST governance/agents/sweep': { answer: () => ({ swept: 0 }) },
   'PUT governance/policy': { body: true, answer: () => ({ version: 'test', updatedAt: '2026-09-22T00:00:00Z', actor: 'Admin', rules: [] }) },

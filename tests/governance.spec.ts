@@ -76,6 +76,9 @@ it('chains audit rows so an edited row is detected, and re-seals legacy rows', (
   governance.audit({ kind: 'system', actor: 'tester', action: 'first', detail: 'one' })
   governance.audit({ kind: 'system', actor: 'tester', action: 'second', detail: 'two' })
   expect(governance.verifyAudit()).toMatchObject({ ok: true, checked: 2 })
+  const exported = governance.auditExport(2)
+  expect(exported).toMatchObject({ schema: 'dsh.audit.v1', verification: { ok: true, checked: 2 } })
+  expect(exported.events.map(event => event.seq)).toEqual([1, 2])
   const second = store.get(KV.governance.audit(2)) as AuditEvent
   store.set(KV.governance.audit(2), { ...second, detail: 'tampered' })
   expect(governance.verifyAudit()).toMatchObject({ ok: false, brokenAt: 2 })

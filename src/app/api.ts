@@ -11,7 +11,7 @@ import type { DecisionListView, SearchView, ThreadDetailView, ThreadListView } f
 import type { TicketBoardView, TicketListView } from './views/tickets.ts'
 import type { WorkforceView } from './views/workforce.ts'
 import type { GovernanceView } from './views/governance.ts'
-import type { Approval, EvalCase } from './governance.ts'
+import type { Approval, AuditExport, EvalCase } from './governance.ts'
 import type { Project, ProjectPlanInput, ProjectRoleId, ProjectStaffing } from './projects.ts'
 
 export const TICKET_FILTERS = ['open', 'person', 'working', 'idle', 'ended'] as const
@@ -82,6 +82,7 @@ export interface Api {
     response: GovernanceView['capabilities']['knowledge'][number] }
   'POST governance/knowledge/:id/confirm': { response: GovernanceView['capabilities']['knowledge'][number] }
   'DELETE governance/knowledge/:id': { response: { deleted: string } }
+  'GET governance/audit': { query?: { limit?: string }; response: AuditExport }
   'POST governance/audit/reseal': { response: { sealed: number } }
   'POST governance/agents/sweep': { response: { swept: number } }
   'POST governance/agents/:id/retire': { body: { reason?: string }; response: { id: string; status: string } }

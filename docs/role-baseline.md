@@ -1,6 +1,6 @@
 # Role baseline
 
-Generated: 2026-11-29T02:26:56.047Z
+Generated: 2026-11-29T03:10:21.999Z
 
 - DSH_HOME: `D:\dsh-superagent\home`
 - Mode: static coverage baseline (live model eval: no)

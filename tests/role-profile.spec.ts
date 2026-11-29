@@ -1,5 +1,5 @@
 /** Role profiles, the skill-load gate and the skill manifest contract. */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -35,6 +35,15 @@ it('gives every role a complete versioned profile with a real gate skill', () =>
     expect(profile.tools.length).toBeGreaterThan(8)
     expect(new Set(profile.tools).size).toBe(profile.tools.length)
     expect(profile.knowledge.length).toBeGreaterThan(0)
+    for (const label of profile.knowledge) {
+      expect(profile.knowledgeSources[label], `${role} missing source for ${label}`).toBeDefined()
+    }
+    expect(profile.memoryScopes.working).toMatchObject({ read: true, write: true, ttlHours: 24 })
+    expect(profile.memoryScopes.episodic).toMatchObject({ read: true, write: false, ttlDays: 30 })
+    expect(profile.memoryScopes.semantic).toMatchObject({ read: true, write: false, requiresSource: true })
+    expect(profile.budget.maxTokens).toBeGreaterThan(0)
+    expect(profile.budget.maxMinutes).toBeGreaterThan(0)
+    expect(profile.budget.maxCostUsd).toBeGreaterThan(0)
     expect(profile.memory.length).toBeGreaterThan(0)
     expect(profile.permissions).toBeDefined()
     expect(profile.gateSkills.length).toBeGreaterThan(0)
@@ -48,15 +57,29 @@ it('gives every role a complete versioned profile with a real gate skill', () =>
   expect(ROLE_LIBRARY['ui-operator'].profile.tools).not.toContain('bash')
 })
 
+it('grounds every knowledge label in a file and heading that actually exists', () => {
+  for (const role of PROJECT_ROLE_IDS) {
+    for (const [label, source] of Object.entries(ROLE_LIBRARY[role].profile.knowledgeSources)) {
+      const path = join(process.cwd(), source.path)
+      expect(existsSync(path), `${role}/${label} -> ${source.path}`).toBe(true)
+      expect(readFileSync(path, 'utf8'), `${role}/${label} -> ${source.path}#${source.section}`)
+        .toContain(`## ${source.section}`)
+    }
+  }
+})
+
 it('writes the profile into a new employee and renders its permissions and gate in the prompt', () => {
   const seat = waker('前端', ROLE_LIBRARY.frontend.name, { skills: ROLE_LIBRARY.frontend.skills,
     tools: ROLE_LIBRARY.frontend.profile.tools, roleProfile: ROLE_LIBRARY.frontend.profile })
   const profile = profileOf(store, 'waker', seat.id)!
-  expect(profile.roleProfile?.version).toBe('1.2.0')
-  expect(profilePrompt(profile)).toContain('Role profile v1.2.0')
+  expect(profile.roleProfile?.version).toBe('1.3.0')
+  expect(profilePrompt(profile)).toContain('Role profile v1.3.0')
   expect(profilePrompt(profile)).toContain('Hard gate: before write/edit')
   expect(profilePrompt(profile)).toContain('frontend-design')
   expect(profilePrompt(profile)).toContain('write=yes')
+  expect(profilePrompt(profile)).toContain('Grounded sources:')
+  expect(profilePrompt(profile)).toContain('Memory scopes: working')
+  expect(profilePrompt(profile)).toContain('Ticket budget:')
 })
 
 it('backfills missing profiles and tools without touching custom tools', () => {
@@ -66,7 +89,7 @@ it('backfills missing profiles and tools without touching custom tools', () => {
   store.set(KV.workers.waker('custom'), { ...base, id: 'custom', name: '审查员工', role: ROLE_LIBRARY.reviewer.name, tools: ['read', 'grep'] })
   const changed = backfillRoleProfiles(store)
   expect(changed).toBe(2)
-  expect(listWakers(store).find(seat => seat.id === 'old')?.roleProfile?.version).toBe('1.2.0')
+  expect(listWakers(store).find(seat => seat.id === 'old')?.roleProfile?.version).toBe('1.3.0')
   expect(listWakers(store).find(seat => seat.id === 'old')?.tools).toEqual(ROLE_LIBRARY.frontend.profile.tools)
   expect(listWakers(store).find(seat => seat.id === 'custom')?.tools).toEqual(['read', 'grep'])
 })

@@ -60,16 +60,35 @@ const RolePermissionsSchema = z.object({
   allowCommands: z.array(z.string().trim().min(1).max(64)).max(48).default([]),
   allowDomains: z.array(z.string().trim().min(1).max(160)).max(64).default([]),
 }).strict()
+const RoleMemoryScopeSchema = z.object({
+  read: z.boolean(), write: z.boolean(),
+  ttlHours: z.number().int().positive().optional(),
+  ttlDays: z.number().int().positive().optional(),
+  requiresSource: z.boolean().optional(),
+}).strict()
+const RoleMemoryScopesSchema = z.object({
+  working: RoleMemoryScopeSchema, episodic: RoleMemoryScopeSchema, semantic: RoleMemoryScopeSchema,
+}).strict()
+const RoleBudgetSchema = z.object({
+  maxTokens: z.number().int().positive(), maxMinutes: z.number().int().positive(), maxCostUsd: z.number().positive(),
+}).strict()
+const KnowledgeSourceSchema = z.object({
+  path: z.string().trim().min(1).max(260), section: z.string().trim().min(1).max(120),
+  owner: z.enum(['docs', 'security', 'repo', 'release']), freshnessDays: z.number().int().positive(),
+}).strict()
 /** A complete role profile persisted with the employee, so its powers can be audited without re-deriving them. */
 const RoleProfileSchema = z.object({
   version: z.string().trim().min(1).max(40),
-  instructions: z.string().max(6000),
+  instructions: z.string().max(8000),
   tools: z.array(z.string().trim().min(1).max(64)).max(40),
   knowledge: z.array(z.string().trim().min(1).max(80)).max(20),
+  knowledgeSources: z.record(z.string().trim().min(1).max(80), KnowledgeSourceSchema),
   memory: z.string().max(4000),
+  memoryScopes: RoleMemoryScopesSchema,
   permissions: RolePermissionsSchema,
   gateSkills: z.array(z.string().trim().min(1).max(80)).max(12),
   evals: z.array(z.string().trim().min(1).max(80)).max(20),
+  budget: RoleBudgetSchema,
 }).strict()
 export const WakerDraftSchema = z.object({
   name: Name,
@@ -260,6 +279,9 @@ export function profilePrompt(profile: Profile): string {
     roleProfile && `Role profile v${roleProfile.version}. Permission envelope: write=${roleProfile.permissions.write ? 'yes' : 'no'}, shell=${roleProfile.permissions.shell ? 'yes' : 'no'}, network=${roleProfile.permissions.network ? 'yes' : 'no'}, deploy=${roleProfile.permissions.deploy ? 'yes' : 'no'}, merge=${roleProfile.permissions.merge ? 'yes' : 'no'}.`,
     roleProfile?.gateSkills.length && `Hard gate: before write/edit, pwsh/bash or any network tool, actually load ${roleProfile.gateSkills.join(', ')} with the skill tool. The host denies mutating tools until one of these skills has loaded successfully.`,
     roleProfile?.knowledge.length && `Knowledge to consult: ${roleProfile.knowledge.join(', ')}.`,
+    roleProfile && `Grounded sources: ${Object.entries(roleProfile.knowledgeSources).map(([label, source]) => `${label} → ${source.path}#${source.section}`).join('; ')}. Cite the path when you use one; if a source cannot be opened, stop and report.`,
+    roleProfile && `Memory scopes: working ${roleProfile.memoryScopes.working.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.working.write ? 'write' : 'no-write'} ${roleProfile.memoryScopes.working.ttlHours ?? 0}h; episodic ${roleProfile.memoryScopes.episodic.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.episodic.write ? 'write' : 'no-write'} ${roleProfile.memoryScopes.episodic.ttlDays ?? 0}d; semantic ${roleProfile.memoryScopes.semantic.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.semantic.write ? 'write' : 'no-write'}${roleProfile.memoryScopes.semantic.requiresSource ? ' with a cited source' : ''}. Never turn a temporary inference into long-term memory.`,
+    roleProfile && `Ticket budget: ${roleProfile.budget.maxTokens} tokens, ${roleProfile.budget.maxMinutes} minutes, $${roleProfile.budget.maxCostUsd}. Close out before the limit and hand over unfinished work.`,
     roleProfile?.evals.length && `Certification evals for this role: ${roleProfile.evals.join(', ')}.`,
     profile.skills.length && `Skills this role must load before planning: ${profile.skills.join(', ')}. Call the skill tool for each one, use its workflow, and say which skills you actually loaded; never claim a skill you did not load.`,
     scope.length && `${profile.kind === 'group' ? 'Lead tool scope' : 'Tool scope'}: ${scope.join(', ')}.`,

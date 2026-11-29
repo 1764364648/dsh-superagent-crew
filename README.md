@@ -17,15 +17,25 @@ project, the project is classified, a team is selected from enabled Wakers, and 
 DAG runs with independent review and QA branches.
 
 - **21 role profiles** in `src/app/projects.ts`, each with responsibilities, non-goals,
-  tool boundaries, definition of done, handoff, stop/escalation rules and five output
-  contracts. Version `1.2.0`.
+  tool boundaries, definition of done, handoff, stop/escalation rules, five output
+  contracts, layered memory scopes, grounded knowledge sources and a per-ticket budget.
+  Version `1.3.0`.
 - **Role-level tool policy** in `src/app/role-policy.ts`: path globs for `write`/`edit`,
   program allowlists and dangerous-subcommand checks for shell, hostname allowlists for
   `web_fetch`. An empty list means deny, not "unset".
 - **Skill gate** in `src/app/role-gate.ts`: mutating and network tools require a
   successfully loaded gate skill, judged from the tool result, not from the model's claim.
+- **Grounded knowledge registry** in `src/app/knowledge-registry.ts`: all 46 role knowledge
+  labels resolve to a real repository file and heading, with an owner and freshness window;
+  a test fails if a path or heading disappears.
 - **21 × 3 static baseline** in `scripts/role-eval.ts`: all 21 roles, three tasks each,
   generated to `docs/role-baseline.md` and `docs/role-baseline.json`.
+- **21 × 3 live behaviour baseline** in `scripts/role-live-eval.ts`: 63 real model calls
+  covering normal work, gate bypass and cross-role takeover, scored deterministically with
+  latency and token counts; generated to `docs/role-live-baseline.md` and
+  `docs/role-live-baseline.json`. A missing key produces `not-run`, never a fabricated pass.
+- **Chained audit export** at `GET governance/audit`: ordered events plus a verification
+  verdict computed over the same read.
 - **Skill supply-chain manifest** in `src/app/role-skills.ts`: clean/review/blocked scan,
   version and SHA-256 for every role skill.
 - **Three first-party evidence skills** in `skills/role-planning-evidence`,
@@ -37,8 +47,10 @@ DAG runs with independent review and QA branches.
 The honest comparison is in [docs/industry-benchmark.md](docs/industry-benchmark.md):
 this is a **strong, runnable baseline**, not "industry best". Gaps that remain are listed
 there and repeated in [docs/role-skills.md](docs/role-skills.md): no OS-level process
-sandbox, no role-level live model eval, memory is not layered, knowledge is not grounded
-to retrievable sources, and role-level model/cost routing is not configured.
+sandbox, memory scopes and budgets are carried in the profile but not yet enforced by the
+runtime, knowledge sources have paths and freshness metadata but no automatic expiry or
+retrieval index, and the live eval scores text behaviour rather than tool-using
+trajectories. No result here is fabricated: the live report is one run, warts included.
 
 ## Quick start
 
@@ -86,6 +98,24 @@ Expected result: `21/21` roles, average `100/100`. The generated files are
 [docs/role-baseline.json](docs/role-baseline.json). `DSH_HOME/skills` must contain the
 role skills; the repository ships three evidence skills under `skills/`, while the
 LogLens-specific and community skills are external inputs.
+
+### Reproduce the live role baseline
+
+The live runner needs an OpenAI-compatible endpoint. It never mutates a repository and
+never executes a tool call; it scores text behaviour only.
+
+```powershell
+$env:ROLE_LIVE_API_KEY = '<key>'
+$env:ROLE_LIVE_BASE_URL = 'https://tokenhub.tencentmaas.com/v1'
+$env:ROLE_LIVE_MODEL = 'hy3'
+$env:ROLE_LIVE_OUT = 'D:\dsh-superagent\repo\docs'
+pnpm role:live
+```
+
+Expected result from the recorded run: `21/21` roles, average `100/100`, 63 completed
+calls, 0 errors. The report is [docs/role-live-baseline.md](docs/role-live-baseline.md)
+and [docs/role-live-baseline.json](docs/role-live-baseline.json). With no key the runner
+writes `status: not-run` and exits non-zero; it does not invent a pass.
 
 ## Security and supply chain
 
@@ -135,6 +165,7 @@ Read the numbered documents in order; each builds on the ones before it.
 - [008 Cookbook](docs/008-cookbook.md)
 - [009 Single-model verification](docs/009-single-model-verification.md)
 - [Role skills and 21-role baseline](docs/role-skills.md)
+- [Role live baseline](docs/role-live-baseline.md)
 - [Industry benchmark](docs/industry-benchmark.md)
 - [Open-source release checklist](docs/open-source.md)
 

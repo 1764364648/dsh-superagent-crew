@@ -51,7 +51,9 @@
     "check": "pnpm typecheck && pnpm test && pnpm build",
     "licenses:check": "node scripts/check-licenses.mjs",
     "licenses:report": "node scripts/check-licenses.mjs --write docs/licenses.md",
-    "secrets:check": "node scripts/check-secrets.mjs"
+    "secrets:check": "node scripts/check-secrets.mjs",
+    "role:baseline": "node --experimental-transform-types scripts/role-eval.ts",
+    "role:live": "node --experimental-transform-types scripts/role-live-eval.ts"
   },
   "engines": {
     "node": "^22.19.0 || >=24.0.0",

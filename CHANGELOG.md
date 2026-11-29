@@ -8,9 +8,18 @@ without changing the bundle's tool surface.
 
 ### Added
 
-- **21 role profiles** (`RoleProfile 1.2.0`) for project staffing: responsibilities,
-  non-goals, tool boundaries, definition of done, handoff, stop/escalation conditions and
-  five output contracts per role.
+- **21 role profiles** (`RoleProfile 1.3.0`) for project staffing: responsibilities,
+  non-goals, tool boundaries, definition of done, handoff, stop/escalation conditions,
+  five output contracts, layered memory scopes, grounded knowledge sources and a
+  per-ticket token/minute/cost budget per role.
+- **Knowledge grounding registry** (`src/app/knowledge-registry.ts`): 46 labels resolve to
+  a real repository file and heading, with owner and freshness window; a test fails when a
+  path or heading disappears.
+- **Role-level live eval** (`src/app/role-live.ts`, `scripts/role-live-eval.ts`): 21 roles ×
+  3 scenarios, 63 real model calls, deterministic contract/gate/takeover scoring, token and
+  latency capture. The recorded run completed 63/63 with 21/21 roles passing.
+- **Audit export** at `GET governance/audit`: ordered chained events plus the verification
+  verdict computed over the same read; covered by `tests/governance.spec.ts`.
 - **Role-level path/command/domain policy** (`src/app/role-policy.ts`):
   - `allowPaths` with workspace-relative globs and `..` traversal rejection;
   - `allowCommands` with per-segment program allowlists, command-substitution/redirection
@@ -18,8 +27,8 @@ without changing the bundle's tool surface.
   - `allowDomains` with `*` and `*.example.com` matching.
 - **Runtime wiring** in `sessions.ts`: `tools.guard` runs the skill gate, role policy,
   forbidden-command check and host approval gate in that order.
-- **Tests**: `tests/role-policy.spec.ts` (6 cases) and expanded
-  `tests/role-profile.spec.ts` (5 cases).
+- **Tests**: `tests/role-policy.spec.ts` (6 cases), expanded
+  `tests/role-profile.spec.ts` (6 cases) and `tests/role-live.spec.ts` (4 cases).
 - **Three first-party evidence skills** (`role-planning-evidence`,
   `role-engineering-evidence`, `role-assurance-evidence`), version `1.2.0`, MIT, with
   `Attribution` sections. They cover 17 of 21 roles; the four domain roles keep their
@@ -36,8 +45,9 @@ without changing the bundle's tool surface.
 
 - `RolePermissions` now carries three required arrays in addition to the five booleans.
   Profiles without them keep their previous behavior until migrated.
-- Eight existing LogLens workers were migrated to `roleProfile=1.2.0` and verified in
-  SQLite: all have a gate skill, a role tool scope and the three allowlists.
+- Eight existing LogLens workers were migrated to `roleProfile=1.3.0` and verified in
+  SQLite: all have a gate skill, a role tool scope, the three allowlists, layered memory
+  scopes, grounded knowledge sources and a per-ticket budget.
 - `README.md` rewritten for external readers: quick start, reproducible baseline,
   security boundary, governance links and an explicit "not industry best" statement.
 

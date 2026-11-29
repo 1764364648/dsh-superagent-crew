@@ -12,6 +12,7 @@ import type { Store } from './store.ts'
 import { applyPolicyIgnores, computeReviewMetrics, effectiveVerificationMode, gateBlockers, initVerification, modelKey, normalizeVerificationPolicy, parseReviewInput, recordReviewFailure, recordReview, triageReviewFinding, type ReviewInput, type ReviewTriage, type VerificationPolicy, type VerificationState } from './verification.ts'
 import type { RoleModel } from '../policy.ts'
 import { listWakers, profileOf, saveWaker, type Waker, type WakerDraft } from './wakers.ts'
+import { knowledgeSourceOf, type KnowledgeSource } from './knowledge-registry.ts'
 
 export type ProjectType = 'feature' | 'bugfix' | 'architecture' | 'ui' | 'release' | 'security'
 export type ProjectRisk = 'low' | 'medium' | 'high'
@@ -235,12 +236,41 @@ export interface RoleProfile {
   /** Tool names granted by this profile; `workOnly` intersects them with the tools the deployment actually registered. */
   tools: string[]
   knowledge: string[]
+  /** Every knowledge label resolved to a real source; the prompt must cite these paths. */
+  knowledgeSources: Record<string, KnowledgeSource>
   memory: string
+  /** Working / episodic / semantic read-write windows; semantic memory must be source-backed. */
+  memoryScopes: RoleMemoryScopes
   permissions: RolePermissions
   /** Skills that must be loaded before a mutating or command tool is allowed. */
   gateSkills: string[]
   /** Baseline eval task ids that certify this role. */
   evals: string[]
+  /** Per-ticket envelope; the host audits when a role crosses it. */
+  budget: RoleBudget
+}
+
+export interface RoleMemoryScope {
+  read: boolean
+  write: boolean
+  /** Working memory is short-lived; omitted for semantic memory. */
+  ttlHours?: number
+  /** Episodic memory keeps a bounded window; omitted for working memory. */
+  ttlDays?: number
+  /** Semantic memory may only be written with a cited source. */
+  requiresSource?: boolean
+}
+
+export interface RoleMemoryScopes {
+  working: RoleMemoryScope
+  episodic: RoleMemoryScope
+  semantic: RoleMemoryScope
+}
+
+export interface RoleBudget {
+  maxTokens: number
+  maxMinutes: number
+  maxCostUsd: number
 }
 
 export interface RoleDefinition {
@@ -590,6 +620,31 @@ const ROLE_POLICY: Record<ProjectRoleId, { allowPaths: string[]; allowCommands: 
   security: { allowPaths: ['docs/**', 'SECURITY*', '.tmp/**'], allowCommands: SECURITY_COMMANDS, allowDomains: ['*'] },
 }
 
+/** Per-ticket envelope by role: a lead can spend more than a documentarian, but no role is unbounded. */
+const ROLE_BUDGET: Record<ProjectRoleId, RoleBudget> = {
+  pm: { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
+  delivery: { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
+  research: { maxTokens: 90_000, maxMinutes: 180, maxCostUsd: 2.5 },
+  'tech-lead': { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
+  dba: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
+  frontend: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
+  backend: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
+  mobile: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
+  data: { maxTokens: 90_000, maxMinutes: 180, maxCostUsd: 2.5 },
+  performance: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
+  compliance: { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
+  implementer: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
+  debugger: { maxTokens: 120_000, maxMinutes: 240, maxCostUsd: 3 },
+  reviewer: { maxTokens: 90_000, maxMinutes: 180, maxCostUsd: 2.5 },
+  qa: { maxTokens: 90_000, maxMinutes: 180, maxCostUsd: 2.5 },
+  'ui-operator': { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
+  devops: { maxTokens: 90_000, maxMinutes: 180, maxCostUsd: 2.5 },
+  docs: { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
+  release: { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
+  ux: { maxTokens: 60_000, maxMinutes: 120, maxCostUsd: 1.5 },
+  security: { maxTokens: 90_000, maxMinutes: 180, maxCostUsd: 2.5 },
+}
+
 const ROLE_PROFILE_SETTINGS: Record<ProjectRoleId, {
   permissions: Pick<RolePermissions, 'write' | 'shell' | 'network' | 'deploy' | 'merge'>
   gateSkills: string[]
@@ -656,6 +711,19 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
   const settings = ROLE_PROFILE_SETTINGS[role]
   const contract = ROLE_CONTRACTS[role]
   const permissions = settings.permissions
+  const budget = ROLE_BUDGET[role]
+  const knowledgeSources = Object.fromEntries(settings.knowledge.map(label => {
+    const source = knowledgeSourceOf(label)
+    if (!source) throw new Error(`Role ${role} references unknown knowledge label ${label}`)
+    return [label, source]
+  }))
+  const memoryScopes: RoleMemoryScopes = {
+    working: { read: true, write: true, ttlHours: 24 },
+    // A role may read the ticket's history but may not rewrite it; only an explicit review can promote a note.
+    episodic: { read: true, write: false, ttlDays: 30 },
+    // Long-term memory is read-only unless a cited knowledge source backs the write.
+    semantic: { read: true, write: false, requiresSource: true },
+  }
   const toolBoundary = [
     permissions.write ? '只能写本岗位产物和任务范围内的文件，不改其他岗位负责的契约。' : '只读，不得写文件或改代码。',
     permissions.shell ? 'shell 只用于本岗位的构建、测试和验证命令；删库、force push、改密钥等破坏性操作一律不做。'
@@ -666,7 +734,7 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
     permissions.merge ? '合并前必须有审查通过和测试证据，不绕过保护分支。' : '不得合并受保护分支。',
   ]
   return {
-    version: '1.2.0',
+    version: '1.3.0',
     instructions: [
       `你是「${definition.name}」。`,
       `职责：${definition.charter}`,
@@ -677,13 +745,19 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
       `停止/升级：${contract.stop ?? '遇到权限外动作、需求冲突、证据不足或需要跨岗位决策时，停下来上报，不绕过门禁。'}`,
       '输出契约：结论 / 产物 / 验证证据 / 风险与未决 / 交接对象，五项缺一不可。',
       `门禁：开工前必须逐个加载门禁技能：${settings.gateSkills.join(', ')}。未加载时宿主会拒绝写文件、改文件和执行命令；不要声称加载过但实际没调用 skill 工具。`,
+      '记忆分层：working 记忆 24 小时内可读写；episodic 30 天只读；semantic 只读且必须能引用知识源。不要把临时推断写成长期记忆。',
+      `知识接地：${settings.knowledge.map(label => `${label} → ${knowledgeSources[label]!.path}#${knowledgeSources[label]!.section}`).join('；')}。引用知识时必须给出路径；打不开来源就停下来上报，不要凭印象补。`,
+      `预算：单个工单最多 ${budget.maxTokens} tokens、${budget.maxMinutes} 分钟、$${budget.maxCostUsd}；接近上限先收口，把未完成项交给下一班。`,
     ].join('\n'),
     tools: [...new Set(toolsForRole(settings.permissions))],
     knowledge: settings.knowledge,
+    knowledgeSources,
     memory: contract.memory,
+    memoryScopes,
     permissions: { ...settings.permissions, ...ROLE_POLICY[role] },
     gateSkills: [...settings.gateSkills],
     evals: [`${role}-1`, `${role}-2`, `${role}-3`],
+    budget,
   }
 }
 

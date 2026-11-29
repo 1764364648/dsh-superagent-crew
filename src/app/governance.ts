@@ -130,6 +130,13 @@ export interface AuditEvent {
   hash?: string
   prevHash?: string
 }
+/** A portable audit archive: the ordered chain plus the verdict computed over the same read. */
+export interface AuditExport {
+  schema: 'dsh.audit.v1'
+  exportedAt: string
+  verification: { ok: boolean; checked: number; brokenAt?: number; reason?: string }
+  events: AuditEvent[]
+}
 /** One assignment's own evidence: the diff between its start snapshot and its end, plus its own token counters. */
 export interface AttemptEvidence {
   ticket: string
@@ -396,6 +403,13 @@ export class Governance {
   auditLog(limit = 80): AuditEvent[] {
     return this.store.keys(KV.governance.audit).flatMap(key => this.store.get(key) ?? [])
       .sort((a, b) => b.seq - a.seq).slice(0, limit)
+  }
+  /** Export the chain oldest-first with its verification verdict, so an operator can archive and re-check it. */
+  auditExport(limit = 1000): AuditExport {
+    const events = this.store.keys(KV.governance.audit).flatMap(key => this.store.get(key) ?? [])
+      .sort((a, b) => a.seq - b.seq)
+    return { schema: 'dsh.audit.v1', exportedAt: new Date().toISOString(), verification: this.verifyAudit(),
+      events: events.slice(-Math.max(1, limit)) }
   }
   /** Recompute the chain; legacy rows without a hash are reported instead of being silently trusted. */
   verifyAudit(): { ok: boolean; checked: number; brokenAt?: number; reason?: string } {
