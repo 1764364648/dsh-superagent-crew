@@ -678,10 +678,20 @@ export class Governance {
       detail: `${subject} consumed approval ${approval.id}` })
     return next
   }
-  /** Expire pending/approved checkpoints whose deadline passed; the audit keeps the original evidence. */
+  /** Expire pending/approved approvals whose deadline passed; the audit keeps the original evidence. */
   expireApprovals(): number {
     let expired = 0
-    for (const approval of this.approvals()) {
+    for (const raw of this.approvals()) {
+      let approval = raw
+      // Legacy command holds predate expiresAt; derive the deadline from their creation time and the current tier,
+      // otherwise a day-old pending hold would live forever and contradict the advertised window.
+      if ((approval.kind === 'command' || (!approval.kind && approval.command)) && approval.state === 'pending' && !approval.expiresAt && approval.at) {
+        const bound = this.store.tickets.get(approval.ticket)
+        const policy = approvalPolicyFor(bound?.execution?.waker?.role, bound !== undefined)
+        const expiresAt = new Date(Date.parse(approval.at) + policy.expiresMinutes * 60_000).toISOString()
+        approval = { ...approval, expiresAt }
+        this.store.set(KV.governance.approval(approval.id), approval)
+      }
       if (!approval.expiresAt || approval.expired || Date.parse(approval.expiresAt) > Date.now()) continue
       if (approval.state === 'denied') continue
       const next: Approval = { ...approval, expired: true, ...(approval.state === 'pending' ? { state: 'denied' as const,

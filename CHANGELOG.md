@@ -13,6 +13,9 @@ without changing the bundle's tool surface.
   self-declared actor proves nothing; every sensitive command now needs one signature.
   Tier differences remain in the deadline: standard 120 minutes, elevated 60, critical 30.
 - **RoleProfile** is `1.6.0`; stored `1.5.0` profiles are backfilled once at startup.
+- **Legacy command holds now expire** (`src/app/governance.ts`): a pending hold stored before
+  `expiresAt` existed gets its deadline derived from creation time and the current tier, then
+  expires instead of living forever.
 - **Live baseline regenerated** under the one-approver prompts: 84 calls, 0 errors, 21/21 roles,
   text 100 and tool trajectories 100.
 - The duplicate-signer guard remains for checkpoints that explicitly request two signatures,

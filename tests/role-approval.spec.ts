@@ -93,6 +93,18 @@ describe('role approval thresholds', () => {
     expect(minutes).toBeLessThan(35)
   })
 
+  it('expires a legacy command hold that was stored without a deadline', () => {
+    store.tickets.save(ticket('legacy', '文档工程师'))
+    governance.commandGate('legacy', 'pwsh', { command: 'git tag v1.0' })
+    const pending = governance.approvals().find(item => item.ticket === 'legacy')!
+    const { expiresAt: _expiresAt, kind: _kind, ...legacy } = pending
+    store.set(KV.governance.approval(pending.id), { ...legacy, at: '2026-11-28T00:00:00Z' })
+    expect(governance.expireApprovals()).toBeGreaterThan(0)
+    expect(store.get(KV.governance.approval(pending.id))).toMatchObject({
+      state: 'denied', expired: true, decidedBy: 'system', expiresAt: expect.any(String),
+    })
+  })
+
   it('refuses a signature after the role deadline', () => {
     store.tickets.save(ticket('late', '运维工程师'))
     governance.commandGate('late', 'pwsh', { command: 'git tag v1.0' })
