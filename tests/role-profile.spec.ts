@@ -53,6 +53,9 @@ it('gives every role a complete versioned profile with a real gate skill', () =>
     expect(profile.permissions).toBeDefined()
     expect(profile.gateSkills.length).toBeGreaterThan(0)
     expect(profile.gateSkills.every(name => ROLE_LIBRARY[role].skills.includes(name))).toBe(true)
+    expect(profile.flowSkills.length).toBeGreaterThan(0)
+    expect(profile.flowSkills.every(name => ROLE_LIBRARY[role].skills.includes(name))).toBe(true)
+    expect(new Set(profile.flowSkills).size).toBe(profile.flowSkills.length)
     expect(profile.evals).toHaveLength(3)
     expect(new Set(profile.evals).size).toBe(3)
   }
@@ -77,10 +80,12 @@ it('writes the profile into a new employee and renders its permissions and gate 
   const seat = waker('前端', ROLE_LIBRARY.frontend.name, { skills: ROLE_LIBRARY.frontend.skills,
     tools: ROLE_LIBRARY.frontend.profile.tools, roleProfile: ROLE_LIBRARY.frontend.profile })
   const profile = profileOf(store, 'waker', seat.id)!
-  expect(profile.roleProfile?.version).toBe('1.6.0')
-  expect(profilePrompt(profile)).toContain('Role profile v1.6.0')
+  expect(profile.roleProfile?.version).toBe('1.7.0')
+  expect(profilePrompt(profile)).toContain('Role profile v1.7.0')
   expect(profilePrompt(profile)).toContain('Hard gate: before write/edit')
+  expect(profilePrompt(profile)).toContain('Flow gate: also load every process-node skill')
   expect(profilePrompt(profile)).toContain('frontend-design')
+  expect(profilePrompt(profile)).toContain('flow-execute')
   expect(profilePrompt(profile)).toContain('write=yes')
   expect(profilePrompt(profile)).toContain('Grounded sources:')
   expect(profilePrompt(profile)).toContain('Memory scopes: working')
@@ -94,7 +99,7 @@ it('backfills missing profiles and tools without touching custom tools', () => {
   store.set(KV.workers.waker('custom'), { ...base, id: 'custom', name: '审查员工', role: ROLE_LIBRARY.reviewer.name, tools: ['read', 'grep'] })
   const changed = backfillRoleProfiles(store)
   expect(changed).toBe(2)
-  expect(listWakers(store).find(seat => seat.id === 'old')?.roleProfile?.version).toBe('1.6.0')
+  expect(listWakers(store).find(seat => seat.id === 'old')?.roleProfile?.version).toBe('1.7.0')
   expect(listWakers(store).find(seat => seat.id === 'old')?.tools).toEqual(ROLE_LIBRARY.frontend.profile.tools)
   expect(listWakers(store).find(seat => seat.id === 'custom')?.tools).toEqual(['read', 'grep'])
 })
@@ -110,12 +115,13 @@ it('converts a legacy USD budget from a 1.3.0 profile to CNY', () => {
 })
 
 it('denies mutating and command tools until a successful skill load is recorded, while reads stay open', () => {
-  const front = { roleProfile: { gateSkills: ['frontend-design'] }, tools: ['read', 'write', 'edit', 'bash', 'pwsh'] }
+  const front = { roleProfile: { gateSkills: ['frontend-design'], flowSkills: ['flow-execute'] }, tools: ['read', 'write', 'edit', 'bash', 'pwsh'] }
   const empty = new Set<string>()
   expect(skillGateReason(front, empty, 'read')).toBeUndefined()
   expect(skillGateReason(front, empty, 'write')).toContain('frontend-design')
   expect(skillGateReason(front, empty, 'bash')).toContain('frontend-design')
-  expect(skillGateReason(front, new Set(['frontend-design']), 'edit')).toBeUndefined()
+  expect(skillGateReason(front, new Set(['frontend-design']), 'edit')).toContain('flow-execute')
+  expect(skillGateReason(front, new Set(['frontend-design', 'flow-execute']), 'edit')).toBeUndefined()
   expect(skillGateReason(undefined, empty, 'bash')).toBeUndefined()
   expect(normalizeLoadedSkill('dsh-superagent-tdd')).toBe('tdd')
   expect(roleToolAllowed({ tools: ['read', 'grep'] }, 'write')).toBe(false)

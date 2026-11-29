@@ -6,6 +6,7 @@ import type { Store } from '../store.ts'
 import { listWakers } from '../wakers.ts'
 import { listProjects, type Project } from '../projects.ts'
 import type { AgentRecord, Approval, AuditEvent, ConfigSnapshot, EvalCase, EvalResult, FlowEvent, KillSwitch, KnowledgeEntry, MergeRecord, PolicyConfig, TokenUsage, TraceRecord } from '../governance.ts'
+import { flowSkillFor, flowSkillHealth, type FlowSkillHealth, type FlowSkillState } from '../flow-skills.ts'
 
 export interface DoctorCheck { id: string; area: string; status: 'ok' | 'warn' | 'error'; title: string; detail: string; fix?: string }
 export interface DoctorReport { at: string; overall: 'ok' | 'warn' | 'error'; checks: DoctorCheck[] }
@@ -29,7 +30,8 @@ export interface AttemptTicket {
   merge: { allowed: boolean; reason: string; branch: string; directory: string; checks: MergeCheck[];
     merged: boolean; mergeCommit?: string; revertedAt?: string }
 }
-export interface FlowNode { key: string; label: string; status: 'done' | 'active' | 'pending' | 'blocked'; at?: string; detail?: string }
+export interface FlowNode { key: string; label: string; status: 'done' | 'active' | 'pending' | 'blocked'; at?: string; detail?: string
+  skill?: string; skillState?: FlowSkillState }
 export interface FlowView { ticketId: string; title: string; state: string; nodes: FlowNode[]; events: FlowEvent[] }
 export interface CapabilityView { skills: { name: string; owners: string[] }[]; tools: { name: string; owners: string[] }[]
   knowledge: KnowledgeEntry[]; memory: { id: string; name: string; role: string; memory: string }[] }
@@ -59,6 +61,8 @@ export interface GovernanceView {
   auditIntegrity: { ok: boolean; checked: number; brokenAt?: number; reason?: string }
   capabilities: CapabilityView
   flows: FlowView[]
+  /** Process-node skill packages, certified separately from the 21 role skills. */
+  flowSkills: FlowSkillHealth
   projects: Project[]
   usage: { month: TokenUsage; ticketLimit: number; monthLimit: number; inputPrice: number; outputPrice: number }
 }
@@ -217,6 +221,7 @@ export function governanceView(input: {
     knowledge, memory,
   }
 
+  const flowSkills = flowSkillHealth()
   const flows: FlowView[] = tickets.slice(0, 12).map(ticket => {
     const events = (store.keys(`${KV.governance.flow.prefix}${ticket.id}:`).flatMap(key => store.get(key) ?? []) as FlowEvent[])
       .sort((a, b) => a.seq - b.seq)
@@ -224,8 +229,10 @@ export function governanceView(input: {
     for (const event of events) latest.set(event.node, event)
     const nodes: FlowNode[] = (Object.keys(nodeLabels) as FlowEvent['node'][]).map(node => {
       const event = latest.get(node)
+      const spec = flowSkillFor(node)
       return { key: node, label: nodeLabels[node], status: event?.status ?? 'pending', ...event ? { at: event.at } : {},
-        ...event?.detail ? { detail: event.detail } : {} }
+        ...event?.detail ? { detail: event.detail } : {},
+        ...spec ? { skill: spec.skill } : {}, ...spec ? { skillState: flowSkills.byNode[node] } : {} }
     })
     const ended = !!ticket.ended
     const active = !ended && ticket.assignments.at(-1)?.state === 'running'
@@ -252,7 +259,7 @@ export function governanceView(input: {
 
   return { at: now(), actor, doctor, models, circuits, config: { revision: snapshots[0]?.revision ?? 0, snapshots },
     scores: { rows: scoreRows, totals: { ...totals, successRate: totalSuccessRate, costPerSuccess: totalCostPerSuccess } },
-    attempts, evals, approvals, agents, policy, traces: traceViews, killSwitch, audit, auditIntegrity, capabilities, flows,
+    attempts, evals, approvals, agents, policy, traces: traceViews, killSwitch, audit, auditIntegrity, capabilities, flows, flowSkills,
     projects: listProjects(store).map(project => {
       const tickets = project.workItems.flatMap(item => item.ticketId ? [store.tickets.get(item.ticketId)].filter((ticket): ticket is Ticket => !!ticket) : [])
       const projectUsage = tickets.reduce((sum, ticket) => {

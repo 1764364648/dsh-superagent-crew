@@ -1,10 +1,10 @@
 # Role baseline
 
-Generated: 2026-11-29T03:10:21.999Z
+Generated: 2026-11-29T06:27:30.907Z
 
 - DSH_HOME: `D:\dsh-superagent\home`
 - Mode: static coverage baseline (live model eval: no)
-- Skills: 48, scan clean: 43, review: 5, blocked: 0
+- Skills: 54, scan clean: 49, review: 5, blocked: 0
 - Roles: 21, passed: 21, failed: 0
 - Average score: 100/100
 
@@ -51,6 +51,12 @@ Generated: 2026-11-29T03:10:21.999Z
 | design | yes | 1.0.0 | anthropics/skills | Apache-2.0 | review | c63a90d2e740 |
 | devops-rollout-plan | yes | 1.0.0 | awesome-copilot | MIT | clean | 4895d403e08e |
 | executing-plans | yes | 1.0.0 | obra/superpowers | MIT | review | 9f57a251b39f |
+| flow-closeout | yes | 1.0.0 | obra/superpowers (finishing-a-development-branch), adapted | MIT | clean | 02a5446b00fc |
+| flow-execute | yes | 1.0.0 | obra/superpowers (executing-plans), adapted | MIT | clean | 1fcf090bd157 |
+| flow-intake | yes | 1.0.0 | mattpocock/skills (triage), adapted | MIT | clean | 00b35067426a |
+| flow-quality | yes | 1.0.0 | obra/superpowers (verification-before-completion), adapted | MIT | clean | 79450e364e38 |
+| flow-review | yes | 1.0.0 | mattpocock/skills (code-review), adapted | MIT | clean | a3745b01ab93 |
+| flow-staffing | yes | 1.0.0 | obra/superpowers (writing-plans + subagent-driven-development), adapted | MIT | clean | e455c3bca989 |
 | frontend-design | yes | 1.0.0 | anthropics/skills | Apache-2.0 | clean | 9ac630a42a2a |
 | frontend-ui-engineering | yes | 1.0.0 | community/declared | unknown | clean | a0d7cb46e00b |
 | gdpr-compliant | yes | 1.0.0 | awesome-copilot | MIT | clean | 667200808265 |

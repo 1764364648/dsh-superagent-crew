@@ -245,6 +245,8 @@ export interface RoleProfile {
   permissions: RolePermissions
   /** Skills that must be loaded before a mutating or command tool is allowed. */
   gateSkills: string[]
+  /** Process-node skills this role must also load; unlike `gateSkills`, every name is required, not one of. */
+  flowSkills: string[]
   /** The role's approval tier, quorum and deadline for sensitive shell actions; legacy profiles lack it and fall back to the static matrix. */
   approval?: RoleApprovalPolicy
   /** Baseline eval task ids that certify this role. */
@@ -316,6 +318,31 @@ export const ROLE_SKILLS: Record<ProjectRoleId, string[]> = {
   release: ['release-notes', 'loglens-release', 'verification-before-completion', 'role-technical-writing'],
   ux: ['loglens-ux', 'ui-ux-pro-max', 'design', 'frontend-design'],
   security: ['security-review', 'role-privacy-compliance', 'pre-mortem', 'role-assurance-evidence'],
+}
+
+/** One process-node skill per role, so every seat owns the stage playbook it acts in. */
+export const ROLE_FLOW_SKILLS: Record<ProjectRoleId, string[]> = {
+  pm: ['flow-intake'],
+  delivery: ['flow-staffing'],
+  research: ['flow-intake'],
+  'tech-lead': ['flow-staffing'],
+  dba: ['flow-execute'],
+  frontend: ['flow-execute'],
+  backend: ['flow-execute'],
+  mobile: ['flow-execute'],
+  data: ['flow-execute'],
+  performance: ['flow-execute'],
+  compliance: ['flow-review'],
+  implementer: ['flow-execute'],
+  debugger: ['flow-execute'],
+  reviewer: ['flow-review'],
+  qa: ['flow-quality'],
+  'ui-operator': ['flow-quality'],
+  devops: ['flow-closeout'],
+  docs: ['flow-closeout'],
+  release: ['flow-closeout'],
+  ux: ['flow-intake'],
+  security: ['flow-review'],
 }
 
 /**
@@ -740,7 +767,7 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
     permissions.merge ? '合并前必须有审查通过和测试证据，不绕过保护分支。' : '不得合并受保护分支。',
   ]
   return {
-    version: '1.6.0',
+    version: '1.7.0',
     instructions: [
       `你是「${definition.name}」。`,
       `职责：${definition.charter}`,
@@ -751,6 +778,7 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
       `停止/升级：${contract.stop ?? '遇到权限外动作、需求冲突、证据不足或需要跨岗位决策时，停下来上报，不绕过门禁。'}`,
       '输出契约：结论 / 产物 / 验证证据 / 风险与未决 / 交接对象，五项缺一不可。',
       `门禁：开工前必须逐个加载门禁技能：${settings.gateSkills.join(', ')}。未加载时宿主会拒绝写文件、改文件和执行命令；不要声称加载过但实际没调用 skill 工具。`,
+      `流程门禁：还必须加载流程技能：${ROLE_FLOW_SKILLS[role].join(', ')}；这是该岗位所在流程节点的作业规程，未加载时同样会被宿主拒绝。`,
       '记忆分层：用 orchestrator_memory 读写。working 是 24 小时内可读写的任务状态；episodic 是 30 天的工单经历，由本岗位写；semantic 是 365 天的长期事实，写入必须带本岗位知识标签或来源路径作为 source，不能把临时推断或无来源猜测写成长期记忆。过期条目由宿主自动删除。',
       `知识接地：${settings.knowledge.map(label => `${label} → ${knowledgeSources[label]!.path}#${knowledgeSources[label]!.section}`).join('；')}。开工前用 orchestrator_knowledge 检索；引用时必须给出路径；打不开来源就停下来上报，不要凭印象补。宿主按文件年龄自动排除过期来源，被排除的来源不能当作现行依据。`,
       `预算：单个工单最多 ${budget.maxTokens} tokens、${budget.maxMinutes} 分钟、¥${budget.maxCostCny}；接近上限先收口，把未完成项交给下一班。`,
@@ -763,6 +791,7 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
     memoryScopes,
     permissions: { ...settings.permissions, ...ROLE_POLICY[role] },
     gateSkills: [...settings.gateSkills],
+    flowSkills: [...ROLE_FLOW_SKILLS[role]],
     approval,
     evals: [`${role}-1`, `${role}-2`, `${role}-3`],
     budget,
@@ -771,8 +800,8 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
 
 /** The role library plus its installed skill bindings. Kept as one lookup so every consumer sees the same list. */
 export const ROLE_LIBRARY: Record<ProjectRoleId, RoleDefinition> = Object.fromEntries(
-  (Object.keys(ROLE_DEFINITIONS) as ProjectRoleId[]).map(role => [role, { ...ROLE_DEFINITIONS[role], skills: ROLE_SKILLS[role],
-    profile: roleProfileFor(role, ROLE_DEFINITIONS[role]) }]),
+  (Object.keys(ROLE_DEFINITIONS) as ProjectRoleId[]).map(role => [role, { ...ROLE_DEFINITIONS[role],
+    skills: [...ROLE_SKILLS[role], ...ROLE_FLOW_SKILLS[role]], profile: roleProfileFor(role, ROLE_DEFINITIONS[role]) }]),
 ) as Record<ProjectRoleId, RoleDefinition>
 
 /** Resolve a Waker's persisted role display name to the current profile; unknown names stay closed. */

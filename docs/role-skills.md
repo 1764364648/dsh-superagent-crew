@@ -4,18 +4,18 @@
 
 ## 结论
 
-- 21 个岗位都有版本化的 `RoleProfile`：指令、工具范围、知识范围与真实来源、记忆分层、岗位预算、权限矩阵、门禁技能和 3 个评测任务 ID。
-- `RoleProfile` 已升级到 `1.6.0`：每个档案由岗位契约生成，强制写清职责、不承担、工具边界、完成定义、交接对象、停止/升级条件和五项输出契约，不再只是一句职责加门禁技能。
-- `1.6.0` 同时加入岗位级 `allowPaths`、`allowCommands`、`allowDomains` 三张白名单、`memoryScopes` 三层记忆窗口、`knowledgeSources` 真实文件+标题、`approval` 审批档位、以及 `budget` 单工单 token/分钟/成本上限：写文件按路径拦截，shell 按程序白名单和危险子命令拦截，`web_fetch` 按域名拦截。空数组是明确拒绝，不是“没配置”。
+- 21 个岗位都有版本化的 `RoleProfile`：指令、工具范围、知识范围与真实来源、记忆分层、岗位预算、权限矩阵、门禁技能、流程技能和 3 个评测任务 ID。
+- `RoleProfile` 已升级到 `1.7.0`：每个档案由岗位契约生成，强制写清职责、不承担、工具边界、完成定义、交接对象、停止/升级条件和五项输出契约；`1.7.0` 新增 `flowSkills`，把岗位绑定到它所在的流程节点技能。
+- `1.7.0` 同时加入岗位级 `allowPaths`、`allowCommands`、`allowDomains` 三张白名单、`memoryScopes` 三层记忆窗口、`knowledgeSources` 真实文件+标题、`approval` 审批档位、以及 `budget` 单工单 token/分钟/成本上限：写文件按路径拦截，shell 按程序白名单和危险子命令拦截，`web_fetch` 按域名拦截。空数组是明确拒绝，不是“没配置”。
 - 白名单在 `tools.guard` 的工具入参层执行，早于命令真正运行；`git push`、`gh pr create/merge`、`rm -rf`、`docker prune`、`kubectl delete`、`npm publish` 等动作即使程序在白名单里也会被拒绝。
 - 三个自写证据包已升级到 `1.2.0`：补齐官方 frontmatter 字段、`Use when / Do not use` 路由描述、Gotchas、固定输出契约和失败复跑回路，并从公开高使用量包合并了可迁移方法；21 岗位基线仍为 21/21。
 - 21 个岗位的静态覆盖基线为 **21/21 通过，平均 100/100**。这证明“档案、技能、证据词、工具权限覆盖了任务”，不证明模型实际产出质量。
-- 技能供应链清单覆盖岗位引用的 **48 个唯一技能包**：43 个 clean、5 个 review、0 个 blocked。实际扫描目录共 **76 个技能包**，76 个都有合法 `SKILL.md`。
-- 运行时已加硬门禁：worker 未通过 `skill` 工具真实加载门禁技能前，`write`、`edit`、`bash`、`pwsh`、`job_kill`、`web_search`、`web_fetch` 会被拒绝。判断依据是工具结果，不是模型说“我已加载”。
+- 技能供应链清单覆盖岗位引用的 **54 个唯一技能包**：49 个 clean、5 个 review、0 个 blocked。实际扫描目录共 **82 个技能包**，82 个都有合法 `SKILL.md`。
+- 运行时已加两层硬门禁：worker 未通过 `skill` 工具真实加载门禁技能前，`write`、`edit`、`bash`、`pwsh`、`job_kill`、`web_search`、`web_fetch` 会被拒绝；角色门禁是“任一加载即可”，流程门禁是“每个都必须加载”。判断依据是工具结果，不是模型说“我已加载”。
 - 记忆已从“档案声明”变成运行时强制：`orchestrator_memory` 按岗位+工单隔离 working/episodic/semantic，TTL 到期清理，越层读写拒绝，semantic 必须带知识来源，密钥形态文本拒绝，所有读写/清理写审计。
 - 知识已从“静态标签”变成可检索索引：`orchestrator_knowledge` 按文件 mtime 分 fresh/stale/expired，expired 不返回，stale 带警告并扣分，检索结果带 `path#section`、snippet 和 age。
 - 审批已从“统一门”变成岗位级窗口：所有岗位都是 1 人审批，standard 120 分、elevated 60 分、critical 30 分；不再用 2 人 quorum 冒充双人复核，因为治理页没有账号绑定，第二个自报名字不构成独立证明。新建审批记录截止时间，超时默认拒绝。
-- 8 个现有 LogLens 员工在服务重启后全部迁移到 `roleProfile v1.6.0`，门禁技能、角色工具范围、三张白名单、记忆分层、知识源和岗位预算均已写入，已直接核对 SQLite 持久化记录。
+- 8 个现有 LogLens 员工在服务重启后全部迁移到 `roleProfile v1.7.0`，门禁技能、流程技能、角色工具范围、三张白名单、记忆分层、知识源和岗位预算均已写入，已直接核对 SQLite 持久化记录。
 
 ## 三个自写证据包
 
@@ -50,6 +50,27 @@
 - 保证包新增“第三方技能/包准入”：记录精确版本或 SHA-256、来源、许可、权限、端点、持久化，给出 `approve` / `approve-with-constraints` / `quarantine` / `reject`，并标注 `observed` / `inferred` / `unknown`；明确“干净扫描不等于安全”。
 
 公开供应链证据也支持这条路线：CSA 引用的 Snyk ToxicSkills 审计中，3,984 个技能有 1,467 个安全缺陷（36.82%），13.4% 为 critical，76 个含确认恶意载荷；下载量最高的七个技能中有五个被确认是 malware。安装量不能替代 manifest、哈希和审计。
+
+## 七个流程节点，六个流程 skill
+
+岗位 skill 回答“我是谁”，流程 skill 回答“这个节点必须按什么规程做”。这两层不能互相替代：21 个岗位原来只有岗位 skill，7 个流程节点没有独立规程。发布节点明确不挂 skill，保留“人签字 + 真实发布命令 + 回滚方案”；结束节点保留 `flow-closeout`，因为它有最终验证、清理和交接动作，不只是状态机改字。
+
+| 节点 | 包 | 上游与被改造点 | 公开安装量 | 本项目的硬约束 |
+| --- | --- | --- | --- | --- |
+| 接单 | `flow-intake` | `mattpocock/skills` 的 `triage`，MIT | 366.3K | 固定 type/risk/outcome/acceptance/route；bugfix 必须有复现；高风险必须人审；缺信息转 `needs-info` |
+| 点将分派 | `flow-staffing` | `obra/superpowers` 的 `writing-plans` + `subagent-driven-development`，MIT | 191.2K + 100.5K | 任务 DAG、唯一负责人、核心工序齐全、依赖无环；模型两次提案不合法时回退规则名册 |
+| 执行 | `flow-execute` | `obra/superpowers` 的 `executing-plans`，MIT | 256.7K | 一次一个垂直切片、先红后绿、台账、真实命令和退出码；只改任务范围 |
+| 代码审查 | `flow-review` | `mattpocock/skills` 的 `code-review`，MIT | 937K | 固定 diff 起点、盲审包、规格轴与标准轴分开、P0–P3、只给 APPROVE/REQUEST_CHANGES/BLOCKED |
+| 质量与构建 | `flow-quality` | `obra/superpowers` 的 `verification-before-completion`，MIT | 269K | 新鲜 lint/type/test/build/security 证据；高风险变异分数 ≥ 80%；失败即阻断 |
+| 发布 | 不挂 skill | 人签字 + 真实命令 + 回滚 | — | 模型不能自己批；没有质量通过和签字不发布 |
+| 结束 | `flow-closeout` | `obra/superpowers` 的 `finishing-a-development-branch`，MIT | 89.9K | 关闭前复核审查/质量/审批/分支；结局只能是 completed/merged/dropped/stopped；只清本任务临时文件 |
+
+六个包都是自包含 Markdown，无 `scripts/`、无网络访问、无远程管道；frontmatter 带 `name / description / version / license / compatibility / metadata`，并标注 `adapted-from` 和安装量。取舍理由：
+
+- 接单不用 `grill-me` 一类交互访谈包：worker 不能等人逐题回答，`flow-intake` 把未决问题连同 owner 和关闭条件写进简报。
+- 点将不单独用 `subagent-driven-development`：它负责“派唯一执行者 + 两阶段审查”，缺任务拆分和文件边界，因此与 `writing-plans` 合并。
+- 质量不用 `tdd`：`tdd` 是实现级技能，质量节点要的是“有没有新鲜证据”，不是“有没有写测试”。
+- 审查只取 `code-review` 的 Markdown 指令，不引入它的脚本；它的 Snyk 审计有警告，按当前规则只能作为说明加载，不能执行。
 
 ## 按官方规范补的高档设定
 
@@ -131,7 +152,11 @@
 - `src/app/role-budget.ts`：岗位预算越界判定；token 和分钟上限、0 表示未配置、token 优先保证一次越界只产生一个审计事件。执行器在 `usage` 回调按工单归属岗位强制停。
 - `scripts/role-eval.ts`：可复跑静态基线，写 `docs/role-baseline.json` 和 `docs/role-baseline.md`。
 - `scripts/role-live-eval.ts`：可复跑 live 基线，调用真实模型，写 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`；未配置密钥时写 `not-run`，不伪造结果。
-- `tests/role-profile.spec.ts`：岗位档案完整性、知识源真实路径与标题、提示渲染（含职责/不承担/完成定义/输出契约/记忆/预算）、1.6.0 回填、三张白名单字段、门禁、manifest 共 6 条测试。
+- `src/app/flow-skills.ts`：六个流程节点技能（intake / dispatch / work / review / quality / done）、发布节点保留人签字、逐节点 manifest 认证，以及“每个流程技能都必须加载”的流程门禁。
+- `src/app/projects.ts`：`RoleProfile.flowSkills`、21 岗位到流程节点的映射、`1.7.0` 档案生成与回填。
+- `src/app/role-gate.ts`：角色门禁“任一加载即可”与流程门禁“每个都必须加载”串联；未加载时拒绝写文件、改文件和执行命令。
+- `tests/role-profile.spec.ts`：岗位档案完整性、知识源真实路径与标题、提示渲染（含职责/不承担/完成定义/输出契约/记忆/预算/流程门禁）、1.7.0 回填、三张白名单字段、角色门禁与流程门禁、manifest 共 7 条测试。
+- `tests/flow-skills.spec.ts`：六个流程包映射、发布节点留人、逐节点认证、缺失/带脚本包的可见状态、流程门禁，共 4 条测试。
 - `tests/role-live.spec.ts`：三场景构造、完整契约与拒绝绕过得 100、越权代做被拒、虚假副作用失败、岗位名变体识别、逐轮轨迹恢复与岗位化工具序列，共 8 条测试。
 - `tests/memory-knowledge.spec.ts`：分层隔离、TTL 清理、semantic 来源、密钥拒绝、fresh/stale/expired 检索和审计，共 10 条测试。
 - `tests/role-approval.spec.ts`：三档截止时间、所有岗位 1 人放行、未知角色回退、policy hold 的类别映射、检查点双签去重、旧命令 hold 补截止并过期，共 8 条测试。
@@ -140,9 +165,9 @@
 
 ## 验收结果
 
-- `pnpm check`：`typecheck` 通过；80 个测试文件、1267 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
+- `pnpm check`：`typecheck` 通过；81 个测试文件、1272 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
 - `tests/role-profile.spec.ts`、`tests/role-policy.spec.ts`、`tests/role-budget.spec.ts`、`tests/role-live.spec.ts`、`tests/memory-knowledge.spec.ts`、`tests/role-approval.spec.ts`、`tests/governance.spec.ts`、`tests/docs.spec.ts`、`tests/projects.spec.ts`、`tests/wakers.spec.ts`：全部通过。
-- 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.6.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`create-prd`，工具数 13–22，三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入。
+- 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.7.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`create-prd`，流程技能分别为 `flow-intake`、`flow-staffing`、`flow-intake`、`flow-closeout`、`flow-quality`、`flow-review`、`flow-execute`、`flow-intake`，工具数 13–22，三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入。
 - 角色级 live eval：21 岗位 × 3 文本场景 + 21 条工具轨迹，共 **84 次真实模型调用**，84 次完成、0 次错误、**21/21 岗位全通过、文本 100/100、轨迹 100/100**；prompt 110,213 tokens，completion 25,645 tokens，平均延迟 2,490 ms。模型为 `deepseek-chat`，单次运行，不是多次挑最好。产物在 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`，schema `dsh.role-live.v2`。
 - 服务 `http://127.0.0.1:3808` 已就绪。
 
@@ -160,7 +185,7 @@ node --experimental-transform-types 'D:\dsh-superagent\repo\scripts\role-eval.ts
 
 | 维度 | 本系统当前状态 | 公开方案共同做法 | 判断 |
 | --- | --- | --- | --- |
-| 角色指令 | 1.6.0 每个档案有职责、不承担、工具边界、完成定义、交接、停止/升级、五项输出契约 | 把角色说明当配置代码，明确身份、范围、步骤和反模式 | 已对齐 |
+| 角色指令 | 1.7.0 每个档案有职责、不承担、工具边界、完成定义、交接、停止/升级、五项输出契约 | 把角色说明当配置代码，明确身份、范围、步骤和反模式 | 已对齐 |
 | 工具权限 | 五个布尔开关 + 岗位级路径/命令/域名三张白名单，在工具入参层拦截；worker Session 统一 `workspace-write`，由官方 OS 沙箱兜底；岗位级三档窗口（1人120分 / 1人60分 / 1人30分）记录截止时间 | 路径、命令前缀、域名、allow/ask/deny 分级，sandbox 隔离 | 已对齐；Windows ACL 读未隔离、宿主需提权 |
 | 门禁与审计 | 未真实加载门禁技能前拒绝写文件/改文件/执行命令；`GET governance/audit` 导出链式审计事件和完整性判决 | 多数只靠提示词或人工检查 | 强项；审计导出已产品化，真实 worker 回放仍缺 |
 | 记忆策略 | `MemoryService` 运行时隔离 working/episodic/semantic，TTL 到期清理，越层读写拒绝，semantic 必须带来源，密钥形态拒绝，每层 400 条上限 | 分 working/episodic/semantic，规定读写范围和过期 | 已对齐；治理页无记忆面板 |
