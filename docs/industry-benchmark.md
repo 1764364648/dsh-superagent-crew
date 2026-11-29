@@ -26,7 +26,7 @@
 | D5 知识接地 | 角色绑定可检索知识源，回答带引用和新鲜度 | 档案只有 `architecture`、`ui` 等知识域标签 | 标签未落到具体资料，无引用校验 | 每个知识域至少一个可检索源 + 引用测试 |
 | D6 live eval | 真实模型跑代表任务，评轨迹、成本、延迟、安全，回归集进 CI | 21×3 静态覆盖基线，21/21 | 没有角色级 live task eval | 21 岗位 × 3 任务的真实运行报告 |
 | D7 成本与模型路由 | 按岗位选模型，按任务设 token/时间预算，超预算降级 | 全局预算/fallback；员工可选模型 | 无岗位默认模型，无岗位级预算 | 每岗位模型与预算配置 + 超限测试 |
-| D8 开源工程化 | README、LICENSE、CONTRIBUTING、SECURITY、CHANGELOG、CI、SBOM、密钥扫描、依赖许可证 | 仓库可构建，有 MIT 许可和测试 | 缺公开 README、贡献指南、安全策略、CI、SBOM、发布流程 | 干净环境一键构建 + CI 全绿 + SBOM |
+| D8 开源工程化 | README、LICENSE、CONTRIBUTING、SECURITY、CHANGELOG、CI、SBOM、密钥扫描、依赖许可证 | 上述文件已进仓库；本地 license/secret gates 通过，根提交 `6d06f52` | CI 尚未在公开远程跑过；gitleaks 历史扫描未在本地跑；无远程和 release tag | 干净环境一键构建 + CI 全绿 + 发布 SBOM |
 
 ## 执行顺序
 
@@ -35,7 +35,7 @@ P0（开源前必须完成）
 1. D2 最小权限：已完成路径、命令、域名三张岗位白名单，并在 `tools.guard` 的工具入参层拦截；审批分级和进程沙箱仍待平台层补齐。
 2. D4 记忆分层：给 `RoleProfile` 增加 `memoryScopes`，明确 working/episodic/semantic 的读写范围和过期；默认不写长期记忆。
 3. D5 知识接地：建立 `knowledge/` 注册表，每个知识域绑定文件或 URL，回答必须带来源。
-4. D8 开源工程化：README、LICENSE、CONTRIBUTING、CODE_OF_CONDUCT、SECURITY、CHANGELOG、CI、SBOM、依赖许可证与密钥扫描。
+4. D8 开源工程化：已完成 README、LICENSE、CONTRIBUTING、CODE_OF_CONDUCT、SECURITY、CHANGELOG、CI、Dependabot、SBOM 生成、依赖许可证和密钥扫描；待公开远程后跑第一轮 CI 和 gitleaks 历史扫描。
 
 P1（开源后第一个版本）
 
