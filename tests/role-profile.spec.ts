@@ -1,0 +1,107 @@
+/** Role profiles, the skill-load gate and the skill manifest contract. */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { Store } from '../src/app/store.ts'
+import { KV } from '../src/kv.ts'
+import { PROJECT_ROLE_IDS, ROLE_LIBRARY, backfillRoleProfiles } from '../src/app/projects.ts'
+import { listWakers, profileOf, profilePrompt, saveWaker } from '../src/app/wakers.ts'
+import { normalizeLoadedSkill, roleToolAllowed, skillGateReason } from '../src/app/role-gate.ts'
+import { roleSkillHealth, skillManifest } from '../src/app/role-skills.ts'
+
+let directory: string
+let store: Store
+beforeEach(() => {
+  directory = mkdtempSync(join(tmpdir(), 'role-profile-'))
+  store = new Store(join(directory, 'db.sqlite'))
+})
+afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
+
+const waker = (name: string, role: string, extra: Partial<Parameters<typeof saveWaker>[1]> = {}) =>
+  saveWaker(store, { name, role, brief: '', instruction: '', directory: '', skills: [], tools: [], memory: '', match: [], enabled: true, ...extra })
+
+it('gives every role a complete versioned profile with a real gate skill', () => {
+  for (const role of PROJECT_ROLE_IDS) {
+    const profile = ROLE_LIBRARY[role].profile
+    expect(profile.version).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(profile.instructions.length).toBeGreaterThan(300)
+    expect(profile.instructions).toContain('不承担：')
+    expect(profile.instructions).toContain('完成定义：')
+    expect(profile.instructions).toContain('输出契约：')
+    expect(Array.isArray(profile.permissions.allowPaths)).toBe(true)
+    expect(Array.isArray(profile.permissions.allowCommands)).toBe(true)
+    expect(Array.isArray(profile.permissions.allowDomains)).toBe(true)
+    expect(profile.tools.length).toBeGreaterThan(8)
+    expect(new Set(profile.tools).size).toBe(profile.tools.length)
+    expect(profile.knowledge.length).toBeGreaterThan(0)
+    expect(profile.memory.length).toBeGreaterThan(0)
+    expect(profile.permissions).toBeDefined()
+    expect(profile.gateSkills.length).toBeGreaterThan(0)
+    expect(profile.gateSkills.every(name => ROLE_LIBRARY[role].skills.includes(name))).toBe(true)
+    expect(profile.evals).toHaveLength(3)
+    expect(new Set(profile.evals).size).toBe(3)
+  }
+  expect(ROLE_LIBRARY.reviewer.profile.tools).not.toContain('write')
+  expect(ROLE_LIBRARY.release.profile.permissions.deploy).toBe(true)
+  expect(ROLE_LIBRARY.release.profile.permissions.merge).toBe(true)
+  expect(ROLE_LIBRARY['ui-operator'].profile.tools).not.toContain('bash')
+})
+
+it('writes the profile into a new employee and renders its permissions and gate in the prompt', () => {
+  const seat = waker('前端', ROLE_LIBRARY.frontend.name, { skills: ROLE_LIBRARY.frontend.skills,
+    tools: ROLE_LIBRARY.frontend.profile.tools, roleProfile: ROLE_LIBRARY.frontend.profile })
+  const profile = profileOf(store, 'waker', seat.id)!
+  expect(profile.roleProfile?.version).toBe('1.2.0')
+  expect(profilePrompt(profile)).toContain('Role profile v1.2.0')
+  expect(profilePrompt(profile)).toContain('Hard gate: before write/edit')
+  expect(profilePrompt(profile)).toContain('frontend-design')
+  expect(profilePrompt(profile)).toContain('write=yes')
+})
+
+it('backfills missing profiles and tools without touching custom tools', () => {
+  const at = '2026-10-28T00:00:00Z'
+  const base = { brief: '', instruction: '', directory: '', skills: [], tools: [], memory: '', match: [], enabled: true, createdAt: at, updatedAt: at }
+  store.set(KV.workers.waker('old'), { ...base, id: 'old', name: '前端员工', role: ROLE_LIBRARY.frontend.name })
+  store.set(KV.workers.waker('custom'), { ...base, id: 'custom', name: '审查员工', role: ROLE_LIBRARY.reviewer.name, tools: ['read', 'grep'] })
+  const changed = backfillRoleProfiles(store)
+  expect(changed).toBe(2)
+  expect(listWakers(store).find(seat => seat.id === 'old')?.roleProfile?.version).toBe('1.2.0')
+  expect(listWakers(store).find(seat => seat.id === 'old')?.tools).toEqual(ROLE_LIBRARY.frontend.profile.tools)
+  expect(listWakers(store).find(seat => seat.id === 'custom')?.tools).toEqual(['read', 'grep'])
+})
+
+it('denies mutating and command tools until a successful skill load is recorded, while reads stay open', () => {
+  const front = { roleProfile: { gateSkills: ['frontend-design'] }, tools: ['read', 'write', 'edit', 'bash', 'pwsh'] }
+  const empty = new Set<string>()
+  expect(skillGateReason(front, empty, 'read')).toBeUndefined()
+  expect(skillGateReason(front, empty, 'write')).toContain('frontend-design')
+  expect(skillGateReason(front, empty, 'bash')).toContain('frontend-design')
+  expect(skillGateReason(front, new Set(['frontend-design']), 'edit')).toBeUndefined()
+  expect(skillGateReason(undefined, empty, 'bash')).toBeUndefined()
+  expect(normalizeLoadedSkill('dsh-superagent-tdd')).toBe('tdd')
+  expect(roleToolAllowed({ tools: ['read', 'grep'] }, 'write')).toBe(false)
+  expect(roleToolAllowed({ tools: [] }, 'write')).toBe(true)
+})
+
+it('certifies a skill with provenance, hash and scan, and blocks a missing or script-bearing pack', () => {
+  const home = join(directory, 'home')
+  const writeSkill = (name: string, body: string, script = false) => {
+    const folder = join(home, 'skills', name)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'SKILL.md'), body, 'utf8')
+    if (script) { mkdirSync(join(folder, 'scripts'), { recursive: true }); writeFileSync(join(folder, 'scripts', 'run.sh'), 'echo hi', 'utf8') }
+  }
+  writeSkill('clean-pack', '---\nname: clean-pack\ndescription: A clean pack.\n---\nDo the work.\n')
+  writeSkill('script-pack', '---\nname: script-pack\ndescription: A script pack.\n---\nRun the script.\n', true)
+  const clean = skillManifest('clean-pack', home)
+  expect(clean.found).toBe(true)
+  expect(clean.scan.status).toBe('clean')
+  expect(clean.sha256).toMatch(/^[0-9a-f]{64}$/)
+  expect(clean.version).toBe('1.0.0')
+  expect(skillManifest('script-pack', home).scan.status).toBe('review')
+  expect(skillManifest('missing-pack', home).scan.status).toBe('blocked')
+  const health = roleSkillHealth(['clean-pack', 'missing-pack'], home)
+  expect(health.ready).toBe(false)
+  expect(health.missing).toEqual(['missing-pack'])
+})

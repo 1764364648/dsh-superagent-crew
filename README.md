@@ -1,0 +1,152 @@
+# dsh-superagent
+
+A proactive coding agent for one repository, packaged as a bundle for
+[DeepSeek Harness](https://www.deepseek.com/en/harness/). It listens to GitHub and,
+optionally, Feishu. An allowed request becomes a ticket, runs in its own session and
+directory, and answers in the original conversation, for example with a pull request.
+
+> **Research prototype, not a production product.** This code grew out of day-to-day
+> team work, much of it written by coding agents. It can contain bugs and inconsistent
+> engineering. Read the security model before exposing it to a repository you care about.
+> It is not an official DeepSeek product.
+
+## What is actually implemented
+
+The repository is also a **staffed software-company mode**: one requirement becomes a
+project, the project is classified, a team is selected from enabled Wakers, and a task
+DAG runs with independent review and QA branches.
+
+- **21 role profiles** in `src/app/projects.ts`, each with responsibilities, non-goals,
+  tool boundaries, definition of done, handoff, stop/escalation rules and five output
+  contracts. Version `1.2.0`.
+- **Role-level tool policy** in `src/app/role-policy.ts`: path globs for `write`/`edit`,
+  program allowlists and dangerous-subcommand checks for shell, hostname allowlists for
+  `web_fetch`. An empty list means deny, not "unset".
+- **Skill gate** in `src/app/role-gate.ts`: mutating and network tools require a
+  successfully loaded gate skill, judged from the tool result, not from the model's claim.
+- **21 × 3 static baseline** in `scripts/role-eval.ts`: all 21 roles, three tasks each,
+  generated to `docs/role-baseline.md` and `docs/role-baseline.json`.
+- **Skill supply-chain manifest** in `src/app/role-skills.ts`: clean/review/blocked scan,
+  version and SHA-256 for every role skill.
+- **Three first-party evidence skills** in `skills/role-planning-evidence`,
+  `role-engineering-evidence` and `role-assurance-evidence`, version `1.2.0`, MIT.
+- Project gates, structured verdicts, independent review/QA branches, PR integration,
+  restart reconciliation, per-project cost/token/duration metrics, model fallback and
+  budget limits.
+
+The honest comparison is in [docs/industry-benchmark.md](docs/industry-benchmark.md):
+this is a **strong, runnable baseline**, not "industry best". Gaps that remain are listed
+there and repeated in [docs/role-skills.md](docs/role-skills.md): no OS-level process
+sandbox, no role-level live model eval, memory is not layered, knowledge is not grounded
+to retrievable sources, and role-level model/cost routing is not configured.
+
+## Quick start
+
+Requirements: Node `^22.19.0 || >=24`, pnpm `11.7.0`, and a DSH host that provides the
+peer packages in `package.json`.
+
+```bash
+corepack enable
+pnpm install --frozen-lockfile
+pnpm check
+```
+
+`pnpm check` runs typecheck, the test suite and the build. To run only the role and
+documentation tests:
+
+```bash
+pnpm vitest run tests/role-profile.spec.ts tests/role-policy.spec.ts tests/docs.spec.ts
+```
+
+Setup of a real GitHub/Feishu deployment has many steps. Ask a coding agent to follow
+[SETUP.md](SETUP.md); it asks one short question at a time, shows the plan once, then
+installs and configures.
+
+## Reproduce the role baseline
+
+The baseline is deterministic and does not call a model. It checks that every role has
+its contract, gate skill, tool scope and static task evidence.
+
+```bash
+export DSH_HOME=/path/to/dsh-home
+export ROLE_EVAL_OUT=docs
+node --experimental-transform-types scripts/role-eval.ts
+```
+
+PowerShell:
+
+```powershell
+$env:DSH_HOME = 'D:\dsh-superagent\home'
+$env:ROLE_EVAL_OUT = 'D:\dsh-superagent\docs'
+node --experimental-transform-types scripts/role-eval.ts
+```
+
+Expected result: `21/21` roles, average `100/100`. The generated files are
+[docs/role-baseline.md](docs/role-baseline.md) and
+[docs/role-baseline.json](docs/role-baseline.json). `DSH_HOME/skills` must contain the
+role skills; the repository ships three evidence skills under `skills/`, while the
+LogLens-specific and community skills are external inputs.
+
+## Security and supply chain
+
+- `pnpm sbom --sbom-format cyclonedx --lockfile-only > sbom.json` generates a CycloneDX
+  SBOM. CI uploads it; it is not committed because its timestamp changes.
+- `pnpm licenses:check` reads that SBOM, resolves licenses locally and from the npm
+  registry, and fails on GPL/AGPL/SSPL/BUSL or unreviewed licenses. Last run:
+  289 components, 277 allowed, 12 MPL-2.0 file-level copyleft (`lightningcss` platform
+  packages), 0 forbidden, 0 unknown. Report: [docs/licenses.md](docs/licenses.md).
+- `pnpm secrets:check` is a fast local heuristic. CI additionally runs gitleaks over
+  history. It is not a substitute for a real scanner.
+- Security policy and threat model: [SECURITY.md](SECURITY.md).
+
+Known boundary: the role policy blocks paths, commands and hosts at the tool input
+layer, but there is no OS-level sandbox. Interpreters such as `python -c`, `node -e` and
+`npx` can still write files or execute code once a role is allowed to run that program.
+Do not run untrusted roles against a repository or host you would not give a shell.
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| `src/app/projects.ts` | Role library, permissions, `ROLE_POLICY`, project staffing |
+| `src/app/role-policy.ts` | Pure path/command/domain policy |
+| `src/app/role-gate.ts` | Pure gate: loaded skill before mutating/network tools |
+| `src/app/sessions.ts` | Runtime wiring: `tools/post-execute` and `tools.guard` |
+| `src/app/role-evals.ts` | 21 × 3 static role evidence |
+| `src/app/role-skills.ts` | Skill manifest and clean/review/blocked scan |
+| `scripts/role-eval.ts` | Baseline runner |
+| `scripts/check-licenses.mjs` | License gate |
+| `scripts/check-secrets.mjs` | Local secret heuristic |
+| `skills/role-*-evidence` | First-party evidence skills |
+| `docs/` | Design, architecture, benchmark, baseline, licenses |
+
+## Documentation
+
+Read the numbered documents in order; each builds on the ones before it.
+
+- [000 Philosophy](docs/000-philosophy.md)
+- [001 Domain model](docs/001-domain.md)
+- [002 Authorization](docs/002-authorization.md)
+- [003 Execution](docs/003-execution.md)
+- [004 Prompts](docs/004-prompts.md)
+- [005 Panel](docs/005-panel.md)
+- [006 Deployment](docs/006-deployment.md)
+- [007 Architecture](docs/007-architecture.md)
+- [008 Cookbook](docs/008-cookbook.md)
+- [009 Single-model verification](docs/009-single-model-verification.md)
+- [Role skills and 21-role baseline](docs/role-skills.md)
+- [Industry benchmark](docs/industry-benchmark.md)
+- [Open-source release checklist](docs/open-source.md)
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Role changes
+need a test, a baseline update and an entry in the benchmark when they change a claimed
+dimension. Security reports go through [SECURITY.md](SECURITY.md), not a public issue.
+Participation is covered by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## License
+
+[MIT](LICENSE). Third-party dependency licenses are listed in
+[docs/licenses.md](docs/licenses.md); the three evidence skills carry their own MIT
+license and an `Attribution` section.

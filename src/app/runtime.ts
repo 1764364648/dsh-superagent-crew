@@ -1,0 +1,1588 @@
+/** Application composition root and lifecycle manager for dsh-superagent. */
+import { Service, type Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import type {} from '@deepseek-ai/dsh-session-persistence'
+import type {} from '@deepseek-ai/dsh-workspace'
+import type {} from '@deepseek-ai/dsh-permission-presets'
+import type {} from '@deepseek-ai/dsh-system-prompt'
+import type {} from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-skill'
+import type {} from '@deepseek-ai/dsh-subprocess'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { access, constants } from 'node:fs/promises'
+import { join } from 'node:path'
+import { lockSync } from 'proper-lockfile'
+import { Engine, key, reasonText, threadKey, type EngineForSettings, type ReceiveResult, type Ticket, type Trigger } from '../core/index.ts'
+import { allowedSender, settingsPolicy } from '../policy.ts'
+import { SourceRegistry } from '../sources/registry.ts'
+import { Commands } from '../infra/commands.ts'
+import type { Deployment, Machine } from '../deployment.ts'
+import { environmentOf, executionRoot, ticketEnvironment, type Variable } from './execution-environment.ts'
+import { KNOWN_WORKER_TOOLS, governanceView, type DoctorCheck, type DoctorReport, type GovernanceView } from './views/governance.ts'
+import { listGroups, listWakers, profileOf } from './wakers.ts'
+import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjectTicket, blockProjectItem, cancelProject, decideProjectGate as decideProjectGateModel, finishProjectItem, getProject,
+  listProjects, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, reopenProjectItem as reopenProjectItemModel, saveProject, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember,
+  acceptProjectRisk, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
+  triageProjectReviewFinding, updateProjectVerification, type Project, type ProjectPlanInput, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
+import { proposeStaffing } from './staffing.ts'
+import { buildReviewPacket, checkBlockers, CHECK_LABELS, classifyCheckKind, effectiveVerificationMode, ensureReviewDirectory, initVerification, parseMutationScore,
+  readReviewFile, recordReviewFailure, reviewFilePath, VERIFICATION_CHECK_KINDS, type ReviewChecklist, type ReviewInput, type ReviewTriage,
+  type VerificationCheck, type VerificationCheckKind } from './verification.ts'
+import { collectReviewContext, worktreeReader } from './review-context.ts'
+import { postGitHubReviewComments } from './review-comments.ts'
+import { defaultGhRunner, ensureGitHubPullRequest, inspectGitHubIssue, inspectGitHubPullRequest, issueFingerprint, parseGitHubRemote } from './github-pr.ts'
+import { normalizeExternalIntake } from './external-intake.ts'
+import type { SetupProblem } from '../setup.ts'
+import { DshExecutor, sourceTrigger, triggerMessage, workerSessionId } from '../executor/dsh.ts'
+import { Verification } from '../executor/verification.ts'
+import { runAsWorker } from '../infra/environment.ts'
+import { ticketCard } from './cards.ts'
+import { MasterAssessor } from './assessment.ts'
+import { KV } from '../kv.ts'
+import { Store } from './store.ts'
+import { evalsHealth } from './views/overview.ts'
+import { TextCache } from './cache.ts'
+import { Effects } from './effects.ts'
+import { Prompts } from './prompts.ts'
+import { StallWatch } from './stall-watch.ts'
+import { ChatProgress } from './chat-progress.ts'
+import { chatLinkOf, markBriefSent, rememberChatLink, restoreChatLinks } from './chat-links.ts'
+import { findingSummary, scanContent } from './guardrails.ts'
+import { Governance, type AttemptEvidence, type EvalResult, type MergeRecord } from './governance.ts'
+import { captureChatReview } from './chat-review.ts'
+import { shardSessionIds, triggerSessionId } from './shards.ts'
+import { chatKind } from '../sources/chat.ts'
+import { briefOf, openChatTickets, teamRole } from '../chat-router/config.ts'
+import { chatThreadKey } from '../chat-router/match.ts'
+import { chatRouterTools, type DispatchedTask } from '../chat-router/tools.ts'
+import { registerHttp, type HttpHost } from './http.ts'
+import type { LinkTarget } from './views/records.ts'
+import { candidateCard, repliedTo, sourceLink, type LinkHost } from './links.ts'
+import { eventNotice, followupNotice } from './notices.ts'
+import { pullEndNotices } from '../sources/github-pull.ts'
+import { HealthBoard } from '../infra/health.ts'
+import { Outbox } from './outbox.ts'
+import { Passes } from './passes.ts'
+import { Setup } from './setup.ts'
+import { feishuSettings } from '../sources/feishu.ts'
+import { health, type Health, type SourceContext, type SourceHost } from '../sources/host.ts'
+import { Sessions } from './sessions.ts'
+import { Settings } from './settings.ts'
+import { sourceContextOf, type SourceContextDeps } from './source-context.ts'
+import type { ResourceHost } from './resources.ts'
+import { mainTools, type MainToolsHost } from './tools/main.ts'
+import { executorTools, type ExecutorToolsHost } from './tools/executor.ts'
+
+// Source plugins interact with dsh-superagent exclusively through the `SourceHost` service interface.
+declare module '@deepseek-ai/cordis' { interface Context { orchestrator: SourceHost } }
+const now = (): string => new Date().toISOString()
+
+/**
+ * Composition root of dsh-superagent that connects `Store`, `Setup`, `Engine`, `SourceRegistry`, `Effects`, `Outbox`, `Passes`, `Sessions`, `Settings`, `Prompts`, `DshExecutor`, and `MasterAssessor`.
+ * Exposes the `SourceHost` service on the Cordis context for source plugins and coordinates startup, setup checks, HTTP route registration, and graceful shutdown.
+ * Locks the state directory before opening SQLite so concurrent processes cannot corrupt or double-migrate state.
+ */
+export class Runtime extends Service implements SourceHost {
+  readonly store: Store
+  readonly setup: Setup
+  readonly prompts: Prompts
+  readonly effects: Effects
+  readonly sources: SourceRegistry
+  readonly commands: Commands
+  readonly sessions: Sessions
+  readonly settings: Settings
+  readonly executor: DshExecutor
+  readonly assessor: MasterAssessor
+  readonly governance: Governance
+  readonly outbox: Outbox
+  readonly engine: Engine
+  /** The stall watch: open Tickets that run without progress, reported once per episode. */
+  readonly stallWatch: StallWatch
+  /** Relays worker state changes to the chat that dispatched the ticket while `reply.onProgress` is on. */
+  readonly chatProgress: ChatProgress
+  readonly passes: Passes
+  readonly ready: Promise<void>
+  private readonly board = new HealthBoard()
+  private readonly runtimeHealth = this.board.claim('runtime', { state: 'starting', detail: '' })
+  readonly masterId: string
+  /** Router Sessions serving Triggers: the master alone, or its shards while `executor.routerShards` is above one. */
+  private readonly routerIdsValue: string[]
+  /** The main chat each dispatched ticket belongs to; hydrated from the durable link records at startup so a restart keeps progress, briefs and follow-ups. */
+  private readonly chatTickets = new Map<string, string>()
+  private readonly sourceLinks = new TextCache(200_000)
+  /** Tickets already stopped or paused once for crossing a token ceiling, so one crossing produces one event. */
+  private readonly budgetStopped = new Set<string>()
+  private readonly stopped = new AbortController()
+  private readonly disposers: (() => void)[] = []
+  private releaseLock?: () => Promise<void>
+  private closingFlag = false
+  private stopping?: Promise<void>
+  private readonly sourceDeps: SourceContextDeps
+  private readonly toolHost: MainToolsHost & ExecutorToolsHost
+  /** Non-zero while a main-Session tool is executing an Engine command, suppressing self-triggered domain event notices. */
+  private quiet = 0
+  constructor(ctx: Context, readonly machine: Machine, restart: () => void) {
+    super(ctx, 'orchestrator')
+    const runtime = this
+    // Lock the state directory before opening the database so another process cannot migrate or write concurrently.
+    mkdirSync(machine.stateDir, { recursive: true, mode: 0o700 })
+    const compromised = (error: Error) => { this.runtimeHealth.set({ state: 'error', detail: error.message }); this.stopped.abort() }
+    const release = lockSync(machine.stateDir, { stale: 30_000, onCompromised: compromised })
+    this.releaseLock = async () => { release() }
+    let opened: Store | undefined
+    try {
+      const report = (error: unknown) => { ctx.logger.warn('dsh-superagent: %s', String(error)) }
+      const store = opened = this.store = new Store(join(machine.stateDir, 'orchestrator.sqlite'), report)
+      const governance = this.governance = new Governance(store)
+      // A process that died mid-ticket leaves a registry row with no live owner; mark it instead of pretending it is healthy.
+      governance.sweepAgents()
+      governance.expireApprovals()
+      // Keep one baseline snapshot so the workforce always has a known-good configuration to restore before the first edit.
+      if (!governance.snapshots(1).length) governance.snapshot('system', 'baseline')
+      const setup = this.setup = new Setup({ context: ctx, machine, lifetime: this.lifetime, restart })
+      const deployed = () => setup.configured()
+        ? environmentOf({ deployment: setup.deployment, sources: this.sources, settings: store.settings() }) : undefined
+      const feishu = () => setup.configured() && !!setup.deployment.feishu
+      const prompts = this.prompts = new Prompts(store, () => machine.promptMaxChars.get(), deployed, feishu)
+      const masterId = this.masterId = store.get(KV.runtime.masterId) ?? `orchestrator-${key(machine.stateDir)}`
+      store.set(KV.runtime.masterId, masterId)
+      this.routerIdsValue = shardSessionIds(masterId, store.settings().executor.routerShards)
+      const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime)
+      const board = this.board
+      const effects = this.effects = new Effects(store, board)
+      const sources = this.sources = new SourceRegistry(() => store.settings(), board, kind => {
+        // Sync source member lists once startup completes when a source plugin loads dynamically.
+        if (kind.policy?.sync) void this.ready?.then(() => this.settings.syncable().includes(kind.kind) ? this.settings.sync(kind.kind) : undefined)
+          .catch(() => { /* sync() records its failure in health. */ })
+        return () => {}
+      })
+      // The virtual `chat` kind carries the sender identity of tasks a chief-of-staff chat dispatches.
+      sources.register(chatKind)
+      const links: LinkHost = { store, links: this.sourceLinks, commands, sources, lifetime: this.lifetime }
+      const link = (trigger: Trigger, signal?: AbortSignal) => sourceLink(links, trigger, signal)
+      const environment = (ticket: Ticket) => this.ticketEnvironment(ticket)
+      const resources: ResourceHost = { store, pages: new TextCache(4_000_000), prompts, commands, masterId, context: ctx,
+        promptVersion: id => this.sessions.promptVersion(id), mayRead: (id, revision) => this.sessions.mayRead(id, revision),
+        feishuPageSize: () => feishuSettings(sources).readPageSize, sourceLink: link }
+      const sessions = this.sessions = new Sessions({ context: ctx, store, prompts, effects, health: board.claim('models'), masterId,
+        routerIds: () => this.routerIdsValue,
+        lifetime: this.lifetime, stateDir: machine.stateDir,
+        closing: () => this.closing(), environment,
+        usage: (ticket, value, assignment) => {
+          governance.recordUsage(ticket, value, assignment)
+          const config = store.settings().executor
+          const total = governance.usage(ticket)?.totalTokens ?? 0
+          if (config.ticketTokenLimit > 0 && total >= config.ticketTokenLimit && !this.budgetStopped.has(`ticket:${ticket}`)) {
+            this.budgetStopped.add(`ticket:${ticket}`)
+            governance.audit({ kind: 'budget', actor: 'executor', action: 'ticket-limit', ticket,
+              detail: `Ticket reached ${total} tokens (limit ${config.ticketTokenLimit}); stopping it` })
+            this.engine?.stopTicket(ticket)
+            sessions.notify(`budget:${ticket}`, { ticket, limit: config.ticketTokenLimit, used: total },
+              `工单 ${ticket} 已达到单工单 token 上限 ${config.ticketTokenLimit}，已自动停止；调整预算或拆分任务后重试。`)
+          }
+          if (config.monthTokenLimit > 0 && governance.monthUsage().totalTokens >= config.monthTokenLimit && !this.budgetStopped.has('month')) {
+            this.budgetStopped.add('month')
+            governance.audit({ kind: 'budget', actor: 'executor', action: 'month-limit',
+              detail: `Month reached ${governance.monthUsage().totalTokens} tokens (limit ${config.monthTokenLimit}); pausing the executor` })
+            void this.settings.pause(true, 'tool').catch(() => {})
+          }
+        },
+        gate: (ticket, name, input) => governance.commandGate(ticket, name, input),
+        audit: (kind, action, detail, ticket) => { governance.audit({ kind, actor: 'executor', action, detail, ...ticket ? { ticket } : {} }) },
+        chat: {
+          settings: () => store.settings().chatRouter,
+          tools: agent => chatRouterTools({
+            submit: (title, request, context, name, role) => this.dispatchChatTask(agent.id, title, request, context, name, role),
+            status: async () => this.chatStatus(),
+            answer: (ticketId, text) => this.answerChatTicket(agent.id, ticketId, text),
+            followUp: (ticketId, text) => this.followUpChatTicket(agent.id, ticketId, text),
+          }),
+        },
+        tools: (agent, ticket) => ticket ? executorTools(this.toolHost, ticket) : mainTools(this.toolHost, agent) })
+      // The deterministic half of the official Watchdog: a Ticket that runs but stops changing is reported to the main
+      // Session once per stall episode. It never stops a Ticket and never calls a model on its own.
+      this.stallWatch = new StallWatch({
+        tickets: () => store.tickets.active(),
+        report: ticket => sessions.notify(`stall:${ticket.id}`, {
+          ticket: ticket.id, title: ticket.title, quiet_minutes: Math.round(ticket.quiet),
+          guidance: 'The worker may be spinning without progress: read its Session, then retry or stop the Ticket from the panel.',
+        }, `工单「${ticket.title}」已静默 ${Math.round(ticket.quiet)} 分钟，疑似卡住`),
+        log: message => { ctx.logger.warn('dsh-superagent: %s', message) },
+      })
+      this.chatProgress = new ChatProgress({
+        enabled: () => !this.quiet && store.settings().chatRouter.enabled && store.settings().chatRouter.reply.onProgress,
+        items: () => this.chatProgressItems(),
+        send: (chatId, requestId, text) => sessions.prompt(chatId, requestId, text, 'queue'),
+        log: message => { ctx.logger.warn('dsh-superagent: %s', message) },
+      })
+      const policyChanged: EngineForSettings['policyChanged'] = (from, to, effects) => { this.engine.policyChanged(from, to, effects) }
+      this.settings = new Settings({ store, sources, engine: { policyChanged }, health: board, context: ctx, lifetime: this.lifetime, sessions,
+        sourceHost: this, setup, requestPass: () => { this.passes.request() } })
+      // Host-run checks: with `executor.verify` set, a ready report needs a receipt that matches this request and this code.
+      const verification = new Verification({ store,
+        run: (argv, cwd, signal) => runAsWorker(ctx.subprocess, argv, cwd, AbortSignal.any([signal, this.lifetime])) })
+      this.executor = new DshExecutor({ context: ctx, get engine() { return runtime.engine }, store, effects, health: board.claim('worker'), machine,
+        lifetime: this.lifetime, sessions, closing: () => this.closing(), paused: () => this.paused(), environment, sourceLink: link,
+        repliedTo: trigger => repliedTo({ store, sources }, trigger) })
+      this.assessor = new MasterAssessor({ get engine() { return runtime.engine }, commands, get deployment() { return setup.deployment }, effects,
+        settings: () => store.settings(), paused: () => this.paused(), threadContext: trigger => sources.threadContext(trigger),
+        deliver: (id, text, triggerId) => sessions.prompt(this.routerFor(triggerId), id, text, 'steer'), candidateCard: candidate => candidateCard(links, candidate) })
+      const outbox = this.outbox = new Outbox({ store, effects, sources, commands, paused: () => this.paused() })
+      const { assessor, executor } = this
+      const policy = () => settingsPolicy(store.settings(), sources)
+      const engine = this.engine = new Engine({ repo: store, scope: sources, policy, assessor, executor,
+        outbox, prepareTicket: (ticket, outcome) => executor.prepare(ticket, outcome), emit: event => {
+          // Notify the main Session only about domain events it did not initiate itself.
+          const notice = this.quiet ? undefined : eventNotice(event, id => store.tickets.get(id))
+          if (notice) sessions.notify(...notice)
+          // A person's message that reached an open ticket is the ticket's; the main Session hears of it in the same transaction,
+          // and of one for an ended ticket once it resumes, unless it routed the message there itself.
+          const followed = !this.quiet && (event.type === 'trigger.received' || event.type === 'ticket.resumed' || event.type === 'trigger.followup')
+          const followup = followed ? followupNotice(store, sources, event.data.triggerId) : undefined
+          if (followup) sessions.relay(followup.id, followup.text)
+          // Every lifecycle change is stored as an observed flow event; the view never invents a stage from the final report.
+          if (event.type === 'ticket.created') {
+            const created = store.tickets.get(event.data.ticketId)
+            if (created) {
+              const model = store.settings().executor.model
+              this.governance.registerAgent(created, model ? `${model.provider}/${model.model}` : 'default')
+              this.governance.recordSpan(created.id, 'ticket.created', { title: created.title, model: model?.model ?? 'default' })
+            }
+            this.governance.recordFlow(event.data.ticketId, 'intake', 'done', 'ticket.created')
+            this.governance.recordFlow(event.data.ticketId, 'dispatch', 'active', 'waiting for an assignment')
+          }
+          if (event.type === 'assignment.started') {
+            this.governance.touchAgent(event.data.ticketId, 'active')
+            this.governance.recordSpan(event.data.ticketId, 'assignment.start', { assignment: event.data.assignmentId })
+            this.governance.recordFlow(event.data.ticketId, 'dispatch', 'done', event.data.assignmentId)
+            this.governance.recordFlow(event.data.ticketId, 'work', 'active', event.data.assignmentId)
+            void this.captureAttempt(event.data.ticketId, event.data.assignmentId, 'start')
+          }
+          if (event.type === 'assignment.ended') {
+            this.governance.touchAgent(event.data.ticketId, 'active')
+            const current = store.tickets.get(event.data.ticketId)
+            const assignment = current?.assignments.find(item => item.id === event.data.assignmentId)
+            const report = assignment?.report?.state
+            this.governance.recordSpan(event.data.ticketId, 'assignment.end', { assignment: event.data.assignmentId,
+              report: report ?? 'unknown', status: report === 'failed' || report === 'blocked' ? 'error' : 'ok' })
+            this.governance.recordFlow(event.data.ticketId, 'work', report === 'failed' || report === 'blocked' ? 'blocked' : 'done',
+              event.data.reason || report)
+            void this.captureAttempt(event.data.ticketId, event.data.assignmentId, 'end')
+          }
+          const ended = event.type === 'ticket.ended' ? store.tickets.get(event.data.ticketId) : undefined
+          if (ended) {
+            this.governance.retireAgent(ended.id, ended.ended?.reason ?? ended.ended?.outcome ?? 'ended')
+            this.governance.recordSpan(ended.id, 'ticket.ended', { outcome: ended.ended?.outcome ?? 'unknown',
+              reason: ended.ended?.reason ?? '' })
+            this.governance.recordFlow(ended.id, 'done', 'done', ended.ended?.reason ?? ended.ended?.outcome)
+            void this.finalizeGovernance(ended)
+            void this.onProjectTicketEnded(ended)
+          }
+          if (ended && setup.configured()) {
+            const request = store.triggers.get(ended.origin.triggerId)?.text ?? ''
+            for (const message of pullEndNotices(ended, request, setup.deployment.repository)) outbox.send(message)
+          }
+          // A dispatched ticket sends exactly one brief back to the chat that asked; the worker session keeps the full report.
+          // The link is durable, so a ticket that ends after a restart still reaches its chat, and a resumed ticket may send a second brief.
+          const chat = ended ? this.chatTickets.get(ended.id) : undefined
+          if (ended && chat !== undefined) void this.finishChatTicket(ended, true)
+          else if (ended) void this.captureTicketReview(ended)
+          // A person's follow-up resumes an ended ticket under the same mandate; its next end needs a fresh brief and diff.
+          if (event.type === 'ticket.resumed') {
+            const link = chatLinkOf(store, event.data.ticketId)
+            if (link?.briefSent) rememberChatLink(store, event.data.ticketId, link.chatId)
+          }
+        } })
+      // Update the `evals` health entry on every pass if an evaluation failed as unavailable within the last hour.
+      const evals = board.claim('evals', { state: 'ready', detail: 'No unavailable Eval in the last hour' })
+      const evaluateDue = () => { engine.evaluateDue(); evals.set(evalsHealth(store)) }
+      const passes = this.passes = new Passes({ engine: { receive: trigger => engine.receive(trigger), evaluateDue }, effects,
+        health: this.runtimeHealth, lifetime: this.lifetime, configured: () => setup.configured(), closing: () => this.closing() })
+      this.sourceDeps = { store, engine, outbox, commands, sources, get ready() { return runtime.ready },
+        get deployment() { return setup.deployment }, configured: () => setup.configured(),
+        get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem }, receive: trigger => passes.receive(trigger) }
+      this.toolHost = { context: ctx, engine, store, prompts, sessions, settings: this.settings, assessor, resources,
+        get github() { return runtime.context({ kind: 'github', health: ['github'] }) },
+        verification,
+        requestPass: () => { passes.request() }, sendReplies: () => outbox.sent(),
+        quietly: run => { this.quiet++; try { return run() } finally { this.quiet-- } } }
+      this.ready = this.initialize()
+    } catch (error) {
+      // Release the database and state lock if initialization fails so an in-process restart can reacquire them.
+      try { opened?.close() } finally { release() }
+      throw error
+    }
+  }
+  get health(): Readonly<Record<string, Health>> { return this.board.all }
+  /** Aborted when dsh-superagent stops or loses its state directory lock, cancelling running reads and subprocesses. */
+  get lifetime(): AbortSignal { return this.stopped.signal }
+  context(kind: { kind: string; health: readonly string[] }): SourceContext { return sourceContextOf(this.sourceDeps, kind) }
+  /** Resolved deployment; throws while waiting for setup (`!configured()`). */
+  get deployment(): Deployment { return this.setup.deployment }
+  configured(): boolean { return this.setup.configured() }
+  get setupProblem(): SetupProblem | undefined { return this.setup.problem }
+  /** Why the Feishu bot is unavailable even though the Feishu Source configures a CLI. */
+  get feishuProblem(): SetupProblem | undefined { return this.setup.feishuProblem }
+  links(): LinkTarget {
+    const resolved = this.setup.configured() ? this.setup.deployment : undefined
+    const links = resolved ? { repository: resolved.repository, ...(resolved.feishu ? { feishu: resolved.feishu } : {}) } : {}
+    return channel => this.sources.link(channel, links)
+  }
+  ticketEnvironment(ticket: Ticket): Variable[] {
+    const trigger = sourceTrigger(this, ticket)
+    const { setup: { deployment }, sources } = this
+    return ticketEnvironment({ deployment, sources, settings: this.store.settings(), ticket, ...trigger ? { trigger } : {} })
+  }
+  checkSetup(): void { this.setup.check() }
+  receive(trigger: Trigger): ReceiveResult { return this.passes.receive(trigger) }
+  idle(): Promise<void> { return this.passes.idle() }
+  pump(): Promise<void> { return this.passes.pump() }
+  sendReplies(): Promise<void> { return this.outbox.sent() }
+  private closing(): boolean { return this.closingFlag }
+  /**
+   * The Router Session that owns a Trigger's Thread: the master while sharding is off, else the shard that Thread hashes
+   * to, so one conversation keeps one Router's memory.
+   */
+  private routerFor(triggerId: string): string {
+    const thread = this.store.triggers.get(triggerId)?.threads[0]
+    return triggerSessionId(thread ? { thread: threadKey(thread) } : {}, this.masterId, this.routerIdsValue.length)
+  }
+  /** Hold evaluation, dispatch, and outbound delivery while paused or awaiting setup; sources still record incoming triggers. */
+  private paused(): boolean { return !this.setup.configured() || this.store.settings().paused }
+  private async initialize(): Promise<void> {
+    // Register management HTTP routes before setup completes so operators can fix setup problems in the UI.
+    this.disposers.push(registerHttp(this.ctx, this.httpHost()))
+    if (!await this.setup.run(this.store.settings())) {
+      this.runtimeHealth.set({ ...health('paused', 'setupPending'), at: now() })
+      return
+    }
+    // A chat chief of staff may only dispatch as a sender the Policy admits. Add that one row once, on an older settings file.
+    await this.ensureChatSender()
+    this.sessions.install()
+    this.executor.install()
+    await this.sessions.ensure(this.masterId, this.machine.stateDir, 'dsh-superagent orchestrator', 'orchestrator')
+    // Extra Router shards serve Triggers by Thread, so a busy deployment keeps Thread memory in one Session.
+    for (const [index, id] of this.routerIdsValue.entries()) {
+      if (index === 0) continue
+      await this.sessions.ensure(id, this.machine.stateDir, `dsh-superagent orchestrator shard ${index}`, 'orchestrator')
+    }
+    for (const id of this.settings.syncable()) await this.settings.sync(id).catch(() => { /* sync() records its failure in health. */ })
+    // If stop() was called while awaiting setup, session creation, or policy sync, do not start background loops.
+    if (this.closing()) return
+    this.hydrateChatLinks()
+    this.executor.resume()
+    await this.reconcileProjects().catch(error => {
+      this.ctx.logger.warn('dsh-superagent could not reconcile projects after restart: %s', String(error))
+    })
+    this.passes.start()
+    this.effects.start()
+    this.stallWatch.start()
+    this.chatProgress.start()
+    this.startProjectPullRequestPolling()
+    this.runtimeHealth.set({ state: 'ready', detail: 'Orchestrator is ready', at: now() })
+  }
+  /**
+   * After a restart, settle project items whose ticket ended while the host was down; an active item with no ticket
+   * cannot be resumed and is blocked rather than left occupying a parallel slot forever.
+   */
+  private async reconcileProjects(): Promise<void> {
+    for (const initial of listProjects(this.store)) {
+      if (initial.status === 'completed' || initial.status === 'cancelled' || !initial.startedAt) continue
+      let project = initial
+      for (const item of initial.workItems) {
+        if (item.status !== 'active') continue
+        const ticket = item.ticketId ? this.store.tickets.get(item.ticketId) : undefined
+        if (ticket && !ticket.ended) continue
+        if (ticket?.ended) {
+          project = finishProjectItem(this.store, ticket, 'System') ?? project
+          const settled = project.workItems.find(candidate => candidate.id === item.id)
+          if (settled) this.collectProjectReview(project, settled, ticket)
+          if (settled?.status === 'done') await this.publishProjectItem(project, item.id, 'System').catch(() => { /* recorded on integration.error */ })
+          this.governance.audit({ kind: 'system', actor: 'System', action: 'project-recover-ticket',
+            detail: `${project.id}/${item.id}: ticket ${ticket.id} ended as ${ticket.ended.outcome}` })
+        } else {
+          project = blockProjectItem(this.store, project.id, item.id, '服务重启时工单已丢失，请核对后重开', 'System')
+          this.governance.audit({ kind: 'system', actor: 'System', action: 'project-recover-block',
+            detail: `${project.id}/${item.id}: no ticket after restart` })
+        }
+      }
+      try { await this.startProject(project.id, undefined, 'System') } catch { /* gate, capacity or terminal state */ }
+    }
+  }
+
+  /** Adds the `chat` sender row to Policy when a settings file written before this feature lacks it; leaves everything else alone. */
+  private async ensureChatSender(): Promise<void> {
+    const settings = this.store.settings()
+    if (settings.policy.sources.chat) return
+    await this.settings.save('policy', { ...settings.policy,
+      sources: { ...settings.policy.sources, chat: { allowed: [{ id: 'chat' }], admission: {} } } },
+      this.store.blockRevision('policy'), 'tool').catch(error => {
+        this.ctx.logger.warn('dsh-superagent could not add the chat sender to Policy: %s', String(error))
+      })
+  }
+  /**
+   * Hands one task from a chief-of-staff chat to the Engine as an explicit Trigger on the chat's Thread, and accepts it
+   * without an assessment: the person already stated the request, and the chat has no tools to plan it with.
+   *
+   * A named team role is validated before anything is created: an unknown id throws, so the tool reports a failed task
+   * instead of quietly dispatching to a default worker. The role travels on the Trigger's meta — never on the Ticket —
+   * which keeps the core byte-identical to upstream while the worker Session still reads it.
+   */
+  private async dispatchChatTask(sessionId: string, title: string, request: string, context?: string, name?: string, role?: string,
+    link = true, staffing?: { projectId: string; itemId: string; kind: 'waker' | 'group'; id: string; name: string; role: string }): Promise<DispatchedTask> {
+    const at = now()
+    if (this.governance.killSwitch().active) throw new Error('全局刹车已启用：新工单不会派发。请在治理页解除后再派。')
+    const requestGuard = scanContent(request, 'input')
+    if (requestGuard.action === 'block') {
+      this.governance.audit({ kind: 'guard', actor: 'guardrail', action: 'block-input',
+        detail: findingSummary(requestGuard.findings) })
+      throw new Error(`输入护栏拦截：${findingSummary(requestGuard.findings)}。工单没有创建，请改写请求后再派。`)
+    }
+    if (requestGuard.action === 'redact') {
+      request = requestGuard.text
+      this.governance.audit({ kind: 'guard', actor: 'guardrail', action: 'redact-input',
+        detail: findingSummary(requestGuard.findings) })
+    }
+    const settings = this.store.settings().chatRouter
+    const profile = role === undefined ? undefined : teamRole(settings, role)
+    if (role !== undefined && profile === undefined) {
+      const known = settings.team.roles.map(item => item.id).join(', ')
+      throw new Error(`Unknown team role "${role}"; this deployment configures: ${known || 'no roles'}. Dispatch without a role or use a listed id.`)
+    }
+    const open = openChatTickets(this.chatTickets, id => this.store.tickets.get(id), sessionId)
+    if (open.length >= settings.worker.maxParallel) {
+      throw new Error(`This chat already has ${open.length} open ticket(s) (limit ${settings.worker.maxParallel}): ${open.join(', ')}. `
+        + 'Wait for one to end, or raise “Open tickets per chat”(单对话并行工单数) in Settings → Chat.')
+    }
+    const id = key('chat-dispatch', sessionId, String(Date.now()), Math.random().toString(36).slice(2, 8))
+    const text = context ? `${title}\n\n${request}\n\nBackground from the conversation:\n${context}` : `${title}\n\n${request}`
+    const trigger: Trigger = { id, source: 'chat', threads: [{ source: 'chat', id: chatThreadKey(sessionId) }],
+      actor: { source: 'chat', id: 'chat' }, human: true, addressed: 'direct', at, text,
+      meta: { session: sessionId, chatTicket: true, workerPreset: settings.worker.preset,
+        ...(profile ? { role: profile.id, roleName: profile.name } : {}),
+        ...(staffing ? { projectId: staffing.projectId, projectItem: staffing.itemId,
+          projectStaffing: { kind: staffing.kind, id: staffing.id, name: staffing.name, role: staffing.role } } : {}) } }
+    const received = this.engine.receive(trigger)
+    if (received !== 'stored') return { triggerId: id, result: received === 'duplicate' ? 'duplicate' : 'filtered' }
+    const short = title.trim().slice(0, 120)
+    const decision = this.engine.decide(id, { kind: 'accept', title: short, scope: short, reason: { code: 'explicitRouted' },
+      acknowledgement: `已为「${short}」建立独立工单并派出执行。`,
+      name: name ?? `chat-task-${Date.now().toString(36).slice(-5)}` })
+    if (decision.kind !== 'accept' || !decision.ticketId) throw new Error(`The Engine did not create a ticket for "${short}"`)
+    if (link) {
+      this.chatTickets.set(decision.ticketId, sessionId)
+      // Persist before any worker runs: a crash between this line and the worker's first turn leaves a link, not an orphan.
+      rememberChatLink(this.store, decision.ticketId, sessionId)
+    }
+    return { ticketId: decision.ticketId, triggerId: id, result: 'stored' }
+  }
+  /** Loads the durable chat links before progress polling starts; retries one brief a crash may have left unsent. */
+  private hydrateChatLinks(): void {
+    const { links, pending } = restoreChatLinks(this.store)
+    this.chatTickets.clear()
+    for (const [ticketId, chatId] of links) this.chatTickets.set(ticketId, chatId)
+    for (const { ticket } of pending) void this.finishChatTicket(ticket, false)
+  }
+  /** Capture the net diff for a ticket that has no chat to receive it, so its Attempt row still has a merge-gate record. */
+  private async captureTicketReview(ticket: Ticket): Promise<void> {
+    const directory = ticket.execution?.directory
+    if (!directory) return
+    const record = await captureChatReview((argv, cwd, signal) => runAsWorker(this.ctx.subprocess, argv, cwd, signal), directory,
+      this.lifetime).catch(() => undefined)
+    if (record) this.store.set(KV.chat.review(ticket.id), record)
+  }
+  /** Run one git command in a workspace, returning trimmed stdout or throwing with stderr. */
+  private async git(directory: string, args: string[]): Promise<string> {
+    return (await runAsWorker(this.ctx.subprocess, ['git', ...args], directory, this.lifetime)).trim()
+  }
+  /**
+   * Capture one Assignment's own start/end evidence. A dirty tree is fingerprinted with `git stash create`, so the
+   * next Attempt's diff starts after the previous edits instead of inheriting them as if they were its own work.
+   */
+  private async captureAttempt(ticketId: string, assignmentId: string, phase: 'start' | 'end'): Promise<void> {
+    const ticket = this.store.tickets.get(ticketId)
+    const assignment = ticket?.assignments.find(item => item.id === assignmentId)
+    const directory = ticket?.execution?.directory
+    if (!ticket || !assignment || !directory) return
+    const previous = this.governance.attempt(ticketId, assignmentId)
+    try {
+      if (phase === 'start') {
+        if (previous) return
+        const head = await this.git(directory, ['rev-parse', 'HEAD']).catch(() => '')
+        const status = await this.git(directory, ['status', '--porcelain']).catch(() => '')
+        const dirty = !!status
+        // A stash commit records tracked working-tree edits without changing the checkout; untracked files stay listed.
+        const snapshot = dirty ? await this.git(directory, ['stash', 'create']).catch(() => '') : ''
+        const base = snapshot && /^[0-9a-f]{7,40}$/.test(snapshot) ? snapshot : head
+        const untracked = status.split(/\r?\n/).filter(line => line.startsWith('?? ')).map(line => line.slice(3))
+        const evidence: AttemptEvidence = { ticket: ticketId, assignmentId, index: ticket.assignments.findIndex(item => item.id === assignmentId) + 1,
+          at: new Date().toISOString(), ...(assignment.startedAt ? { startedAt: assignment.startedAt } : {}),
+          ...(base ? { base } : {}), ...(head ? { head } : {}), dirtyAtStart: dirty, untracked,
+          stat: '', patch: '', files: [], truncated: false,
+          ...(assignment.report ? { reportState: assignment.report.state, reportSummary: assignment.report.summary } : {}) }
+        this.governance.saveAttempt(evidence)
+        return
+      }
+      if (previous?.endedAt) return
+      const record = await captureChatReview((argv, cwd, signal) => runAsWorker(this.ctx.subprocess, argv, cwd, signal), directory,
+        this.lifetime, new Date().toISOString(), previous?.base).catch(() => undefined)
+      const committed = await this.git(directory, ['rev-parse', 'HEAD']).catch(() => previous?.head ?? '')
+      // Record the end snapshot of the worktree, not just HEAD: a worker often leaves its reviewed edits uncommitted.
+      const working = await this.git(directory, ['status', '--porcelain']).catch(() => '')
+      const snapshot = working ? await this.git(directory, ['stash', 'create']).catch(() => '') : ''
+      const head = snapshot && /^[0-9a-f]{7,40}$/.test(snapshot) ? snapshot : committed
+      const evidence: AttemptEvidence = { ticket: ticketId, assignmentId,
+        index: previous?.index ?? ticket.assignments.findIndex(item => item.id === assignmentId) + 1,
+        at: new Date().toISOString(), ...((assignment.startedAt ?? previous?.startedAt) ? { startedAt: assignment.startedAt ?? previous?.startedAt } : {}),
+        ...(assignment.endedAt ? { endedAt: assignment.endedAt } : {}), ...((record?.base ?? previous?.base) ? { base: (record?.base ?? previous?.base)! } : {}),
+        ...(head ? { head } : {}), dirtyAtStart: previous?.dirtyAtStart ?? false, untracked: previous?.untracked ?? [],
+        stat: record?.stat ?? previous?.stat ?? '', patch: record?.patch ?? previous?.patch ?? '',
+        files: record?.files ?? previous?.files ?? [], truncated: record?.truncated ?? previous?.truncated ?? false,
+        ...(assignment.report ? { reportState: assignment.report.state, reportSummary: assignment.report.summary } : {}) }
+      this.governance.saveAttempt(evidence)
+    } catch (error) {
+      this.ctx.logger.warn('dsh-superagent could not capture attempt evidence for %s/%s: %s', ticketId, assignmentId, String(error))
+    }
+  }
+  /** Finish a ticket's governance record once: attempt evidence, review/quality events, retrospective knowledge, and eval result. */
+  private readonly finalizing = new Set<string>()
+  private async finalizeGovernance(ticket: Ticket): Promise<void> {
+    if (this.finalizing.has(ticket.id)) return
+    this.finalizing.add(ticket.id)
+    try {
+      const last = ticket.assignments.at(-1)
+      if (last && !this.governance.attempt(ticket.id, last.id)?.endedAt) await this.captureAttempt(ticket.id, last.id, 'end')
+      if (last?.endedAt) {
+        const work = this.governance.flows(ticket.id).filter(event => event.node === 'work').at(-1)
+        if (work?.status !== 'done' && work?.status !== 'blocked') {
+          this.governance.recordFlow(ticket.id, 'work', last.report?.state === 'failed' || last.report?.state === 'blocked' ? 'blocked' : 'done',
+            'assignment ended')
+        }
+      }
+      const directory = ticket.execution?.directory
+      const review = this.store.get(KV.chat.review(ticket.id)) ?? (directory ? await captureChatReview(
+        (argv, cwd, signal) => runAsWorker(this.ctx.subprocess, argv, cwd, signal), directory, this.lifetime).catch(() => undefined) : undefined)
+      if (review) {
+        this.store.set(KV.chat.review(ticket.id), review)
+        this.governance.recordFlow(ticket.id, 'review', 'done', `${review.files.length} file(s) reviewed`)
+      }
+      if (last?.report?.state === 'ready') this.governance.recordFlow(ticket.id, 'quality', 'done', 'report ready + diff captured')
+      if (review) this.governance.captureKnowledge(ticket, review)
+      const report = last?.report
+      const outcome = ticket.ended?.outcome
+      const success = !!ticket.ended && ['completed', 'merged'].includes(outcome ?? '') && report?.state === 'ready'
+      const mergeAllowed = this.mergeCheck(ticket.id).allowed
+      const result: Omit<EvalResult, 'at'> = { ticketId: ticket.id, success, ...report?.state ? { report: report.state } : {},
+        mergeAllowed, tokens: this.governance.usage(ticket.id)?.totalTokens ?? 0,
+        durationMs: ticket.ended && last?.startedAt ? Math.max(0, Date.parse(ticket.ended.at) - Date.parse(last.startedAt)) : null,
+        attempts: ticket.assignments.length }
+      this.governance.settleEval(ticket, result)
+    } catch (error) {
+      this.ctx.logger.warn('dsh-superagent could not finalize governance for %s: %s', ticket.id, String(error))
+    } finally { this.finalizing.delete(ticket.id) }
+  }
+  /** Whether an observed flow node reached `done`. */
+  private flowDone(ticket: string, node: 'review' | 'quality' | 'release'): boolean {
+    return this.governance.flows(ticket).some(event => event.node === node && event.status === 'done')
+  }
+  /** Recompute the real merge gate; this is the single authority used by the panel and the merge action. */
+  mergeCheck(ticketId: string): { allowed: boolean; checks: { key: string; label: string; ok: boolean; detail: string }[]; record?: MergeRecord } {
+    const ticket = this.store.tickets.get(ticketId)
+    if (!ticket) throw new Error('Ticket not found')
+    if (this.governance.killSwitch().active) throw new Error('Global kill switch is active; merge is disabled until a person releases it')
+    const last = ticket.assignments.at(-1)
+    const report = last?.report?.state
+    const review = this.store.get(KV.chat.review(ticketId))
+    const evidence = last ? this.governance.attempt(ticketId, last.id) : undefined
+    const record = this.store.get(KV.governance.merge(ticketId))
+    const pending = this.governance.approvals().some(item => item.ticket === ticketId && item.state === 'pending')
+    const checkpoint = this.governance.approvedCheckpoint(ticketId, 'merge')
+    // A merge is a human checkpoint by default: the first check raises one pending request with the head and report as evidence.
+    // A reverted merge is not merged, so it needs a fresh checkpoint before it can be merged again.
+    if (!checkpoint && (!record || record.revertedAt)) {
+      this.governance.requestCheckpoint({ ticket: ticketId, subject: 'merge',
+        detail: `Merge ${ticket.title} into ${this.store.settings().executor.repository || 'repository'}`,
+        evidence: `report=${report ?? 'none'}; head=${evidence?.head ?? 'unknown'}; files=${evidence?.files.length ?? 0}`,
+        minutes: 120 })
+    }
+    const repository = this.store.settings().executor.repository
+    const checks = [
+      { key: 'ended', label: '工单已结束', ok: !!ticket.ended, detail: ticket.ended?.at ?? '仍开放' },
+      { key: 'report', label: '最新报告 ready', ok: report === 'ready', detail: report ?? '没有报告' },
+      { key: 'diff', label: '最新 Attempt 有 diff', ok: !!evidence?.files.length, detail: evidence ? `${evidence.files.length} 文件` : '没有 attempt 证据' },
+      { key: 'base', label: '起点/终点已记录', ok: !!evidence?.base && !!evidence.head, detail: evidence ? `${evidence.base?.slice(0, 8) ?? '?'}..${evidence.head?.slice(0, 8) ?? '?'}` : '缺失' },
+      { key: 'review', label: '代码审查事件已记录', ok: this.flowDone(ticketId, 'review'), detail: this.flowDone(ticketId, 'review') ? 'done' : 'pending' },
+      { key: 'quality', label: '质量门事件已记录', ok: this.flowDone(ticketId, 'quality'), detail: this.flowDone(ticketId, 'quality') ? 'done' : 'pending' },
+      { key: 'approval', label: '没有待审批命令', ok: !pending, detail: pending ? '仍有 pending 审批' : '无' },
+      { key: 'checkpoint', label: '合并人审已通过', ok: !!checkpoint, detail: checkpoint ? `审批 ${checkpoint.id}` : '需要一位人审批准合并检查点（已发起）' },
+      { key: 'repository', label: '仓库已配置', ok: !!repository, detail: repository || 'execution.repository 为空' },
+      { key: 'merged', label: '未重复合并', ok: !record || !!record.revertedAt, detail: record?.revertedAt ? '已回滚' : record ? '已合并' : '尚未合并' },
+    ]
+    return { allowed: checks.every(check => check.ok), checks, ...record ? { record } : {} }
+  }
+  /** Merge the ticket worktree into the repository's current branch as a real merge commit, then record the exact commit. */
+  async mergeTicket(ticketId: string, actor: string): Promise<MergeRecord> {
+    const check = this.mergeCheck(ticketId)
+    if (!check.allowed) throw new Error(`Merge gate blocked: ${check.checks.find(item => !item.ok)?.label ?? 'unknown check'}`)
+    const ticket = this.store.tickets.get(ticketId)!
+    const directory = ticket.execution?.directory ?? ''
+    const repository = this.store.settings().executor.repository
+    if (!directory || !repository) throw new Error('Ticket has no worktree or repository')
+    const repoStatus = await this.git(repository, ['status', '--porcelain'])
+    if (repoStatus) throw new Error('Target repository has uncommitted changes; clean it before merging')
+    // A worker commonly leaves edits uncommitted; commit them so the merge carries all of the reviewed diff.
+    if (await this.git(directory, ['status', '--porcelain'])) {
+      await this.git(directory, ['add', '-A'])
+      await this.git(directory, ['commit', '-m', `dsh: ${ticket.title.slice(0, 100)}`])
+    }
+    const commit = await this.git(directory, ['rev-parse', 'HEAD'])
+    const branch = await this.git(repository, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    await this.git(repository, ['merge', '--no-ff', '--no-edit', commit])
+    const mergeCommit = await this.git(repository, ['rev-parse', 'HEAD'])
+    const record: MergeRecord = { ticket: ticketId, at: new Date().toISOString(), actor, repository, branch, commit, mergeCommit }
+    this.store.set(KV.governance.merge(ticketId), record)
+    this.governance.consumeCheckpoint(ticketId, 'merge')
+    this.governance.recordFlow(ticketId, 'release', 'done', `merge ${mergeCommit.slice(0, 12)}`)
+    this.governance.audit({ kind: 'merge', actor, action: 'merge', ticket: ticketId, detail: `${branch} ← ${commit.slice(0, 12)} (${mergeCommit.slice(0, 12)})` })
+    this.governance.recordSpan(ticketId, 'merge', { branch, commit, mergeCommit, status: 'ok' })
+    return record
+  }
+  /** Revert the exact merge commit recorded for this ticket; never guesses from the branch tip. */
+  async revertMerge(ticketId: string, actor: string): Promise<MergeRecord> {
+    const record = this.store.get(KV.governance.merge(ticketId))
+    if (!record || record.revertedAt) throw new Error('No active merge record for this ticket')
+    const status = await this.git(record.repository, ['status', '--porcelain'])
+    if (status) throw new Error('Target repository has uncommitted changes; clean it before reverting')
+    await this.git(record.repository, ['revert', '--no-edit', '-m', '1', record.mergeCommit])
+    const next: MergeRecord = { ...record, revertedAt: new Date().toISOString() }
+    this.store.set(KV.governance.merge(ticketId), next)
+    this.governance.recordFlow(ticketId, 'release', 'blocked', `reverted ${record.mergeCommit.slice(0, 12)}`)
+    this.governance.audit({ kind: 'merge', actor, action: 'revert', ticket: ticketId, detail: `reverted ${record.mergeCommit}` })
+    return next
+  }
+  /** Plan a project from a real GitHub issue, preserving the issue title/body and its link as intake evidence. */
+  async createProjectFromGitHubIssue(url: string, actor: string): Promise<Project> {
+    const issue = await inspectGitHubIssue(url)
+    const project = this.createProject({ requirement: issue.body.trim() || issue.title, title: issue.title.slice(0, 120),
+      intake: { source: 'github-issue', ref: `${issue.repository}#${issue.number}`, url: issue.url,
+        snapshot: { title: issue.title, body: issue.body, fingerprint: issueFingerprint(issue.title, issue.body), checkedAt: now() } } }, actor)
+    this.governance.audit({ kind: 'config', actor, action: 'project-issue-intake',
+      detail: `${project.id} from ${issue.repository}#${issue.number}: ${issue.title}` })
+    return project
+  }
+
+  /**
+   * Intake normalized by an external adapter (Jira webhook, Linear AgentSession, or an internal relay).
+   * The adapter is responsible for verifying its own webhook signature; this endpoint only records the payload.
+   */
+  createProjectFromExternal(source: 'jira' | 'linear', payload: unknown, actor: string): Project {
+    const input = normalizeExternalIntake(source, payload)
+    const title = input.title
+    const description = input.description
+    const ref = input.ref || `${source}-${Date.now().toString(36)}`
+    const project = this.createProject({ requirement: description.slice(0, 2000), title: title.slice(0, 120), repository: input.repository,
+      intake: { source, ref, ...(input.url ? { url: input.url } : {}),
+        snapshot: { title, body: description, fingerprint: issueFingerprint(title, description), checkedAt: now() } } }, actor)
+    this.governance.audit({ kind: 'config', actor, action: 'project-external-intake',
+      detail: `${project.id} from ${source} ${ref}: ${title}` })
+    return project
+  }
+
+  /** Re-read a linked GitHub Issue and flag requirement drift instead of silently planning against stale text. */
+  async refreshProjectIntake(id: string, actor: string): Promise<Project> {
+    const project = getProject(this.store, id)
+    if (!project) throw new Error('项目不存在')
+    if (project.intake?.source !== 'github-issue' || !project.intake.url) throw new Error('这个项目没有关联 GitHub Issue')
+    const issue = await inspectGitHubIssue(project.intake.url)
+    const previous = project.intake.snapshot
+    const next = { title: issue.title, body: issue.body, fingerprint: issueFingerprint(issue.title, issue.body), checkedAt: now() }
+    project.intake = { ...project.intake, url: issue.url, ref: `${issue.repository}#${issue.number}`, snapshot: next }
+    if (previous && previous.fingerprint !== next.fingerprint) {
+      const field = previous.title !== next.title ? 'title' as const : 'body' as const
+      project.drift = { at: now(), field, previous: field === 'title' ? previous.title : previous.body,
+        current: field === 'title' ? next.title : next.body, url: issue.url }
+      project.events.push({ at: now(), actor, action: 'requirement-drift',
+        detail: `Issue ${field} 变了：${(field === 'title' ? previous.title : previous.body).slice(0, 80)} → ${(field === 'title' ? next.title : next.body).slice(0, 80)}` })
+    } else {
+      project.drift = undefined
+      project.events.push({ at: now(), actor, action: 'requirement-check', detail: `Issue 未变化（${next.fingerprint}）` })
+    }
+    saveProject(this.store, project)
+    this.governance.audit({ kind: 'config', actor, action: 'project-intake-refresh',
+      detail: `${id} ${issue.repository}#${issue.number}: ${project.drift ? `drift ${project.drift.field}` : 'unchanged'}` })
+    return project
+  }
+
+  /** Plan a project from a requirement and save it as a draft; no employee is dispatched until a person starts it. */
+  async proposeStaffing(input: { requirement: string; title?: string; type?: Project['type']; risk?: Project['risk'];
+    pinnedWakerIds?: string[] }): Promise<ProjectStaffing> {
+    return proposeStaffing(this.ctx, this.store, input)
+  }
+  createProject(input: ProjectPlanInput, actor: string): Project {
+    // The panel says an omitted repository falls back to the configured execution repository; make the saved project
+    // carry that path so PR/merge and worktree checks see the same repository the executor will use.
+    const repository = input.repository?.trim() || this.store.settings().executor.repository.trim()
+    const project = planProject(this.store, { ...input, ...(repository ? { repository } : {}),
+      verification: { enforced: true, ...(input.verification ?? {}) } }, actor)
+    saveProject(this.store, project)
+    this.governance.audit({ kind: 'config', actor, action: 'project-plan',
+      detail: `${project.id} ${project.title}: ${project.type}/${project.risk}, PM selected ${project.team.length} roles, DRI ${project.dri}${project.blockers.length ? `, blockers ${project.blockers.length}` : ''}` })
+    return project
+  }
+  /**
+   * One program covering several repositories: each target becomes a normal single-repository project.
+   * Sequential programs release one repository at a time; parallel programs start every target together.
+   */
+  createProgram(input: { title: string; mode: 'sequential' | 'parallel'; targets: { repository: string; requirement: string; title?: string }[] },
+    actor: string): Project[] {
+    const title = input.title.trim()
+    if (!title) throw new Error('多仓项目名称不能为空')
+    if (input.targets.length < 2 || input.targets.length > 12) throw new Error('多仓项目需要 2–12 个仓库目标')
+    const repositories = new Set(input.targets.map(target => target.repository.trim()))
+    if (repositories.size !== input.targets.length || [...repositories].some(repository => !repository)) {
+      throw new Error('每个仓库目标必须是唯一的本地绝对路径')
+    }
+    const id = key('program', String(Date.now()), Math.random().toString(36).slice(2, 6))
+    return input.targets.map((target, index) => this.createProject({
+      requirement: target.requirement, title: target.title ?? `${title} · ${target.repository.split(/[\\/]/).pop() || `仓库${index + 1}`}`,
+      repository: target.repository, program: { id, title, mode: input.mode, order: index + 1 },
+    }, actor))
+  }
+
+  /** Start the next eligible repository project (sequential) or all remaining targets (parallel). */
+  async startProgram(id: string, actor: string): Promise<Project[]> {
+    const members = listProjects(this.store).filter(project => project.program?.id === id).sort((a, b) => (a.program?.order ?? 0) - (b.program?.order ?? 0))
+    if (!members.length) throw new Error('多仓项目不存在')
+    const mode = members[0]?.program?.mode ?? 'sequential'
+    const candidates = mode === 'sequential' ? members.filter(project => !['completed', 'cancelled'].includes(project.status)).slice(0, 1) : members
+    const started: Project[] = []
+    for (const project of candidates) {
+      if (['completed', 'cancelled', 'blocked'].includes(project.status)) continue
+      if (project.status === 'active') { started.push(project); continue }
+      try { started.push(await this.startProject(project.id, undefined, actor)) } catch (error) {
+        if (mode === 'sequential') throw error
+        this.ctx.logger.warn('dsh-superagent could not start program project %s: %s', project.id, String(error))
+      }
+    }
+    if (!started.length) throw new Error('没有可启动的仓库项目：前序项目未完成、被阻塞，或项目已在执行')
+    this.governance.audit({ kind: 'config', actor, action: 'program-start', detail: `${id} ${mode}: ${started.map(project => project.id).join(', ')}` })
+    return started
+  }
+
+  /** Continue a sequential program after one repository project completed; a blocked project stops the chain. */
+  private async advanceProgram(id: string, actor: string): Promise<void> {
+    const members = listProjects(this.store).filter(project => project.program?.id === id).sort((a, b) => (a.program?.order ?? 0) - (b.program?.order ?? 0))
+    if (!members.length || members[0]?.program?.mode !== 'sequential') return
+    const next = members.find(project => !['completed', 'cancelled'].includes(project.status))
+    if (!next || next.status !== 'planned') return
+    try { await this.startProject(next.id, undefined, actor) } catch (error) {
+      this.ctx.logger.warn('dsh-superagent could not advance program %s: %s', id, String(error))
+    }
+  }
+
+  /** Reopen a blocked item and dispatch a fresh ticket for the same role. */
+  reopenProjectItem(id: string, itemId: string, reason: string, actor: string): Project {
+    const project = reopenProjectItemModel(this.store, id, itemId, reason, actor)
+    this.governance.audit({ kind: 'config', actor, action: 'project-reopen', detail: `${id} ${itemId}: ${reason}` })
+    return project
+  }
+  /** Attach a real GitHub PR and its check rollup to the project; the release gate reads the rollup. */
+  async attachProjectPullRequest(id: string, url: string, actor: string): Promise<Project> {
+    const pullRequest = await inspectGitHubPullRequest(url)
+    const project = attachProjectPullRequestModel(this.store, id, pullRequest, actor)
+    this.governance.audit({ kind: 'approval', actor, action: 'project-pull-request',
+      detail: `${id} ${pullRequest.repository}#${pullRequest.number}: ${pullRequest.state}/${pullRequest.checksStatus}` })
+    return project
+  }
+
+  /** Re-read the attached PR now; a pending check that finished since the last snapshot must not stay stale. */
+  async refreshProjectPullRequest(id: string, actor: string): Promise<Project> {
+    const project = getProject(this.store, id)
+    if (!project?.pullRequest) throw new Error('项目还没有关联 PR')
+    const pullRequest = await inspectGitHubPullRequest(project.pullRequest.url)
+    const next = attachProjectPullRequestModel(this.store, id, pullRequest, actor)
+    this.governance.audit({ kind: 'system', actor, action: 'project-pr-refresh',
+      detail: `${id} ${pullRequest.repository}#${pullRequest.number}: ${pullRequest.checksStatus}` })
+    return next
+  }
+
+  /** Retry the last finished item's integration after a push, merge or PR creation failure. */
+  async retryProjectIntegration(id: string, actor: string): Promise<Project> {
+    let project = getProject(this.store, id)
+    if (!project) throw new Error('项目不存在')
+    if (project.status === 'cancelled' || project.status === 'completed') throw new Error('项目已经结束')
+    const item = [...project.workItems].reverse().find(candidate => candidate.status === 'done')
+    if (!item) throw new Error('项目还没有已完成的任务可重试')
+    project.integration = project.integration ? { ...project.integration, error: undefined } : undefined
+    saveProject(this.store, project)
+    await this.publishProjectItem(project, item.id, actor)
+    project = getProject(this.store, id) ?? project
+    this.governance.audit({ kind: 'system', actor, action: 'project-integration-retry',
+      detail: `${id}/${item.id}: ${project.integration?.error ?? 'ok'}` })
+    return project
+  }
+
+  /** Commit a worktree's tracked edits so its branch carries the reviewed change. */
+  private async commitProjectWorktree(directory: string, message: string): Promise<string> {
+    if (await this.git(directory, ['status', '--porcelain']).catch(() => '')) {
+      await this.git(directory, ['add', '-A'])
+      await this.git(directory, ['commit', '-m', message.slice(0, 200)])
+    }
+    return this.git(directory, ['rev-parse', 'HEAD'])
+  }
+
+  /**
+   * Accumulate a finished item into the project's integration branch and push it. The first implementer worktree becomes
+   * the integration branch; later review/QA commits are merged into it so one PR carries the whole project, not one phase.
+   * A push/PR failure is recorded on the project and never turns a done task into a failed one.
+   */
+  private async publishProjectItem(project: Project, itemId: string, actor: string): Promise<void> {
+    const item = project.workItems.find(candidate => candidate.id === itemId)
+    const ticket = item?.ticketId ? this.store.tickets.get(item.ticketId) : undefined
+    const directory = ticket?.execution?.directory
+    if (!item || item.status !== 'done' || !directory) return
+    // A replay must not merge and push a finished item twice, but a failed push/PR still needs a retry path.
+    if (project.integration?.mergedItems?.includes(item.id) && project.integration.pushedAt && project.pullRequest) return
+    try {
+      if (!project.integration) {
+        if (item.role !== 'implementer') return
+        const repositoryPath = project.repository.trim() || this.store.settings().executor.repository
+        if (!repositoryPath) throw new Error('项目没有配置仓库，无法 push')
+        const commit = await this.commitProjectWorktree(directory, `dsh project: ${project.title} / ${item.title}`)
+        let branch = await this.git(directory, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => '')
+        if (!branch || branch === 'HEAD') {
+          branch = `dsh/project-${project.id.slice(5)}`
+          await this.git(directory, ['switch', '-c', branch])
+        }
+        const remoteUrl = await this.git(directory, ['remote', 'get-url', 'origin'])
+        const repository = parseGitHubRemote(remoteUrl)
+        if (!repository) throw new Error(`origin 不是 GitHub 仓库：${remoteUrl || '没有 origin'}`)
+        const base = await defaultGhRunner(['repo', 'view', repository, '--json', 'defaultBranchRef'])
+          .then(output => (JSON.parse(output) as { defaultBranchRef?: { name?: string } }).defaultBranchRef?.name ?? 'main')
+          .catch(() => 'main')
+        project.integration = { directory, branch, base, repository, remote: remoteUrl, commit }
+      } else {
+        const integration = project.integration
+        if (integration.directory !== directory) {
+          const head = await this.commitProjectWorktree(directory, `dsh project: ${project.title} / ${item.title}`)
+          try {
+            await this.git(integration.directory, ['merge', '--no-ff', '--no-edit', '-m',
+              `dsh project: merge ${item.title} (${head.slice(0, 8)})`, head])
+          } catch (error) {
+            await this.git(integration.directory, ['merge', '--abort']).catch(() => '')
+            throw error
+          }
+        }
+        integration.commit = await this.commitProjectWorktree(integration.directory, `dsh project: ${project.title}`)
+      }
+      const integration = project.integration
+      integration.mergedItems = [...(integration.mergedItems ?? []), item.id]
+      await this.git(integration.directory, ['push', '-u', 'origin', 'HEAD'])
+      integration.pushedAt = now()
+      const pullRequest = await ensureGitHubPullRequest({ repository: integration.repository, head: integration.branch,
+        base: integration.base, title: `[${project.title}] ${project.requirement.slice(0, 120)}`,
+        body: [`项目：${project.title}`, `类型/风险：${project.type}/${project.risk}`, '', '已完成任务：',
+          ...project.workItems.filter(work => work.status === 'done').map(work => `- ${work.title}`), '',
+          `由 DSH Superagent 项目模式自动创建；集成分支 ${integration.branch}。`].join('\n') })
+      integration.error = undefined
+      const next = attachProjectPullRequestModel(this.store, project.id, pullRequest, actor)
+      this.governance.audit({ kind: 'system', actor, action: 'project-push',
+        detail: `${project.id} ${integration.repository} ${integration.branch} → PR #${pullRequest.number}` })
+      saveProject(this.store, next)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      if (project.integration) project.integration.error = detail.slice(0, 500)
+      project.events.push({ at: now(), actor, action: 'push-failed', detail: `${item.title}: ${detail.slice(0, 300)}` })
+      this.governance.audit({ kind: 'system', actor, action: 'project-push-failed', detail: `${project.id}: ${detail}` })
+      saveProject(this.store, project)
+    }
+  }
+  /**
+   * Start one ready item, or fill the project's parallel slots with every ready item. A specific itemId only starts
+   * that item; an omitted itemId is the panel's "run what can run now" action.
+   */
+  async startProject(id: string, itemId: string | undefined, actor: string): Promise<Project> {
+    if (itemId) return this.startOneProjectItem(id, itemId, actor)
+    const project = getProject(this.store, id)
+    if (!project) throw new Error('项目不存在')
+    const ready = nextReadyItems(project)
+    if (!ready.length) throw new Error('没有可启动的任务：前置任务未完成、并行名额已满，或项目在等待门禁判定')
+    let last = project
+    for (const item of ready) last = await this.startOneProjectItem(id, item.id, actor)
+    return last
+  }
+
+  /**
+   * Build the reviewer's only evidence: a bounded diff from the implementer worktree plus the recorded tool checks.
+   * The production history, implementer report and upstream worktrees are deliberately left out.
+   */
+  private async prepareReviewPacket(project: Project, item: ProjectWorkItem, actor: string): Promise<{ packet: string; resultPath: string } | undefined> {
+    if (item.role !== 'reviewer') return undefined
+    const policy = project.verification?.policy
+    if (!policy?.enforced || !policy.blindReview) return undefined
+    const dependency = item.dependsOn.map(id => project.workItems.find(candidate => candidate.id === id)).find(candidate => candidate?.role === 'implementer')
+      ?? project.workItems.find(candidate => candidate.role === 'implementer' && candidate.status === 'done')
+    const ticket = dependency?.ticketId ? this.store.tickets.get(dependency.ticketId) : undefined
+    const directory = ticket?.execution?.directory || project.integration?.directory
+    if (!directory) throw new Error('没有可读取的实现工作树，不能生成盲审包')
+    const base = project.integration?.base || 'main'
+    let committed = ''
+    try { committed = await this.git(directory, ['diff', '--no-ext-diff', '--unified=3', `${base}...HEAD`]) } catch {}
+    if (!committed) committed = await this.git(directory, ['diff', '--no-ext-diff', '--unified=3', 'HEAD~1', 'HEAD']).catch(() => '')
+    const working = await this.git(directory, ['diff', '--no-ext-diff', '--unified=3']).catch(() => '')
+    const staged = await this.git(directory, ['diff', '--cached', '--no-ext-diff', '--unified=3']).catch(() => '')
+    const untracked = await this.git(directory, ['ls-files', '--others', '--exclude-standard']).catch(() => '')
+    const newFiles = untracked.split(/\r?\n/).filter(Boolean).slice(0, 40).flatMap(file => {
+      try {
+        const content = readFileSync(join(directory, file), 'utf8')
+        if (content.includes('\0')) return []
+        return [`diff --git a/${file} b/${file}\nnew file mode 100644\n--- /dev/null\n+++ b/${file}\n`
+          + content.split(/\r?\n/).slice(0, 400).map(line => `+${line}`).join('\n')]
+      } catch { return [] }
+    })
+    const diff = [committed, working, staged, ...newFiles].filter(Boolean).join('\n')
+    if (!committed.trim() && !working.trim() && !staged.trim() && !newFiles.length) throw new Error('实现工作树没有可审查的 diff，不能生成盲审包')
+    const pass: 1 | 2 = item.id === 'review-2' ? 2 : 1
+    const checklist: ReviewChecklist = pass === 2 ? 'spec' : 'correctness'
+    const changed = [...new Set([...diff.matchAll(/^diff --git a\/(.+?) b\//gm)].map(match => match[1] ?? '').filter(Boolean))]
+    const reader = worktreeReader(directory, path => {
+      try { return readFileSync(path, 'utf8') } catch { return undefined }
+    })
+    reader.grep = async term => {
+      try {
+        const output = await this.git(directory, ['grep', '-l', '-F', '-e', term])
+        return output.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+      } catch { return [] }
+    }
+    const context = await collectReviewContext({ files: changed, maxFiles: policy.maxContextFiles ?? 6,
+      maxChars: policy.maxContextChars ?? 48_000, reader }).catch(() => [])
+    const built = buildReviewPacket({ project, itemTitle: item.title, acceptance: item.acceptance, diff,
+      checks: project.verification?.checks ?? [], pass, checklist, maxDiffLines: policy.maxDiffLines,
+      maxReviewDiffLines: policy.maxReviewDiffLines, base,
+      context, rules: policy.rules ?? [], knownNonIssues: policy.knownNonIssues ?? [] })
+    project.verification ??= initVerification({ enforced: true }, project.risk, project.type)
+    project.verification.pendingReview = built.pending
+    saveProject(this.store, project)
+    const resultPath = reviewFilePath(project.id, item.id)
+    ensureReviewDirectory(resultPath)
+    this.governance.audit({ kind: 'system', actor, action: 'review-packet',
+      detail: `${project.id} ${item.id}: ${built.pending.diffLines} lines, ${built.pending.chunks} chunk(s), ${built.pending.truncated ? 'truncated' : 'complete'}`
+        + `${built.pending.contextFiles ? `, ${built.pending.contextFiles} context file(s)` : ''}` })
+    return { packet: built.text, resultPath }
+  }
+
+  /** Read the reviewer's structured result. A missing/malformed file is recorded as a failed pass, never as approval. */
+  private collectProjectReview(project: Project, item: ProjectWorkItem, ticket: Ticket): Project {
+    if (item.role !== 'reviewer') return project
+    const pass: 1 | 2 = item.id === 'review-2' ? 2 : 1
+    const expected = pass === 2 ? 'spec' : 'correctness'
+    const path = reviewFilePath(project.id, item.id)
+    const result = readReviewFile(path)
+    if (!result) {
+      const reason = ticket.ended?.reason ? `评审工单结束但没有可读的 .dsh-review.json：${ticket.ended.reason}` : '评审工单结束但没有可读的 .dsh-review.json'
+      const failed = recordProjectReviewFailure(this.store, project.id, pass, reason, 'System')
+      this.governance.audit({ kind: 'system', actor: 'System', action: 'review-missing', detail: `${project.id} ${item.id}: ${reason}` })
+      return failed
+    }
+    if (result.checklist && result.checklist !== expected) {
+      const failed = recordProjectReviewFailure(this.store, project.id, pass, `第 ${pass} 遍盲审必须使用 ${expected} 清单，收到 ${result.checklist}`, 'System')
+      this.governance.audit({ kind: 'system', actor: 'System', action: 'review-checklist-mismatch', detail: `${project.id} ${item.id}` })
+      return failed
+    }
+    const staffing = item.owner ? profileOf(this.store, item.owner.profileKind, item.owner.profileId) : undefined
+    // In multi-model mode the global executor default is never accepted as the reviewer fingerprint; otherwise an
+    // inherited Pro default would be recorded as if the user had explicitly staffed it.
+    const inheritedDefault = effectiveVerificationMode(project) === 'multi-model' ? undefined : this.store.settings().executor.model
+    const model = staffing?.model ?? inheritedDefault ?? item.owner?.model ?? result.model
+    const usage = this.store.get(KV.governance.usage(ticket.id))
+    const started = Date.parse(ticket.createdAt)
+    const ended = Date.parse(ticket.ended?.at ?? new Date().toISOString())
+    const durationMs = Number.isFinite(started) && Number.isFinite(ended) ? Math.max(0, ended - started) : result.durationMs
+    const recorded = recordProjectReviewModel(this.store, project.id,
+      { ...result, checklist: expected as ReviewChecklist, ...(model ? { model } : {}),
+        ...(usage?.totalTokens ? { tokens: usage.totalTokens } : result.tokens !== undefined ? { tokens: result.tokens } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}) }, pass, 'System')
+    this.governance.audit({ kind: 'system', actor: 'System', action: 'review-recorded',
+      detail: `${project.id} ${item.id}: ${result.verdict}, ${result.findings?.length ?? 0} findings, ${result.coverage ?? 'complete'}`
+        + `${model ? `, model ${model.provider}/${model.model}` : ', model unknown'}`
+        + `${usage?.totalTokens ? `, ${usage.totalTokens} tokens` : ''}${durationMs !== undefined ? `, ${Math.round(durationMs / 1000)}s` : ''}` })
+    return recorded
+  }
+
+  /** Dispatch exactly one project item and attach its ticket. */
+  private async startOneProjectItem(id: string, itemId: string, actor: string): Promise<Project> {
+    const taken = takeProjectItem(this.store, id, itemId, actor)
+    const { project, item, member } = taken
+    if (item.role === 'reviewer' && effectiveVerificationMode(project) === 'multi-model') {
+      const reviewer = project.team.find(candidate => candidate.role === 'reviewer')
+      const reviewerProfile = reviewer?.profileKind && reviewer.profileId
+        ? profileOf(this.store, reviewer.profileKind, reviewer.profileId) : undefined
+      if (!reviewer?.model || reviewer.modelSource !== 'explicit' || !reviewerProfile?.model) {
+        const detail = '多模型审查需要用户先在 reviewer 岗位显式配置第二个模型；不能自动使用默认 Pro，也不能使用全局 fallback'
+        const blocked = blockProjectItem(this.store, project.id, item.id, detail, actor)
+        this.governance.audit({ kind: 'config', actor, action: 'project-block', detail: `${project.id} ${item.title}: ${detail}` })
+        return blocked
+      }
+    }
+    const blind = await this.prepareReviewPacket(project, item, actor)
+    const request = projectItemRequest(this.store, project, item, blind ?? undefined)
+    try {
+      const dispatched = await this.dispatchChatTask(projectItemThreadKey(project, item), `[${project.title}] ${item.title}`, request,
+        undefined, `project-${project.id.slice(5)}-${item.id}`, undefined, false,
+        { projectId: project.id, itemId: item.id, kind: member.profileKind!, id: member.profileId!,
+          name: member.profileName!, role: item.roleName })
+      if (dispatched.result !== 'stored' || !dispatched.ticketId) throw new Error(`项目工单没有落库：${dispatched.result}`)
+      const attached = attachProjectTicket(this.store, project.id, item.id, dispatched.ticketId, actor)
+      this.governance.audit({ kind: 'config', actor, action: 'project-start',
+        detail: `${project.id} ${item.title} → ${member.profileName} / ticket ${dispatched.ticketId}` })
+      return attached
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      const blocked = blockProjectItem(this.store, project.id, item.id, detail, actor)
+      this.governance.audit({ kind: 'config', actor, action: 'project-block', detail: `${project.id} ${item.title}: ${detail}` })
+      return blocked
+    }
+  }
+  /** Fill a project role with an existing employee; the next start uses the new owner without replanning. */
+  assignProjectRole(id: string, role: Parameters<typeof assignProjectMember>[2], kind: 'waker' | 'group', profileId: string, actor: string): Project {
+    const project = assignProjectMember(this.store, id, role, kind, profileId, actor)
+    this.governance.audit({ kind: 'config', actor, action: 'project-staff', detail: `${id} ${role} → ${profileId}` })
+    return project
+  }
+  /** Judge any gate with a structured verdict and evidence; the release gate keeps its PR-check precondition. */
+  decideProjectGate(id: string, gateId: 'design' | 'security' | 'code-review' | 'qa' | 'release', state: 'approved' | 'denied',
+    evidence: string, actor: string): Project {
+    const project = decideProjectGateModel(this.store, id, gateId, state, actor, evidence)
+    this.governance.audit({ kind: 'approval', actor, action: `project-gate-${state}`,
+      detail: `${id} ${project.title} ${gateId}: ${evidence.slice(0, 240)}` })
+    return project
+  }
+
+  /** The owner's one release decision for a high-risk project; ordinary projects pass internal gates without this. */
+  decideProjectRelease(id: string, state: 'approved' | 'denied', actor: string, evidence = ''): Project {
+    return this.decideProjectGate(id, 'release', state, evidence, actor)
+  }
+  /** Record a blind-review pass manually, for a reviewer that cannot write the result file. */
+  recordReview(id: string, input: ReviewInput, pass: 1 | 2, actor: string): Project {
+    const project = recordProjectReviewModel(this.store, id, input, pass, actor)
+    this.governance.audit({ kind: 'approval', actor, action: 'project-review', detail: `${id} pass ${pass}: ${input.verdict}` })
+    return project
+  }
+  /** Human triage of a finding; resolved/ignored findings stop blocking but remain in the audit trail. */
+  triageReviewFinding(id: string, pass: 1 | 2, findingId: string, decision: ReviewTriage, note: string, actor: string): Project {
+    const project = triageProjectReviewFinding(this.store, id, pass, findingId, decision, note, actor)
+    this.governance.audit({ kind: 'approval', actor, action: `project-review-triage-${decision}`,
+      detail: `${id} pass ${pass} finding ${findingId}: ${note.slice(0, 200)}` })
+    return project
+  }
+  /** Export a recorded pass as a PR summary plus best-effort inline comments; posting is never automatic. */
+  async postReviewComments(id: string, pass: 1 | 2, actor: string): Promise<Project & { posted?: { summary: boolean; inline: number; errors: string[] } }> {
+    const project = getProject(this.store, id)
+    if (!project) throw new Error('项目不存在')
+    if (!project.pullRequest) throw new Error('项目还没有关联 PR')
+    const run = project.verification?.reviews.filter(item => item.pass === pass).at(-1)
+    if (!run) throw new Error('这一遍还没有审查结果')
+    const posted = await postGitHubReviewComments({ repository: project.pullRequest.repository, number: project.pullRequest.number,
+      ...(project.pullRequest.headSha ? { headSha: project.pullRequest.headSha } : {}), title: project.title, run })
+    this.governance.audit({ kind: 'system', actor, action: 'review-pr-comments',
+      detail: `${project.id} pass ${pass}: summary=${posted.summary}, inline=${posted.inline}, errors=${posted.errors.length}` })
+    return { ...project, posted }
+  }
+  /** Change verification policy for an existing project; recorded reviews and checks are preserved. */
+  updateVerification(id: string, input: Partial<Parameters<typeof updateProjectVerification>[2]>, actor: string): Project {
+    const project = updateProjectVerification(this.store, id, input, actor)
+    this.governance.audit({ kind: 'config', actor, action: 'project-verification-update', detail: `${id}: ${Object.keys(input).join(',')}` })
+    return project
+  }
+  /** Explicit high-risk risk acceptance when only one human is available; it does not relax deterministic evidence. */
+  acceptRisk(id: string, reason: string, actor: string): Project {
+    const project = acceptProjectRisk(this.store, id, reason, actor)
+    this.governance.audit({ kind: 'approval', actor, action: 'project-risk-acceptance', detail: `${id}: ${reason.slice(0, 200)}` })
+    return project
+  }
+  /** Run tool evidence as QA: commands are classified so the gate can tell typecheck/build/test/SAST/mutation apart. */
+  async runProjectQuality(id: string, input: string[] | { commands?: string[]; checks?: { kind?: string; command: string }[] }, actor: string): Promise<Project> {
+    const project = getProject(this.store, id)
+    if (!project) throw new Error('项目不存在')
+    const directory = project.integration?.directory || project.repository.trim() || this.store.settings().executor.repository
+    if (!directory) throw new Error('项目没有可执行的仓库目录')
+    const entries = Array.isArray(input)
+      ? input.map(command => ({ command }))
+      : [...(input.commands ?? []).map(command => ({ command })), ...(input.checks ?? [])]
+    const clean = entries.flatMap(entry => {
+      const command = entry.command.trim()
+      if (!command) return []
+      const prefixed = command.match(/^([a-z][a-z-]{2,20}):\s*(.+)$/i)
+      const kind = prefixed && (VERIFICATION_CHECK_KINDS as readonly string[]).includes(prefixed[1]!.toLowerCase())
+        ? prefixed[1]!.toLowerCase() as VerificationCheckKind : classifyCheckKind(command)
+      return [{ kind, command: prefixed ? prefixed[2]!.trim() : command }]
+    }).slice(0, 16)
+    if (!clean.length) throw new Error('至少给一条质量检查命令（测试、lint、SAST、变异测试…）')
+    const checks: VerificationCheck[] = []
+    const sastBaseline = project.verification?.policy.sastBaseline?.trim()
+    for (const entry of clean) {
+      const at = now()
+      try {
+        const command = entry.kind === 'sast' && sastBaseline
+          ? this.withSastBaseline(entry.command, sastBaseline) : entry.command
+        const output = await this.runProjectCommand(directory, command)
+        checks.push({ kind: entry.kind, command: entry.command, ok: true, output, at,
+          ...(entry.kind === 'mutation' ? { mutationScore: parseMutationScore(output) } : {}) })
+      } catch (error) {
+        const output = (error instanceof Error ? error.message : String(error)).slice(-4000)
+        checks.push({ kind: entry.kind, command: entry.command, ok: false, output, at,
+          ...(entry.kind === 'mutation' ? { mutationScore: parseMutationScore(output) } : {}) })
+      }
+    }
+    project.verification ??= initVerification({ enforced: true }, project.risk, project.type)
+    project.verification.checks = [...project.verification.checks, ...checks].slice(-80)
+    project.verification.lastRunAt = now()
+    const ranOk = checks.every(check => check.ok)
+    const status = ranOk && checkBlockers(project, false).length === 0 ? 'passed' : 'failed'
+    project.qualityRun = { at: now(), actor, status, checks: checks.map(check => ({ kind: check.kind, command: check.command, ok: check.ok,
+      output: check.output, ...(check.mutationScore !== undefined ? { mutationScore: check.mutationScore } : {}) })) }
+    syncProjectGates(project)
+    syncProjectStatus(project)
+    saveProject(this.store, project)
+    this.governance.audit({ kind: 'system', actor, action: 'project-quality',
+      detail: `${id}: ${checks.filter(check => check.ok).length}/${checks.length} check(s) passed · ${checks.map(check => `${check.kind}${check.mutationScore !== undefined ? ` ${check.mutationScore}%` : ''}`).join(', ')}` })
+    return project
+  }
+
+  /** Run one release command in the integration worktree and keep a bounded output tail. */
+  /** SAST tools read the project baseline from `DSH_SAST_BASELINE`; the command still decides how to consume it. */
+  private withSastBaseline(command: string, baseline: string): string {
+    const quoted = process.platform === 'win32' ? `'${baseline.replace(/'/g, "''")}'` : `'${baseline.replace(/'/g, `'\\''`)}'`
+    return process.platform === 'win32'
+      ? `$env:DSH_SAST_BASELINE = ${quoted}; ${command}`
+      : `export DSH_SAST_BASELINE=${quoted}; ${command}`
+  }
+
+  private async runProjectCommand(directory: string, command: string): Promise<string> {
+    const argv = process.platform === 'win32'
+      ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command]
+      : ['/bin/sh', '-lc', command]
+    const output = await runAsWorker(this.ctx.subprocess, argv, directory, this.lifetime)
+    return output.trim().slice(-4000)
+  }
+
+  /**
+   * Execute the project's release plan. The release gate must be passed first; a failing deploy command stops the run,
+   * records the exact command and output, and leaves the project blocked instead of pretending it shipped.
+   */
+  async runProjectRelease(id: string, input: { environment?: string; commands?: string[]; rollback?: string[]; monitor?: string[]
+    evidence: string }, actor: string): Promise<Project> {
+    const project = getProject(this.store, id)
+    if (!project) throw new Error('项目不存在')
+    if (project.status === 'cancelled' || project.status === 'completed') throw new Error('项目已经结束')
+    const gate = project.gates.find(candidate => candidate.id === 'release')
+    if (!gate || gate.status !== 'passed') throw new Error('发布门尚未通过，不能执行发布')
+    const evidence = input.evidence.trim()
+    if (!evidence) throw new Error('执行发布必须写发布说明或审批依据')
+    const directory = project.integration?.directory || project.repository.trim() || this.store.settings().executor.repository
+    if (!directory) throw new Error('项目没有可执行的仓库目录')
+    const clean = (values: string[] | undefined): string[] => (values ?? []).map(value => value.trim()).filter(Boolean).slice(0, 12)
+    const commands = clean(input.commands ?? project.releasePlan?.commands)
+    const rollback = clean(input.rollback ?? project.releasePlan?.rollback)
+    const monitor = clean(input.monitor ?? project.releasePlan?.monitor)
+    const environment = input.environment?.trim() || project.releasePlan?.environment || 'production'
+    project.releasePlan = { environment, commands, rollback, monitor }
+    project.releaseRun = { at: now(), actor, status: 'running', environment, commands: [], monitor: [], evidence }
+    project.status = 'awaiting-release'
+    saveProject(this.store, project)
+    this.governance.audit({ kind: 'merge', actor, action: 'project-release-start', detail: `${id} ${environment}: ${commands.length} command(s)` })
+    try {
+      for (const command of commands) {
+        try {
+          const output = await this.runProjectCommand(directory, command)
+          project.releaseRun.commands.push({ command, ok: true, output })
+        } catch (error) {
+          const output = error instanceof Error ? error.message : String(error)
+          project.releaseRun.commands.push({ command, ok: false, output: output.slice(-4000) })
+          throw new Error(`发布命令失败：${command}\n${output.slice(0, 800)}`)
+        }
+      }
+      for (const command of monitor) {
+        try {
+          const output = await this.runProjectCommand(directory, command)
+          project.releaseRun.monitor.push({ command, ok: true, output })
+        } catch (error) {
+          const output = error instanceof Error ? error.message : String(error)
+          project.releaseRun.monitor.push({ command, ok: false, output: output.slice(-4000) })
+          throw new Error(`发布后监控失败：${command}\n${output.slice(0, 800)}`)
+        }
+      }
+      project.releaseRun.status = 'succeeded'
+      project.releaseRun.endedAt = now()
+      syncProjectStatus(project)
+      saveProject(this.store, project)
+      this.governance.audit({ kind: 'merge', actor, action: 'project-release-ok',
+        detail: `${id} ${environment}: ${commands.length} deploy, ${monitor.length} monitor` })
+      if (project.program && (project.status as Project['status']) === 'completed') await this.advanceProgram(project.program.id, 'System')
+      return project
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      project.releaseRun.status = 'failed'
+      project.releaseRun.error = detail.slice(0, 1200)
+      project.releaseRun.endedAt = now()
+      project.status = 'blocked'
+      saveProject(this.store, project)
+      this.governance.audit({ kind: 'merge', actor, action: 'project-release-failed', detail: `${id}: ${detail.slice(0, 500)}` })
+      return project
+    }
+  }
+
+  /** Execute the configured rollback commands; a rollback without commands is refused rather than faked. */
+  async rollbackProjectRelease(id: string, evidence: string, actor: string): Promise<Project> {
+    const project = getProject(this.store, id)
+    if (!project?.releaseRun) throw new Error('项目还没有发布记录')
+    const commands = project.releasePlan?.rollback ?? []
+    if (!commands.length) throw new Error('发布计划没有配置回滚命令，无法执行回滚')
+    if (!evidence.trim()) throw new Error('执行回滚必须写原因')
+    const directory = project.integration?.directory || project.repository.trim() || this.store.settings().executor.repository
+    if (!directory) throw new Error('项目没有可执行的仓库目录')
+    for (const command of commands) {
+      try { await this.runProjectCommand(directory, command) }
+      catch (error) { throw new Error(`回滚命令失败：${command}\n${error instanceof Error ? error.message : String(error)}`) }
+    }
+    project.releaseRun.rolledBackAt = now()
+    project.releaseRun.status = 'failed'
+    project.releaseRun.error = `已回滚：${evidence.trim().slice(0, 240)}`
+    syncProjectStatus(project)
+    saveProject(this.store, project)
+    this.governance.audit({ kind: 'merge', actor, action: 'project-rollback', detail: `${id}: ${evidence.trim().slice(0, 240)}` })
+    return project
+  }
+
+  cancelProject(id: string, actor: string): Project {
+    const before = getProject(this.store, id)
+    const live = before?.workItems.filter(item => item.status === 'active' && item.ticketId) ?? []
+    const project = cancelProject(this.store, id, actor)
+    for (const item of live) {
+      if (!item.ticketId) continue
+      try { this.engine?.stopTicket(item.ticketId) } catch { /* an already-ended ticket needs no stop */ }
+      this.governance.audit({ kind: 'system', actor, action: 'project-ticket-stop', ticket: item.ticketId,
+        detail: `${id} ${item.title} stopped by project cancel` })
+    }
+    this.governance.audit({ kind: 'config', actor, action: 'project-cancel',
+      detail: `${id} ${project.title}; stopped ${live.length} live ticket(s)` })
+    return getProject(this.store, id) ?? project
+  }
+  /**
+   * A project item's ticket ended: settle it, then fill every free parallel slot with ready work. Independent
+   * branches (for example review and QA after the same implementation) now run together; dependent stages still wait.
+   */
+  private async onProjectTicketEnded(ticket: Ticket): Promise<void> {
+    try {
+      const project = finishProjectItem(this.store, ticket, 'System')
+      if (!project) return
+      this.governance.audit({ kind: 'system', actor: 'project', action: 'project-settle', ticket: ticket.id,
+        detail: `${project.id} ${project.title}: ${project.status}` })
+      const item = project.workItems.find(work => work.ticketId === ticket.id && work.status === 'done')
+      if (item) this.collectProjectReview(project, item, ticket)
+      if (item) await this.publishProjectItem(project, item.id, 'System')
+      const latest = getProject(this.store, project.id) ?? project
+      if (latest.program && latest.status === 'completed') { await this.advanceProgram(latest.program.id, 'System') }
+      if (latest.status !== 'active') return
+      if (nextReadyItems(latest).length) await this.startProject(latest.id, undefined, 'System')
+    } catch (error) {
+      this.ctx.logger.warn('dsh-superagent could not settle project after ticket %s: %s', ticket.id, String(error))
+    }
+  }
+  /** Copy a real ticket into the evaluation set; the request text is preserved verbatim. */
+  saveEvalFromTicket(ticketId: string, actor: string): ReturnType<Governance['saveEval']> {
+    const ticket = this.store.tickets.get(ticketId)
+    if (!ticket) throw new Error('Ticket not found')
+    const request = this.store.triggers.get(ticket.origin.triggerId)?.text ?? ticket.title
+    const saved = this.governance.saveEval({ title: ticket.title, request, sourceTicket: ticket.id,
+      tags: [ticket.execution?.waker?.name, ticket.execution?.waker?.role].filter(Boolean) as string[] })
+    this.governance.audit({ kind: 'system', actor, action: 'eval-from-ticket', ticket: ticketId, detail: `Created ${saved.id}` })
+    return saved
+  }
+  /** Run one eval case as a normal worker ticket, without a chat link, and remember which ticket is its replay. */
+  async runEvalCase(id: string): Promise<{ caseId: string; ticketId: string }> {
+    const item = this.governance.evalCases().find(caseItem => caseItem.id === id)
+    if (!item) throw new Error('Eval case not found')
+    if (item.runTicket) throw new Error('This eval is already running')
+    const runKey = `eval:${id}:${Date.now().toString(36)}`
+    const dispatched = await this.dispatchChatTask(runKey, item.title, item.request, undefined, undefined, undefined, false)
+    if (dispatched.result !== 'stored' || !dispatched.ticketId) throw new Error('The eval task was filtered before it became a ticket')
+    this.governance.markEvalRun(id, dispatched.ticketId)
+    this.governance.audit({ kind: 'system', actor: 'eval', action: 'eval-run', detail: `${id} → ${dispatched.ticketId}` })
+    return { caseId: id, ticketId: dispatched.ticketId }
+  }
+
+  /**
+   * Ends one chat ticket's reporting: captures the diff review and sends the one brief if it was not already sent.
+   * `fresh` is true for a live end event, which recaptures the review after a follow-up changed the worktree.
+   */
+  private async finishChatTicket(ticket: Ticket, fresh: boolean): Promise<void> {
+    const chatId = this.chatTickets.get(ticket.id)
+    if (chatId === undefined) return
+    const link = chatLinkOf(this.store, ticket.id) ?? { chatId, briefSent: false }
+    const review = this.store.get(KV.chat.review(ticket.id))
+    const jobs: Promise<unknown>[] = []
+    if (fresh || review === undefined) jobs.push(this.captureReview(ticket))
+    if (!link.briefSent) jobs.push(this.sendChatBrief(ticket, { ...link, chatId }))
+    await Promise.allSettled(jobs)
+  }
+  /** Sends the brief in `brief` mode, then records that it was sent; a failure leaves the flag false for the next restart to retry. */
+  private async sendChatBrief(ticket: Ticket, link: { chatId: string; briefSent: boolean }): Promise<void> {
+    // Quiet events are the main Session's own work; it already has the report, and a later restart must not re-send it.
+    if (!this.quiet && this.store.settings().chatRouter.reply.mode === 'brief' && ticket.ended) {
+      const raw = ticket.assignments.at(-1)?.report?.summary ?? ticket.ended.reason ?? ''
+      const outputGuard = scanContent(raw, 'output')
+      if (outputGuard.action !== 'pass') {
+        this.governance.audit({ kind: 'guard', actor: 'guardrail', action: `${outputGuard.action}-output`, ticket: ticket.id,
+          detail: findingSummary(outputGuard.findings) })
+      }
+      const summary = outputGuard.action === 'block' ? '报告被输出护栏拦截（检测到注入或密钥内容），未把原文发到聊天。' : outputGuard.text
+      const outcome = ticket.ended.outcome
+      try {
+        await this.sessions.prompt(link.chatId, `chat-brief:${ticket.id}`,
+          `工单「${ticket.title}」已结束（${outcome}）。\n${briefOf(summary)}`, 'queue')
+      } catch (error) {
+        this.ctx.logger.warn('dsh-superagent could not send a chat brief; it will retry on the next start: %s', String(error))
+        return
+      }
+    }
+    markBriefSent(this.store, ticket.id, link)
+  }
+  /** Reads the worker's worktree with git and stores the review, so the ticket page survives the worker's session ending. */
+  private async captureReview(ticket: Ticket): Promise<void> {
+    const directory = ticket.execution?.directory
+    if (!directory) return
+    try {
+      const review = await captureChatReview((argv, cwd, signal) =>
+        runAsWorker(this.ctx.subprocess, argv, cwd, AbortSignal.any([signal, this.lifetime])), directory, this.lifetime)
+      if (review) this.store.set(KV.chat.review(ticket.id), review)
+    } catch (error) {
+      this.ctx.logger.warn('dsh-superagent could not capture a ticket diff: %s', String(error))
+    }
+  }
+  /** The shared ticket list as a chief-of-staff chat sees it: open tickets, their latest report brief, and open questions. */
+  private chatStatus() {
+    return { tickets: this.store.tickets.active().slice(0, 50).map(ticket => {
+      const latest = ticket.assignments.at(-1)
+      return { ticket_id: ticket.id, title: ticket.title, running: latest?.state === 'running',
+        quiet_minutes: Math.round((Date.now() - Date.parse(ticket.updatedAt)) / 60_000),
+        ...ticket.attention ? { question: ticket.attention.question } : {},
+        ...latest?.report ? { report: { state: latest.report.state, brief: briefOf(latest.report.summary, 200) } } : {},
+        ...this.store.get(KV.chat.review(ticket.id)) ? { review: true } : {} }
+    }) }
+  }
+  /** One entry per open chat ticket whose latest assignment has reported; ended tickets are ignored. */
+  private chatProgressItems() {
+    return [...this.chatTickets].flatMap(([ticketId, chatId]) => {
+      const ticket = this.store.tickets.get(ticketId)
+      const report = ticket?.assignments.at(-1)?.report
+      if (!ticket || ticket.ended || !report) return []
+      return [{ ticketId, chatId, title: ticket.title, at: report.at, state: report.state, brief: briefOf(report.summary, 200) }]
+    })
+  }
+  /** Passes a person's answer to the worker that asked, as an Input on the ticket rather than a new task. */
+  private async answerChatTicket(sessionId: string, ticketId: string, text: string) {
+    if (this.chatTickets.get(ticketId) !== sessionId) throw new Error(`Ticket ${ticketId} was not dispatched from this chat`)
+    const at = now()
+    const id = key('chat-answer', ticketId, String(Date.now()), Math.random().toString(36).slice(2, 8))
+    const trigger: Trigger = { id, source: 'chat', threads: [{ source: 'chat', id: chatThreadKey(sessionId) }],
+      actor: { source: 'chat', id: 'chat' }, human: true, addressed: 'direct', at, text, meta: { session: sessionId } }
+    if (this.engine.receive(trigger) !== 'stored') throw new Error('This answer was already delivered')
+    this.engine.attach(ticketId, id, 'Answer from the dispatching chat')
+    return { ticket_id: ticketId, attached: true }
+  }
+  /**
+   * Sends a correction or next step to an existing ticket's worker on its own Session, rather than dispatching a duplicate.
+   * An ended ticket resumes under its original mandate, so the worker keeps the worktree and branch it already built.
+   */
+  private async followUpChatTicket(sessionId: string, ticketId: string, text: string):
+    Promise<{ ticket_id: string; attached: true; resumed: boolean }> {
+    if (this.chatTickets.get(ticketId) !== sessionId) throw new Error(`Ticket ${ticketId} was not dispatched from this chat`)
+    const ticket = this.store.tickets.get(ticketId)
+    if (!ticket) throw new Error(`Unknown ticket ${ticketId}`)
+    const at = now()
+    const id = key('chat-followup', ticketId, String(Date.now()), Math.random().toString(36).slice(2, 8))
+    const trigger: Trigger = { id, source: 'chat', threads: [{ source: 'chat', id: chatThreadKey(sessionId) }],
+      actor: { source: 'chat', id: 'chat' }, human: true, addressed: 'direct', at, text, meta: { session: sessionId } }
+    if (this.engine.receive(trigger) !== 'stored') throw new Error('This follow-up was already delivered')
+    this.engine.attach(ticketId, id, 'Follow-up from the dispatching chat')
+    // Asking again after a stop is refused by the Engine; an ended ticket is resumed by `attach` under its Mandate.
+    return { ticket_id: ticketId, attached: true, resumed: !!ticket.ended }
+  }
+  /** The chat that owns a ticket, for the panel's follow-up box. */
+  chatLink(ticketId: string): string | undefined {
+    return this.chatTickets.get(ticketId)
+  }
+  /** A panel follow-up reaches the same worker even when the panel is not the chat that dispatched it. */
+  followUpFromPanel(ticketId: string, text: string) {
+    const chatId = this.chatLink(ticketId)
+    if (chatId === undefined) throw new Error('This ticket was not dispatched from a chat')
+    return this.followUpChatTicket(chatId, ticketId, text)
+  }
+
+  /** Live startup diagnostics plus every governance projection; a check never changes configuration. */
+  private async governanceReport(): Promise<DoctorReport> {
+    const checks: DoctorCheck[] = []
+    const settings = this.store.settings()
+    let models: ModelCatalog | undefined
+    try { models = await this.ctx.sessionController.modelCatalog() }
+    catch (error) { models = undefined; checks.push({ id: 'models.catalog', area: '模型', status: 'error', title: '模型目录不可用',
+      detail: String(error), fix: '检查 DSH 的模型 provider 配置后重启。' }) }
+    if (models) {
+      if (!models.routableProviders.length) checks.push({ id: 'models.route', area: '模型', status: 'error', title: '没有可路由的 provider',
+        detail: `默认 ${models.default.provider}/${models.default.model}；没有已加载凭据的 provider。`,
+        fix: '在启动环境中提供 DEEPSEEK_API_KEY，或写入 DSH credentials 后重启。' })
+      else checks.push({ id: 'models.route', area: '模型', status: models.routableProviders.includes(models.default.provider) ? 'ok' : 'warn',
+        title: '模型路由', detail: `可路由：${models.routableProviders.join(', ')}；默认：${models.default.provider}/${models.default.model}`,
+        ...(models.routableProviders.includes(models.default.provider) ? {} : { fix: '默认 provider 不在可路由列表，检查默认模型或设置 fallback 模型。' }) })
+      checks.push({ id: 'models.credential', area: '凭据', status: models.routableProviders.length ? 'ok' : 'error', title: '运行进程已加载凭据',
+        detail: models.routableProviders.length ? `当前进程能路由 ${models.routableProviders.length} 个 provider；密钥值不显示。`
+          : '当前进程没有加载到任何 provider 密钥，工单会在第一轮报 MISSING_CREDENTIAL。',
+        ...(models.routableProviders.length ? {} : { fix: '用带凭据的启动脚本启动 3808，不要直接在裸环境里重启。' }) })
+      if (settings.executor.fallbackModel) {
+        const fallback = `${settings.executor.fallbackModel.provider}/${settings.executor.fallbackModel.model}`
+        checks.push({ id: 'models.fallback', area: '模型', status: models.routableProviders.includes(settings.executor.fallbackModel.provider) ? 'ok' : 'warn',
+          title: 'fallback 模型', detail: fallback, ...(models.routableProviders.includes(settings.executor.fallbackModel.provider) ? {}
+            : { fix: 'fallback provider 当前不可路由，主模型失败时没有备用路线。' }) })
+      }
+    }
+    const wakers = listWakers(this.store), groups = listGroups(this.store)
+    const unknown: string[] = []
+    for (const waker of wakers) for (const tool of waker.tools) if (!KNOWN_WORKER_TOOLS.includes(tool)) unknown.push(`${waker.name}:${tool}`)
+    checks.push({ id: 'wakers.tools', area: '数字员工', status: unknown.length ? 'warn' : 'ok', title: 'Waker 工具可用性',
+      detail: unknown.length ? `未识别的工具：${unknown.slice(0, 8).join(', ')}` : `${wakers.length} 个 Waker 的工具都在已知工作工具集内。`,
+      ...unknown.length ? { fix: '核对插件是否在运行时注册了这些工具；否则开工会报 names no tool this deployment provides。' } : {} })
+    const broken = groups.filter(group => !profileOf(this.store, 'group', group.id))
+    checks.push({ id: 'groups.executable', area: '数字员工', status: broken.length ? 'error' : 'ok', title: '群组可执行',
+      detail: broken.length ? `不可执行：${broken.map(group => group.name).join(', ')}` : `${groups.length} 个群组都能解析出完整成员。`,
+      ...broken.length ? { fix: '补齐被禁用/删除的成员，或把群组改回完整阵容。' } : {} })
+    const root = executionRoot(settings, this.machine.stateDir)
+    const writable = await access(root, constants.W_OK).then(() => true, () => false)
+    checks.push({ id: 'execution.directory', area: '执行环境', status: writable ? 'ok' : 'warn', title: '执行根目录',
+      detail: `${root} ${writable ? '可写' : '不存在或不可写'}`, ...writable ? {} : { fix: '创建该目录或改 execution.directory。' } })
+    const lock = `${this.machine.stateDir}.lock`
+    const locked = await access(lock).then(() => true, () => false)
+    checks.push({ id: 'runtime.lock', area: '运行状态', status: locked ? 'ok' : 'warn', title: '状态目录锁',
+      detail: locked ? `${lock} 存在（当前进程持有）` : '未找到锁文件，可能刚启动或状态目录被移动。' })
+    if (settings.executor.repository) {
+      const repo = await access(settings.executor.repository).then(() => true, () => false)
+      checks.push({ id: 'worktree.repository', area: 'Worktree', status: repo ? 'ok' : 'error', title: 'Git 仓库路径',
+        detail: settings.executor.repository, ...repo ? {} : { fix: '修正 execution.repository 绝对路径。' } })
+      checks.push({ id: 'worktree.workspace', area: 'Worktree', status: settings.executor.workspace === 'isolated' ? 'ok' : 'warn',
+        title: '任务级 workspace', detail: `当前 workspace=${settings.executor.workspace}`,
+        ...settings.executor.workspace === 'isolated' ? {} : { fix: '任务级 worktree 需要 isolated 工作区；shared 会共用同一个目录。' } })
+    } else {
+      checks.push({ id: 'worktree.repository', area: 'Worktree', status: 'warn', title: '未配置 Git 仓库', detail: 'execution.repository 为空',
+        fix: '填写仓库绝对路径并切到 isolated，才能为每个工单自动建 worktree。' })
+    }
+    const pending = this.governance.approvals().filter(item => item.state === 'pending').length
+    checks.push({ id: 'approvals.pending', area: '审批', status: pending ? 'warn' : 'ok', title: '待审批命令',
+      detail: pending ? `${pending} 条敏感命令在等审批` : '没有待审批命令', ...pending ? { fix: '在治理中心批准或拒绝后再重试工单。' } : {} })
+    const overall = checks.some(check => check.status === 'error') ? 'error' : checks.some(check => check.status === 'warn') ? 'warn' : 'ok'
+    return { at: new Date().toISOString(), overall, checks }
+  }
+  /** Background PR rollup polling: pending checks are re-read so the release gate does not wait for a manual refresh. */
+  private prPoll?: ReturnType<typeof setInterval>
+  private readonly prPolling = new Set<string>()
+
+  /** Re-read every active project's attached PR whose checks are still pending. */
+  async pollProjectPullRequests(): Promise<void> {
+    for (const project of listProjects(this.store)) {
+      if (!project.pullRequest || project.pullRequest.checksStatus !== 'pending') continue
+      if (project.status === 'completed' || project.status === 'cancelled') continue
+      if (this.prPolling.has(project.id)) continue
+      this.prPolling.add(project.id)
+      try { await this.refreshProjectPullRequest(project.id, 'System') }
+      catch (error) { this.ctx.logger.warn('dsh-superagent could not refresh PR for %s: %s', project.id, String(error)) }
+      finally { this.prPolling.delete(project.id) }
+    }
+  }
+
+  private startProjectPullRequestPolling(): void {
+    if (this.prPoll) return
+    this.prPoll = setInterval(() => { void this.pollProjectPullRequests() }, 60_000)
+    this.prPoll.unref?.()
+  }
+
+  async governancePage(actor = 'panel'): Promise<GovernanceView> {
+    const [models, doctor] = await Promise.all([this.ctx.sessionController.modelCatalog(), this.governanceReport()])
+    this.governance.expireApprovals()
+    const config = this.store.settings().executor
+    return governanceView({ store: this.store, actor, doctor, models, circuits: this.sessions.modelCircuits(), snapshots: this.governance.snapshots(30),
+      approvals: this.governance.approvals(), audit: this.governance.auditLog(80), auditIntegrity: this.governance.verifyAudit(),
+      knowledge: this.governance.knowledge(), usage: this.governance.monthUsage(), ticketLimit: config.ticketTokenLimit,
+      monthLimit: config.monthTokenLimit, inputPrice: config.inputPricePerMillion, outputPrice: config.outputPricePerMillion,
+      policy: this.governance.policyConfig() })
+  }
+  private httpHost(): HttpHost {
+    const runtime = this
+    const { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, setup, passes } = this
+    return { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks,
+      get deployment() { return setup.deployment },
+      get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
+      configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
+      chatLink: ticketId => runtime.chatLink(ticketId), followUpFromPanel: (ticketId, text) => runtime.followUpFromPanel(ticketId, text),
+      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog(),
+      teamAvailable: () => !!this.ctx.get('agentTeams'),
+      governance: this.governance, governanceView: (actor?: string) => this.governancePage(actor),
+      createProject: (input, actor) => this.createProject(input, actor),
+      proposeStaffing: input => this.proposeStaffing(input),
+      createProgram: (input, actor) => this.createProgram(input, actor),
+      startProgram: (id, actor) => this.startProgram(id, actor),
+      createProjectFromGitHubIssue: (url, actor) => this.createProjectFromGitHubIssue(url, actor),
+      createProjectFromExternal: (source, input, actor) => this.createProjectFromExternal(source, input, actor),
+      startProject: (id, itemId, actor) => this.startProject(id, itemId, actor),
+      assignProjectRole: (id, role, kind, profileId, actor) => this.assignProjectRole(id, role, kind, profileId, actor),
+      reopenProjectItem: (id, itemId, reason, actor) => this.reopenProjectItem(id, itemId, reason, actor),
+      attachProjectPullRequest: (id, url, actor) => this.attachProjectPullRequest(id, url, actor),
+      refreshProjectPullRequest: (id, actor) => this.refreshProjectPullRequest(id, actor),
+      decideProjectGate: (id, gateId, state, evidence, actor) => this.decideProjectGate(id, gateId, state, evidence, actor),
+      decideProjectRelease: (id, state, actor, evidence = '') => this.decideProjectRelease(id, state, actor, evidence),
+      recordReview: (id, input, pass, actor) => this.recordReview(id, input, pass, actor),
+      triageReviewFinding: (id, pass, findingId, decision, note, actor) => this.triageReviewFinding(id, pass, findingId, decision, note, actor),
+      postReviewComments: (id, pass, actor) => this.postReviewComments(id, pass, actor),
+      updateVerification: (id, input, actor) => this.updateVerification(id, input, actor),
+      acceptRisk: (id, reason, actor) => this.acceptRisk(id, reason, actor),
+      runProjectRelease: (id, input, actor) => this.runProjectRelease(id, input, actor),
+      rollbackProjectRelease: (id, evidence, actor) => this.rollbackProjectRelease(id, evidence, actor),
+      runProjectQuality: (id, commands, actor) => this.runProjectQuality(id, commands, actor),
+      refreshProjectIntake: (id, actor) => this.refreshProjectIntake(id, actor),
+      retryProjectIntegration: (id, actor) => this.retryProjectIntegration(id, actor),
+      cancelProject: (id, actor) => this.cancelProject(id, actor),
+      mergeCheck: ticketId => this.mergeCheck(ticketId), mergeTicket: (ticketId, actor) => this.mergeTicket(ticketId, actor),
+      revertMerge: (ticketId, actor) => this.revertMerge(ticketId, actor), saveEvalFromTicket: (ticketId, actor) => this.saveEvalFromTicket(ticketId, actor),
+      runEvalCase: id => this.runEvalCase(id) }
+  }
+  /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */
+  stop(): Promise<void> { return this.stopping ??= this.shutdown() }
+  private async shutdown(): Promise<void> {
+    this.closingFlag = true; const passes = this.passes.stop(); this.stopped.abort()
+    this.stallWatch.stop()
+    this.chatProgress.stop()
+    if (this.prPoll) { clearInterval(this.prPoll); this.prPoll = undefined }
+    try {
+      this.assessor.stop()
+      const ids = [this.masterId, ...this.store.tickets.list().map(ticket => workerSessionId(ticket.id))]
+      const agents = ids.map(id => this.ctx.agents.get(id as SessionId)).filter((agent): agent is Agent => agent !== undefined)
+      for (const agent of agents) agent.cancel({ kind: 'user' }, { keepInbox: true })
+      await Promise.allSettled([passes, this.effects.drain(), ...agents.map(agent => agent.whenIdle())])
+      // The workers' jobs and subagents stop too: their ends would start worker turns without the tool limits released below.
+      await this.executor.shutdown()
+      this.executor.dispose()
+      this.sessions.dispose()
+      for (const dispose of this.disposers.reverse()) dispose()
+      await this.ctx.sessionPersistence.flush()
+    } finally {
+      // Close the database before releasing the directory lock so another process cannot open the database mid-write; a compromised lock may already be released.
+      this.setup.restore()
+      try { this.store.close() } finally {
+        const unreleased = (error: unknown) => { this.ctx.logger.warn('dsh-superagent could not release its state directory lock: %s',
+          String(error)) }
+        await this.releaseLock?.().catch(unreleased)
+      }
+    }
+  }
+}

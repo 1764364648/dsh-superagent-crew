@@ -1,0 +1,63 @@
+# Changelog
+
+All notable changes are recorded here. Versions follow semantic versioning for the
+bundle; the role profile version is tracked separately because a role contract can change
+without changing the bundle's tool surface.
+
+## 0.2.0 — 2026-11-29
+
+### Added
+
+- **21 role profiles** (`RoleProfile 1.2.0`) for project staffing: responsibilities,
+  non-goals, tool boundaries, definition of done, handoff, stop/escalation conditions and
+  five output contracts per role.
+- **Role-level path/command/domain policy** (`src/app/role-policy.ts`):
+  - `allowPaths` with workspace-relative globs and `..` traversal rejection;
+  - `allowCommands` with per-segment program allowlists, command-substitution/redirection
+    rejection and destructive-subcommand denial;
+  - `allowDomains` with `*` and `*.example.com` matching.
+- **Runtime wiring** in `sessions.ts`: `tools.guard` runs the skill gate, role policy,
+  forbidden-command check and host approval gate in that order.
+- **Tests**: `tests/role-policy.spec.ts` (6 cases) and expanded
+  `tests/role-profile.spec.ts` (5 cases).
+- **Three first-party evidence skills** (`role-planning-evidence`,
+  `role-engineering-evidence`, `role-assurance-evidence`), version `1.2.0`, MIT, with
+  `Attribution` sections. They cover 17 of 21 roles; the four domain roles keep their
+  own skills.
+- **21 × 3 static baseline** (`docs/role-baseline.md`, `docs/role-baseline.json`) and a
+  deterministic runner `scripts/role-eval.ts`.
+- **Supply-chain tooling**: `scripts/check-licenses.mjs`, `scripts/check-secrets.mjs`,
+  CycloneDX SBOM generation, `docs/licenses.md`.
+- **Open-source governance**: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`,
+  this changelog, CI workflow, Dependabot, `.gitattributes`, release checklist
+  (`docs/open-source.md`).
+
+### Changed
+
+- `RolePermissions` now carries three required arrays in addition to the five booleans.
+  Profiles without them keep their previous behavior until migrated.
+- Eight existing LogLens workers were migrated to `roleProfile=1.2.0` and verified in
+  SQLite: all have a gate skill, a role tool scope and the three allowlists.
+- `README.md` rewritten for external readers: quick start, reproducible baseline,
+  security boundary, governance links and an explicit "not industry best" statement.
+
+### Security
+
+- Path traversal (`docs/../../.env`) is rejected before glob matching.
+- Shell command substitution, backticks, redirection and background `&` are rejected;
+  command chains are checked segment by segment.
+- Strong-copyleft dependencies are blocked by the license gate.
+
+### Known gaps
+
+- No OS-level sandbox; interpreters can still write files once allowed.
+- No role-level live model eval; the baseline is static coverage.
+- Memory is not layered; knowledge is label-only; role-level model/cost routing is not
+  configured.
+- The full local suite on Windows has 46 host-specific failures; role, policy and
+  documentation tests pass.
+
+## 0.1.0 — 2026-10-28
+
+- Initial research prototype: GitHub/Feishu intake, tickets, sessions, policy,
+  project mode, gates, panel, model fallback, audit and role skill gate.

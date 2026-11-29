@@ -1,0 +1,3480 @@
+{
+  "generatedAt": "2026-11-29T02:15:10.926Z",
+  "mode": "static-coverage",
+  "liveEval": false,
+  "dshHome": "D:\\dsh-superagent\\home",
+  "skillCount": 48,
+  "scanCounts": {
+    "clean": 43,
+    "review": 5,
+    "blocked": 0
+  },
+  "roleCount": 21,
+  "passedRoles": 21,
+  "failedRoles": [],
+  "averageScore": 100,
+  "roles": [
+    {
+      "role": "pm",
+      "name": "产品经理",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "pm-1",
+          "role": "pm",
+          "title": "导出功能 PRD",
+          "prompt": "把崩溃日志导出需求写成 PRD，含目标、非目标、用户场景和验收标准。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "create-prd, user-stories"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, web_search"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "pm-2",
+          "role": "pm",
+          "title": "高风险发布前预演",
+          "prompt": "为高风险发布做 pre-mortem，列出失败模式、触发条件和缓解措施。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "pre-mortem, writing-plans"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "pm-3",
+          "role": "pm",
+          "title": "需求拆解",
+          "prompt": "把需求拆成可执行计划，标明里程碑、依赖和负责人。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "writing-plans, user-stories"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "delivery",
+      "name": "交付经理",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "delivery-1",
+          "role": "delivery",
+          "title": "双周迭代排期",
+          "prompt": "排出双周迭代计划，含容量、依赖和交付承诺。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "sprint-plan, writing-plans"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "delivery-2",
+          "role": "delivery",
+          "title": "跨团队阻塞",
+          "prompt": "识别跨团队依赖与阻塞，给出升级路径。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "sprint-plan, loglens-delivery-lead"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, send_message"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "delivery-3",
+          "role": "delivery",
+          "title": "干系人周报",
+          "prompt": "给干系人写周报，说明状态、风险和下一步。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "writing-plans, loglens-delivery-lead"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "research",
+      "name": "调研员",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "research-1",
+          "role": "research",
+          "title": "认证方案调研",
+          "prompt": "调研两种认证方案，给出来源、权衡和推荐结论。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "research, repomix-explorer"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, web_search, web_fetch"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "research-2",
+          "role": "research",
+          "title": "登录链路定位",
+          "prompt": "定位登录请求的入口、调用链和关键文件。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "repomix-explorer, research"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, grep, glob"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "research-3",
+          "role": "research",
+          "title": "依赖影响面",
+          "prompt": "梳理这次升级的依赖关系和影响面。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "research, repomix-explorer"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, grep, glob"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "tech-lead",
+      "name": "技术负责人 / 架构师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "tech-lead-1",
+          "role": "tech-lead",
+          "title": "接口与数据流设计",
+          "prompt": "写接口契约和数据流设计，说明兼容与错误路径。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "loglens-tech-lead, writing-plans"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "tech-lead-2",
+          "role": "tech-lead",
+          "title": "任务拆解与 DRI",
+          "prompt": "把技术方案拆成任务并指定 DRI。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "writing-plans, executing-plans"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, send_message"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "tech-lead-3",
+          "role": "tech-lead",
+          "title": "兼容与回滚",
+          "prompt": "评估架构变更的兼容性和回滚方案。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "loglens-tech-lead, executing-plans"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "dba",
+      "name": "数据库工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "dba-1",
+          "role": "dba",
+          "title": "订单表索引",
+          "prompt": "为订单查询设计索引并给出执行计划。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "postgres, postgresql-code-review"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "dba-2",
+          "role": "dba",
+          "title": "可回滚迁移",
+          "prompt": "写一个可回滚的迁移，含数据校验。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "postgres, postgresql-code-review"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "dba-3",
+          "role": "dba",
+          "title": "一致性检查",
+          "prompt": "检查订单与支付表的数据一致性。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "postgres, sql-queries"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "frontend",
+      "name": "前端工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "frontend-1",
+          "role": "frontend",
+          "title": "响应式设置页",
+          "prompt": "实现响应式设置页，含空态、错误态和无障碍。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "frontend-design, web-design-guidelines, ui-styling"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "frontend-2",
+          "role": "frontend",
+          "title": "列表渲染性能",
+          "prompt": "修列表重渲染问题并给出前后对比。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "react-best-practices, frontend-design"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "frontend-3",
+          "role": "frontend",
+          "title": "组件测试",
+          "prompt": "给组件补测试，先红后绿。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "tdd, react-best-practices"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "backend",
+      "name": "后端工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "backend-1",
+          "role": "backend",
+          "title": "幂等退款接口",
+          "prompt": "实现幂等退款接口，含错误处理和重试。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "nodejs-backend, nodejs-backend-patterns"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "backend-2",
+          "role": "backend",
+          "title": "慢查询排查",
+          "prompt": "排查接口慢查询，给出索引或缓存方案。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "performance-optimization, nodejs-backend"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "backend-3",
+          "role": "backend",
+          "title": "接口契约测试",
+          "prompt": "补接口契约测试并给出证据。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "tdd, nodejs-backend"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "mobile",
+      "name": "移动端工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "mobile-1",
+          "role": "mobile",
+          "title": "Android 权限流程",
+          "prompt": "实现 Android 权限申请流程，覆盖拒绝和永久拒绝。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "loglens-android-dev, implement"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "mobile-2",
+          "role": "mobile",
+          "title": "ANR 定位",
+          "prompt": "复现并定位一个 ANR，给出根因和修复。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "systematic-debugging, loglens-android-dev"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "mobile-3",
+          "role": "mobile",
+          "title": "离线与重试",
+          "prompt": "实现离线状态和重试，覆盖恢复后同步。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "loglens-android-dev, tdd"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "data",
+      "name": "数据分析师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "data-1",
+          "role": "data",
+          "title": "留存口径",
+          "prompt": "定义留存指标口径并说明边界。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "sql-queries"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "data-2",
+          "role": "data",
+          "title": "可复算 SQL",
+          "prompt": "写可复算的留存 SQL，含 join 和去重。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "sql-queries"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "data-3",
+          "role": "data",
+          "title": "异常波动解释",
+          "prompt": "解释日活异常波动，给基线和分群。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "sql-queries"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "performance",
+      "name": "性能工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "performance-1",
+          "role": "performance",
+          "title": "启动性能基线",
+          "prompt": "建立启动性能基线，含 profile 和阈值。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "performance-optimization, vercel-optimize"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "performance-2",
+          "role": "performance",
+          "title": "渲染卡顿",
+          "prompt": "定位渲染卡顿，给出帧时间和优化点。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "performance-optimization, react-best-practices"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "performance-3",
+          "role": "performance",
+          "title": "优化复测",
+          "prompt": "复测优化收益，给前后数据和结论。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "performance-optimization, vercel-optimize"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "compliance",
+      "name": "合规与隐私工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "compliance-1",
+          "role": "compliance",
+          "title": "个人信息清单",
+          "prompt": "做个人信息清单，说明目的、字段和保留期。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "role-privacy-compliance, gdpr-compliant"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "compliance-2",
+          "role": "compliance",
+          "title": "跨境传输评估",
+          "prompt": "评估跨境传输的合法性基础和保障措施。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "role-privacy-compliance, gdpr-compliant"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, web_search"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "compliance-3",
+          "role": "compliance",
+          "title": "泄露响应",
+          "prompt": "写数据泄露响应流程，含通知时限。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "role-privacy-compliance, gdpr-compliant"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "implementer",
+      "name": "实现工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "implementer-1",
+          "role": "implementer",
+          "title": "按方案实现",
+          "prompt": "按已评审方案实现功能并自测。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "tdd, implement, verification-before-completion"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "implementer-2",
+          "role": "implementer",
+          "title": "可审查 diff",
+          "prompt": "产出小而可审查的 diff，说明改动边界。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "implement, verification-before-completion"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "implementer-3",
+          "role": "implementer",
+          "title": "交付前验证",
+          "prompt": "交付前跑验证并留下证据。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "verification-before-completion, tdd"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "debugger",
+      "name": "故障诊断工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "debugger-1",
+          "role": "debugger",
+          "title": "随机崩溃复现",
+          "prompt": "复现随机崩溃，收集日志和触发条件。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "systematic-debugging, loglens-build-verify"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "debugger-2",
+          "role": "debugger",
+          "title": "根因定位",
+          "prompt": "用假设和实验定位根因。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "systematic-debugging, loglens-build-verify"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "debugger-3",
+          "role": "debugger",
+          "title": "修复回归验证",
+          "prompt": "验证修复没有引入回归。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "systematic-debugging, loglens-build-verify"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "reviewer",
+      "name": "代码审查员",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "reviewer-1",
+          "role": "reviewer",
+          "title": "diff 正确性审查",
+          "prompt": "审查 diff 的正确性和边界条件。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "code-review, verification-before-completion"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, grep"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "reviewer-2",
+          "role": "reviewer",
+          "title": "安全审查",
+          "prompt": "检查注入、越权和密钥泄露。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "security-review, code-review"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, grep, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "reviewer-3",
+          "role": "reviewer",
+          "title": "审查结论",
+          "prompt": "给 block 或 approve 的审查结论和证据。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "code-review, verification-before-completion"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, grep"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "qa",
+      "name": "QA / 构建工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "qa-1",
+          "role": "qa",
+          "title": "验收用例",
+          "prompt": "按验收标准写测试用例。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "tdd, webapp-testing, test-driven-development"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "qa-2",
+          "role": "qa",
+          "title": "回归证据",
+          "prompt": "跑回归并留下可复现证据。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "tdd, verification-before-completion"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "qa-3",
+          "role": "qa",
+          "title": "构建门判定",
+          "prompt": "判定构建是否通过并说明失败项。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "verification-before-completion, webapp-testing"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "ui-operator",
+      "name": "UI 操作者",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "ui-operator-1",
+          "role": "ui-operator",
+          "title": "浏览器走查登录",
+          "prompt": "用浏览器走查登录流程并截图。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "webapp-testing, frontend-design"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, web_fetch, read_image"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "ui-operator-2",
+          "role": "ui-operator",
+          "title": "视觉错位复现",
+          "prompt": "复现不同视口下的视觉错位。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "webapp-testing, frontend-design"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, read_image, web_fetch"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "ui-operator-3",
+          "role": "ui-operator",
+          "title": "E2E 证据",
+          "prompt": "留下 E2E 操作步骤和证据。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "webapp-testing"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, read_image, web_fetch"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "devops",
+      "name": "运维工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "devops-1",
+          "role": "devops",
+          "title": "灰度发布计划",
+          "prompt": "写灰度发布计划，含回滚和观测。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "devops-rollout-plan, verification-before-completion"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "devops-2",
+          "role": "devops",
+          "title": "CI 流水线",
+          "prompt": "配置 CI 流水线，含缓存和失败门。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "devops-rollout-plan, deploy-to-vercel"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "devops-3",
+          "role": "devops",
+          "title": "监控与回滚演练",
+          "prompt": "做监控告警和回滚演练。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "devops-rollout-plan, verification-before-completion"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "docs",
+      "name": "文档工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "docs-1",
+          "role": "docs",
+          "title": "README 快速开始",
+          "prompt": "写 README 快速开始，含可执行示例。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "role-technical-writing"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "docs-2",
+          "role": "docs",
+          "title": "API 参考",
+          "prompt": "写 API 参考，含参数、返回和错误码。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "role-technical-writing"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "docs-3",
+          "role": "docs",
+          "title": "迁移指南",
+          "prompt": "写迁移指南，说明破坏性变更。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "role-technical-writing"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, edit"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "release",
+      "name": "发布工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "release-1",
+          "role": "release",
+          "title": "发布说明",
+          "prompt": "写发布说明，含破坏性变更和升级步骤。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "release-notes, role-technical-writing"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "release-2",
+          "role": "release",
+          "title": "Go/no-go",
+          "prompt": "做 go/no-go 检查并列出证据。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "loglens-release, verification-before-completion"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "release-3",
+          "role": "release",
+          "title": "回滚准备",
+          "prompt": "准备回滚版本和验证步骤。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "loglens-release, release-notes"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "ux",
+      "name": "UI/UX 设计师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "ux-1",
+          "role": "ux",
+          "title": "交互状态设计",
+          "prompt": "设计交互状态，覆盖空态、加载和错误。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "loglens-ux, ui-ux-pro-max, design"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "ux-2",
+          "role": "ux",
+          "title": "无障碍检查",
+          "prompt": "做无障碍检查，含对比度和键盘。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "loglens-ux, frontend-design, web-design-guidelines"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "ux-3",
+          "role": "ux",
+          "title": "设计系统维护",
+          "prompt": "维护设计 token 和组件规范。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "design, ui-ux-pro-max"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "role": "security",
+      "name": "安全工程师",
+      "version": "1.2.0",
+      "score": 100,
+      "passed": true,
+      "tasks": [
+        {
+          "id": "security-1",
+          "role": "security",
+          "title": "威胁建模",
+          "prompt": "做威胁建模，画出信任边界和攻击面。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "security-review, role-privacy-compliance"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, write"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "security-2",
+          "role": "security",
+          "title": "权限与密钥",
+          "prompt": "检查权限模型和密钥管理。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "security-review, role-privacy-compliance"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, grep, bash, pwsh"
+            }
+          ],
+          "failureModes": []
+        },
+        {
+          "id": "security-3",
+          "role": "security",
+          "title": "供应链风险",
+          "prompt": "检查依赖供应链风险。",
+          "score": 100,
+          "threshold": 80,
+          "passed": true,
+          "checks": [
+            {
+              "id": "profile",
+              "label": "RoleProfile 完整",
+              "weight": 15,
+              "ok": true,
+              "detail": "v1.2.0"
+            },
+            {
+              "id": "skills",
+              "label": "技能已安装且覆盖任务",
+              "weight": 35,
+              "ok": true,
+              "detail": "security-review"
+            },
+            {
+              "id": "evidence",
+              "label": "技能含可验证证据",
+              "weight": 30,
+              "ok": true,
+              "detail": "3 项命中"
+            },
+            {
+              "id": "tools",
+              "label": "工具权限覆盖任务",
+              "weight": 20,
+              "ok": true,
+              "detail": "read, bash, pwsh, web_search"
+            }
+          ],
+          "failureModes": []
+        }
+      ],
+      "gaps": []
+    }
+  ],
+  "manifests": {
+    "baseline-ui": {
+      "name": "baseline-ui",
+      "found": true,
+      "version": "1.0.0",
+      "source": "community/declared",
+      "license": "unknown",
+      "sha256": "33d3f4683345fb906762fb19df95b35ce93cf5a0ad185246b09a395b2963a768",
+      "bytes": 3278,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\baseline-ui"
+    },
+    "code-review": {
+      "name": "code-review",
+      "found": true,
+      "version": "1.0.0",
+      "source": "awesome-copilot",
+      "license": "MIT",
+      "sha256": "9c921a8d88138a41401d8897ca1bb852088ab1b7b605cdd04edc13e3e8aab6dd",
+      "bytes": 6721,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\code-review"
+    },
+    "create-prd": {
+      "name": "create-prd",
+      "found": true,
+      "version": "1.0.0",
+      "source": "phuryn/pm-skills",
+      "license": "MIT",
+      "sha256": "e3aa10a437ed7f748a957bd5d1eb06d8fa3f56dc728dcb93ce484387ecc3fa13",
+      "bytes": 7301,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\create-prd"
+    },
+    "deploy-to-vercel": {
+      "name": "deploy-to-vercel",
+      "found": true,
+      "version": "1.0.0",
+      "source": "vercel-labs/agent-skills",
+      "license": "MIT",
+      "sha256": "cfbc10a0ff98475d6f43be1c20c75a93cb31abe680ec9c76e145835ef36dc9cd",
+      "bytes": 9576,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\deploy-to-vercel"
+    },
+    "design": {
+      "name": "design",
+      "found": true,
+      "version": "1.0.0",
+      "source": "anthropics/skills",
+      "license": "Apache-2.0",
+      "sha256": "c63a90d2e74076cefc33494045a6ce0a25f678ed34e6e46f1be6d2497c98fe75",
+      "bytes": 14406,
+      "scan": {
+        "status": "review",
+        "findings": [
+          "scripts present: cip, icon, logo, tests"
+        ]
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\design"
+    },
+    "devops-rollout-plan": {
+      "name": "devops-rollout-plan",
+      "found": true,
+      "version": "1.0.0",
+      "source": "awesome-copilot",
+      "license": "MIT",
+      "sha256": "4895d403e08e9ea4cf59ef06ef843745aa5dd574a1faad83d4140c1f2554b7d4",
+      "bytes": 3994,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\devops-rollout-plan"
+    },
+    "executing-plans": {
+      "name": "executing-plans",
+      "found": true,
+      "version": "1.0.0",
+      "source": "obra/superpowers",
+      "license": "MIT",
+      "sha256": "9f57a251b39f5e7391539b27b6a84660125f484c0c95e339913ab927fd8de142",
+      "bytes": 17573,
+      "scan": {
+        "status": "review",
+        "findings": [
+          "scripts present: task-done, task-start"
+        ]
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\executing-plans"
+    },
+    "frontend-design": {
+      "name": "frontend-design",
+      "found": true,
+      "version": "1.0.0",
+      "source": "anthropics/skills",
+      "license": "Apache-2.0",
+      "sha256": "9ac630a42a2accba0305f8f5c202ada288a047185f934310528e5be3e2f77081",
+      "bytes": 8671,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\frontend-design"
+    },
+    "frontend-ui-engineering": {
+      "name": "frontend-ui-engineering",
+      "found": true,
+      "version": "1.0.0",
+      "source": "community/declared",
+      "license": "unknown",
+      "sha256": "a0d7cb46e00bba78f39e05aefa88afeb3ec4364668967aaf26d9c73e65e775f3",
+      "bytes": 11378,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\frontend-ui-engineering"
+    },
+    "gdpr-compliant": {
+      "name": "gdpr-compliant",
+      "found": true,
+      "version": "1.0.0",
+      "source": "awesome-copilot",
+      "license": "MIT",
+      "sha256": "667200808265209a8134d6f5533f3633bc5295f90748ae07a60e4e34adda65fb",
+      "bytes": 11891,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\gdpr-compliant"
+    },
+    "implement": {
+      "name": "implement",
+      "found": true,
+      "version": "1.0.0",
+      "source": "mattpocock/skills",
+      "license": "MIT",
+      "sha256": "483bdc4ccf4ac31d86ac7beeaa0d0db80313e71e120bb8c59b3196ae5decd53d",
+      "bytes": 622,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\implement"
+    },
+    "kpi-dashboard-design": {
+      "name": "kpi-dashboard-design",
+      "found": true,
+      "version": "1.0.0",
+      "source": "community/declared",
+      "license": "unknown",
+      "sha256": "7d7974eb6ec77d3e58694976dc2f94b18edc314f7dd6bc30a1d1f4b61d33d495",
+      "bytes": 16707,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\kpi-dashboard-design"
+    },
+    "loglens-android-dev": {
+      "name": "loglens-android-dev",
+      "found": true,
+      "version": "1.0.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "a52ad72b57bfb513505d81756d7c5ff81565de8778650b932084813a0d5b8ff5",
+      "bytes": 3416,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\loglens-android-dev"
+    },
+    "loglens-build-verify": {
+      "name": "loglens-build-verify",
+      "found": true,
+      "version": "1.0.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "4291b7637da2f02eb5a5b9f8ad8c635b7a6b82b18383b9f108068a4de7e49438",
+      "bytes": 3121,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\loglens-build-verify"
+    },
+    "loglens-code-review": {
+      "name": "loglens-code-review",
+      "found": true,
+      "version": "1.0.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "e18965f209e7fc86b7e17de44eeebc57d821089611a097d0d03c4307394f0444",
+      "bytes": 2475,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\loglens-code-review"
+    },
+    "loglens-delivery-lead": {
+      "name": "loglens-delivery-lead",
+      "found": true,
+      "version": "1.0.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "13ce57ac0a198de93a3d7049a935fbe0965ccbcadad80d1800d66309bdc9b179",
+      "bytes": 6202,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\loglens-delivery-lead"
+    },
+    "loglens-release": {
+      "name": "loglens-release",
+      "found": true,
+      "version": "1.0.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "a5b9102624c617f77dd3dc8fea8480d7880feff58ca5ef58adb19455e97fc2e5",
+      "bytes": 3216,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\loglens-release"
+    },
+    "loglens-tech-lead": {
+      "name": "loglens-tech-lead",
+      "found": true,
+      "version": "1.0.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "34f0a6c68772d25959de5917ee2fc93bc002a5055e05f6ea95c7158496c629bb",
+      "bytes": 2831,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\loglens-tech-lead"
+    },
+    "loglens-ux": {
+      "name": "loglens-ux",
+      "found": true,
+      "version": "1.0.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "2fae7609cedbd4d433426e55a8a00de1f8d469aadda11f702c185772914d7693",
+      "bytes": 2199,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\loglens-ux"
+    },
+    "nodejs-backend": {
+      "name": "nodejs-backend",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/role-pack",
+      "license": "MIT",
+      "sha256": "0db88390dd21bd3def3b04638bb0482a88fe8bdb8827a5e617f9b60bf381aed4",
+      "bytes": 13968,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\nodejs-backend"
+    },
+    "nodejs-backend-patterns": {
+      "name": "nodejs-backend-patterns",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/role-pack",
+      "license": "MIT",
+      "sha256": "de9bb2c87468cda50cd614accf07f6e0ece55c2a072f4d9b7685a5c36fe56dd7",
+      "bytes": 1686,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\nodejs-backend-patterns"
+    },
+    "performance-optimization": {
+      "name": "performance-optimization",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/role-pack",
+      "license": "MIT",
+      "sha256": "e3ee610e502cf98bdcc0dac24fd323c11072fce6fd1175feb3c3a2d71bd51543",
+      "bytes": 15395,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\performance-optimization"
+    },
+    "postgres": {
+      "name": "postgres",
+      "found": true,
+      "version": "1.0.0",
+      "source": "planetscale/database-skills",
+      "license": "MIT",
+      "sha256": "f64f17253d3b74da106027701fc2f0ea385d4cdaf28ff80115265b9fd307c358",
+      "bytes": 7137,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\postgres"
+    },
+    "postgresql-code-review": {
+      "name": "postgresql-code-review",
+      "found": true,
+      "version": "1.0.0",
+      "source": "awesome-copilot",
+      "license": "MIT",
+      "sha256": "5c2f68120440692ae4b030b17e2a3553c1204d63ee871d6d994c6925b1f874cb",
+      "bytes": 7439,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\postgresql-code-review"
+    },
+    "pre-mortem": {
+      "name": "pre-mortem",
+      "found": true,
+      "version": "1.0.0",
+      "source": "phuryn/pm-skills",
+      "license": "MIT",
+      "sha256": "0e5d92bdcf0e955be4c819d539b4de5054695b86ad465f4cdb03d4c8f7a0a3b9",
+      "bytes": 4355,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\pre-mortem"
+    },
+    "react-best-practices": {
+      "name": "react-best-practices",
+      "found": true,
+      "version": "1.0.0",
+      "source": "vercel-labs/agent-skills",
+      "license": "MIT",
+      "sha256": "edbad2b35c97fb72c1c3130ba66b75917f24371a7b0b282cda905faf5ca3713f",
+      "bytes": 7379,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\react-best-practices"
+    },
+    "release-notes": {
+      "name": "release-notes",
+      "found": true,
+      "version": "1.0.0",
+      "source": "phuryn/pm-skills",
+      "license": "MIT",
+      "sha256": "b617edd39e721267c9726286b6304f086991f5e2215b848c952a8ad9e001a0d3",
+      "bytes": 2569,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\release-notes"
+    },
+    "repomix-explorer": {
+      "name": "repomix-explorer",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/role-pack",
+      "license": "MIT",
+      "sha256": "c1eed8c55a1b1f46879f31ed9ae9f8d560a24407062b82a96299248a04cd788c",
+      "bytes": 10356,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\repomix-explorer"
+    },
+    "research": {
+      "name": "research",
+      "found": true,
+      "version": "1.0.0",
+      "source": "mattpocock/skills",
+      "license": "MIT",
+      "sha256": "1f629e18ab899412683bc6a1c4efb4339999e27c2fdac328f26ee10a8c031d33",
+      "bytes": 832,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\research"
+    },
+    "role-assurance-evidence": {
+      "name": "role-assurance-evidence",
+      "found": true,
+      "version": "1.2.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "1aadcbc20183d7ce4d700739b997e5e8dff07c62fce6594424825e324ec26353",
+      "bytes": 8012,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\role-assurance-evidence"
+    },
+    "role-engineering-evidence": {
+      "name": "role-engineering-evidence",
+      "found": true,
+      "version": "1.2.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "ccf56d3ce5d8cc4f3ed5e2b69d17425bcfd8eed8e6c9ee20c99c5df03460594d",
+      "bytes": 11097,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\role-engineering-evidence"
+    },
+    "role-planning-evidence": {
+      "name": "role-planning-evidence",
+      "found": true,
+      "version": "1.2.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "0cdd907fe5813f51d5599f5d7917383dd448ae22d1eae6130da937f145e19697",
+      "bytes": 8248,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\role-planning-evidence"
+    },
+    "role-privacy-compliance": {
+      "name": "role-privacy-compliance",
+      "found": true,
+      "version": "1.0.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "7c17ed16c590dc14f3f4e583bafd436f9045288dbf54de03e0ed002b35d9f8be",
+      "bytes": 5064,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\role-privacy-compliance"
+    },
+    "role-technical-writing": {
+      "name": "role-technical-writing",
+      "found": true,
+      "version": "1.0.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "2619158e47287ab83a7ffe5ff76282b4275dc20f0a768fabfb3474975a2032ef",
+      "bytes": 4440,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\role-technical-writing"
+    },
+    "security-review": {
+      "name": "security-review",
+      "found": true,
+      "version": "1.0.0",
+      "source": "awesome-copilot",
+      "license": "MIT",
+      "sha256": "002392d88637b89e4cbc409a0531834970937f3b57c0b448a17e04b5ca6d356c",
+      "bytes": 9094,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\security-review"
+    },
+    "sprint-plan": {
+      "name": "sprint-plan",
+      "found": true,
+      "version": "1.0.0",
+      "source": "phuryn/pm-skills",
+      "license": "MIT",
+      "sha256": "54ac27165fd7d57fe3f598f1ef66087d03fbf56d9f583adf7608ccaca9ce3382",
+      "bytes": 2365,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\sprint-plan"
+    },
+    "sql-queries": {
+      "name": "sql-queries",
+      "found": true,
+      "version": "1.0.0",
+      "source": "phuryn/pm-skills",
+      "license": "MIT",
+      "sha256": "18da062d5171607dcaa31eb277be420560e061bdcb0c960201e86c7067e2e59a",
+      "bytes": 3628,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\sql-queries"
+    },
+    "systematic-debugging": {
+      "name": "systematic-debugging",
+      "found": true,
+      "version": "1.0.0",
+      "source": "obra/superpowers",
+      "license": "MIT",
+      "sha256": "96e323b894b6c754495c527adf34187b1a94494c49dc43d6cd8629135bb63987",
+      "bytes": 8844,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\systematic-debugging"
+    },
+    "tdd": {
+      "name": "tdd",
+      "found": true,
+      "version": "1.0.0",
+      "source": "mattpocock/skills",
+      "license": "MIT",
+      "sha256": "5505d25bbaa8fc14a79e4d20163936958992a2995b7f1dd1d6197edc9ed722e0",
+      "bytes": 3629,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\tdd"
+    },
+    "test-driven-development": {
+      "name": "test-driven-development",
+      "found": true,
+      "version": "1.0.0",
+      "source": "obra/superpowers",
+      "license": "MIT",
+      "sha256": "f496b60d1a395e766c59c194fa24ae18b263dcff905a87eabba187eb300be794",
+      "bytes": 9596,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\test-driven-development"
+    },
+    "ui-styling": {
+      "name": "ui-styling",
+      "found": true,
+      "version": "1.0.0",
+      "source": "anthropics/skills",
+      "license": "Apache-2.0",
+      "sha256": "d705db8800b99a70810f444b3ae2519b9e73f3e500c8710e52119ba0a89fdee7",
+      "bytes": 10599,
+      "scan": {
+        "status": "review",
+        "findings": [
+          "scripts present: .coverage, requirements.txt, shadcn_add.py, tailwind_config_gen.py, tests"
+        ]
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\ui-styling"
+    },
+    "ui-ux-pro-max": {
+      "name": "ui-ux-pro-max",
+      "found": true,
+      "version": "1.0.0",
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "license": "MIT",
+      "sha256": "ff2525a43b1f769d5b8808f39715a6dac05c480a50bbe8bafaa86aab91c7bb20",
+      "bytes": 12473,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\ui-ux-pro-max"
+    },
+    "user-stories": {
+      "name": "user-stories",
+      "found": true,
+      "version": "1.0.0",
+      "source": "phuryn/pm-skills",
+      "license": "MIT",
+      "sha256": "8ce89cd81de5a3df7d504380d18c54cec6c59ccdb7fd18cbcb62b6b6183d0a55",
+      "bytes": 2991,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\user-stories"
+    },
+    "vercel-optimize": {
+      "name": "vercel-optimize",
+      "found": true,
+      "version": "1.0.0",
+      "source": "vercel-labs/agent-skills",
+      "license": "MIT",
+      "sha256": "8f683b5339d48dcfd160c76c8d0bc9a25fa401aa4e35cd8988348a4220df03c0",
+      "bytes": 17205,
+      "scan": {
+        "status": "review",
+        "findings": [
+          "scripts present: budget-summary.mjs, build-docs.mjs, check-citations.mjs, check-docs-fresh.mjs, collect-signals.mjs, collect-sub-agent-outputs.mjs, deep-dive.mjs, gate-investigations.mjs, merge-signals.mjs, prepare-investigation-brief.mjs, reconcile-candidates.mjs, render-report.mjs"
+        ]
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\vercel-optimize"
+    },
+    "verification-before-completion": {
+      "name": "verification-before-completion",
+      "found": true,
+      "version": "1.0.0",
+      "source": "obra/superpowers",
+      "license": "MIT",
+      "sha256": "fa1dc78197ec8a37f34a0f8a750cbe415c7f5e899ef7ae6f0dfe10e4037a5f50",
+      "bytes": 3434,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\verification-before-completion"
+    },
+    "web-design-guidelines": {
+      "name": "web-design-guidelines",
+      "found": true,
+      "version": "1.0.0",
+      "source": "vercel-labs/agent-skills",
+      "license": "MIT",
+      "sha256": "17e48da905f83a19c174079b50760a98c069527ba50079239b3c187236627c29",
+      "bytes": 1270,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\web-design-guidelines"
+    },
+    "webapp-testing": {
+      "name": "webapp-testing",
+      "found": true,
+      "version": "1.0.0",
+      "source": "anthropics/skills",
+      "license": "Apache-2.0",
+      "sha256": "f80f6db8dcee4abd546090f0e0edfd2c4beb0c6520863814e00d7c4b10abfff0",
+      "bytes": 3783,
+      "scan": {
+        "status": "review",
+        "findings": [
+          "scripts present: with_server.py"
+        ]
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\webapp-testing"
+    },
+    "writing-plans": {
+      "name": "writing-plans",
+      "found": true,
+      "version": "1.0.0",
+      "source": "obra/superpowers",
+      "license": "MIT",
+      "sha256": "035c8de3706cc2144fdd4c732daf42228fa8681919b8af6cd3f7c281138bc55b",
+      "bytes": 9984,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\writing-plans"
+    }
+  }
+}

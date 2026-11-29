@@ -1,0 +1,903 @@
+/**
+ * Project verification policy.
+ *
+ * The model may generate and may look for defects, but it never decides that the work is correct. A gate passes
+ * only when deterministic tools produced green evidence, the blind review packet was reviewed without production
+ * history, any cross-model requirement is met, and a human signed the gate. Review text is evidence for a person,
+ * not a verdict the model can cast.
+ */
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import type { Project, ProjectGate, ProjectRisk, ProjectType } from './projects.ts'
+
+export const VERIFICATION_CHECK_KINDS = ['typecheck', 'build', 'unit', 'integration', 'sast', 'secret', 'dependency',
+  'mutation', 'property', 'differential', 'fuzz', 'formal'] as const
+export type VerificationCheckKind = typeof VERIFICATION_CHECK_KINDS[number]
+export type ReviewChecklist = 'correctness' | 'spec'
+export type ReviewSeverity = 'critical' | 'major' | 'minor'
+export type VerificationMode = 'auto' | 'single-model' | 'multi-model'
+
+/** A team rule the reviewer must apply; `path` is an optional glob so a rule can target one part of the repository. */
+export interface ReviewRule {
+  path?: string
+  text: string
+}
+
+/** A pattern the team has already decided is intentional; matched findings stay visible but never block a gate. */
+export interface ReviewIgnoreRule {
+  path: string
+  /** Optional issue-text filter, so one noisy rule does not blanket-ignore every finding in the file. */
+  issue?: string
+  reason?: string
+}
+
+/** A read-only repository excerpt included with the diff so a reviewer can judge cross-file impact, not just the hunk. */
+export interface ReviewContextFile {
+  path: string
+  reason: string
+  content: string
+  truncated?: boolean
+}
+
+/** A model identity recorded on a project member and on every review pass; no secret or provider credential. */
+export interface ModelFingerprint {
+  provider: string
+  model: string
+  reasoningEffort?: string
+  /** Training/lineage family; unlike provider endpoint, this is what makes two reviewers meaningfully independent. */
+  family?: string
+  /** Size/variant inside a family, e.g. flash/pro; two variants of one family are weak diversity. */
+  variant?: string
+}
+
+export const CHECK_LABELS: Record<VerificationCheckKind, string> = {
+  typecheck: '类型检查', build: '构建', unit: '单元测试', integration: '集成 / E2E', sast: '静态安全扫描',
+  secret: '密钥扫描', dependency: '依赖漏洞审计', mutation: '变异测试', property: '属性 / 契约测试',
+  differential: '差分 / 回归对比', fuzz: '模糊测试', formal: '形式化验证',
+}
+
+export interface VerificationCheck {
+  kind: VerificationCheckKind
+  command: string
+  ok: boolean
+  output: string
+  at: string
+  mutationScore?: number
+  survivingMutants?: number
+}
+
+export interface VerificationPolicy {
+  /** New projects created from the panel or an external intake enable this; legacy projects without it keep old gates. */
+  enforced: boolean
+  /** `auto` uses a different reviewer model only when the reviewer role has an explicit second model; otherwise single-model rules apply. */
+  mode: VerificationMode
+  /** Force the reviewer to use at least this many distinct models; 1 keeps a single reviewer model legal. */
+  minReviewerModels: number
+  /** Read-only repository context included with the diff; 0 keeps the strict diff-only packet. */
+  maxContextFiles: number
+  /** Hard cap for the context packet in characters, so a monorepo cannot silently exhaust the reviewer window. */
+  maxContextChars: number
+  /** Team rules appended to the blind packet; a rule may target a path glob. */
+  rules: ReviewRule[]
+  /** Paths the team already accepted as intentional; matching findings are visible but non-blocking. */
+  knownNonIssues: ReviewIgnoreRule[]
+  /** Findings below this confidence are marked ignored; 0 disables the filter. */
+  confidenceThreshold: number
+  /** Optional per-pass reviewer token ceiling; 0 disables it. */
+  maxReviewTokens: number
+  /** Optional per-pass wall-clock ceiling in minutes; 0 disables it. */
+  maxReviewMinutes: number
+  /** Review in a fresh session with only the packet, never the production conversation or implementer report. */
+  blindReview: boolean
+  /** One correctness pass is mandatory; high-risk projects add a second spec/regression pass. */
+  reviewPasses: 1 | 2
+  /** A diff larger than this is split into chunks and the review is marked incomplete, so the gate blocks. */
+  maxDiffLines: number
+  /** Total diff budget across all chunks; exceeding it truncates the packet and blocks the gate. */
+  maxReviewDiffLines: number
+  /** Optional SAST baseline file; the scanner should report only new findings relative to this snapshot. */
+  sastBaseline: string
+  required: VerificationCheckKind[]
+  /** Mutation score floor in percent; only enforced when `mutation` is required. */
+  mutationThreshold: number
+  /** Release still needs a named human; the model cannot sign a gate. */
+  requireHumanSignoff: boolean
+  /** When only one human exists, a high-risk release may record an explicit, reasoned risk acceptance instead of a 2nd signer. */
+  allowRiskAcceptance: boolean
+}
+
+export interface ReviewFinding {
+  id: string
+  severity: ReviewSeverity
+  file: string
+  line?: number
+  issue: string
+  evidence: string
+  suggestion?: string
+  /** Model's own 0-100 confidence; recorded for triage and optional filtering, never treated as proof. */
+  confidence?: number
+  /** Team rule this finding was checked against, when the reviewer names one. */
+  rule?: string
+  /** Set by the policy's known-non-issues list or the confidence floor; such findings never block a gate. */
+  ignored?: boolean
+  ignoreReason?: string
+  /** Human triage note, separate from the model's evidence. */
+  triageNote?: string
+  /** The human decision that owns this finding; a later policy edit must not silently override it. */
+  triage?: ReviewTriage
+  resolved?: boolean
+}
+
+export interface ReviewRun {
+  pass: 1 | 2
+  checklist: ReviewChecklist
+  coverage: 'complete' | 'partial'
+  at: string
+  actor: string
+  /** The model that produced this review; absent for a human-only/manual record, which cannot satisfy a multi-model gate. */
+  model?: ModelFingerprint
+  status: 'passed' | 'failed'
+  findings: ReviewFinding[]
+  summary: string
+  packetDigest: string
+  diffLines: number
+  chunks: number
+  /** Reviewer ticket's total model tokens, when governance recorded them. */
+  tokens?: number
+  /** Reviewer ticket wall-clock duration from creation to collection. */
+  durationMs?: number
+  /** Repository context files included with this pass, if any. */
+  contextFiles?: number
+}
+
+export interface PendingReview {
+  at: string
+  digest: string
+  diffLines: number
+  chunks: number
+  files: string[]
+  truncated: boolean
+  base?: string
+  contextFiles?: number
+}
+
+export interface VerificationState {
+  policy: VerificationPolicy
+  checks: VerificationCheck[]
+  reviews: ReviewRun[]
+  /** Derived review-independence metrics; recomputed whenever a pass is recorded, never used as a gate. */
+  metrics?: ReviewMetrics
+  pendingReview?: PendingReview
+  riskAcceptance?: { at: string; actor: string; reason: string; scope: string
+    /** Two distinct people must accept; a single acceptance stays visible but does not replace the second signer. */
+    approvals?: { actor: string; reason: string; at: string }[] }
+  lastRunAt?: string
+}
+
+export interface ReviewMetrics {
+  completedPasses: number
+  failedPasses: number
+  blockingFindings: number
+  uniqueBlockingFindings: number
+  resolvedBlockingFindings: number
+  reviewerModels: number
+  sameFamilyPasses: number
+  crossFamilyPasses: number
+  /** Findings marked ignored by known-non-issues or a confidence floor. */
+  ignoredFindings: number
+  /** Findings with no model confidence, or below 50, to make weak evidence visible. */
+  lowConfidenceFindings: number
+  /** Sum of reviewer tokens and wall-clock minutes for passes that recorded them. */
+  reviewTokens: number
+  reviewMinutes: number
+  /** Passes that exceeded a configured token/time ceiling. */
+  overBudgetPasses: number
+  /** Passes that cannot be checked because a configured ceiling has no recorded usage or duration. */
+  budgetMissingPasses: number
+  /** 1 - Jaccard of the two passes' blocking findings; null when fewer than two passes or no findings. */
+  disagreementRate: number | null
+  /** Resolved unique blocking findings / unique blocking findings; a proxy for reviewer rescue, not proof. */
+  rescueRate: number | null
+}
+
+export interface ReviewInput {
+  checklist?: ReviewChecklist
+  verdict: 'passed' | 'failed'
+  summary: string
+  findings?: ReviewFinding[]
+  coverage?: 'complete' | 'partial'
+  /** The reviewer model; the runtime fills this from the ticket's staffing when the result file omits it. */
+  model?: ModelFingerprint
+  /** Reviewer usage, filled by the runtime when available; manual records may omit it. */
+  tokens?: number
+  durationMs?: number
+}
+
+const BASE_REQUIRED: VerificationCheckKind[] = ['typecheck', 'build', 'unit', 'sast', 'secret', 'dependency']
+const isKind = (value: unknown): value is VerificationCheckKind =>
+  typeof value === 'string' && (VERIFICATION_CHECK_KINDS as readonly string[]).includes(value)
+const clamp = (value: number, lower: number, upper: number): number => Math.max(lower, Math.min(upper, Math.round(value)))
+/** A numeric policy value that keeps an explicit 0 (meaning "disabled") instead of falling back to the default. */
+const bounded = (value: unknown, fallback: number, lower: number, upper: number): number => {
+  const parsed = Number(value)
+  return value !== undefined && value !== null && Number.isFinite(parsed) ? clamp(parsed, lower, upper) : fallback
+}
+const clean = (value: unknown, max: number): string => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : ''
+
+/** The strongest default a project can carry without asking a person to configure every command. */
+export function defaultVerificationPolicy(risk: ProjectRisk, type: ProjectType, enforced = true): VerificationPolicy {
+  const required = [...BASE_REQUIRED]
+  if (risk === 'medium' || risk === 'high') required.push('integration')
+  if (risk === 'high') required.push('mutation', 'sast')
+  if (type === 'security') required.push('sast')
+  return {
+    enforced,
+    mode: 'auto',
+    minReviewerModels: 1,
+    maxContextFiles: 6,
+    maxContextChars: 48_000,
+    rules: [],
+    knownNonIssues: [],
+    confidenceThreshold: 0,
+    maxReviewTokens: 250_000,
+    maxReviewMinutes: 30,
+    blindReview: true,
+    reviewPasses: risk === 'high' || type === 'security' ? 2 : 1,
+    maxDiffLines: 200,
+    maxReviewDiffLines: 400,
+    sastBaseline: '.dsh/sast-baseline.json',
+    required: [...new Set(required)],
+    mutationThreshold: 80,
+    requireHumanSignoff: true,
+    allowRiskAcceptance: true,
+  }
+}
+
+/** Normalize a partial policy from the panel/API; unknown check kinds are dropped rather than silently enforced. */
+export function normalizeVerificationPolicy(input: Partial<VerificationPolicy> | undefined, risk: ProjectRisk, type: ProjectType): VerificationPolicy {
+  const base = defaultVerificationPolicy(risk, type, input?.enforced ?? false)
+  if (!input) return base
+  const required = Array.isArray(input.required) ? input.required.filter(isKind) : base.required
+  return {
+    ...base,
+    enforced: input.enforced ?? base.enforced,
+    mode: input.mode === 'single-model' || input.mode === 'multi-model' || input.mode === 'auto' ? input.mode : base.mode,
+    minReviewerModels: bounded(input.minReviewerModels, base.minReviewerModels, 1, 4),
+    maxContextFiles: bounded(input.maxContextFiles, base.maxContextFiles, 0, 40),
+    maxContextChars: bounded(input.maxContextChars, base.maxContextChars, 20_000, 400_000),
+    rules: normalizeRules(input.rules),
+    knownNonIssues: normalizeIgnoreRules(input.knownNonIssues),
+    confidenceThreshold: bounded(input.confidenceThreshold, base.confidenceThreshold, 0, 100),
+    maxReviewTokens: bounded(input.maxReviewTokens, base.maxReviewTokens, 0, 10_000_000),
+    maxReviewMinutes: bounded(input.maxReviewMinutes, base.maxReviewMinutes, 0, 240),
+    blindReview: input.blindReview ?? base.blindReview,
+    reviewPasses: input.reviewPasses === 2 ? 2 : 1,
+    maxDiffLines: bounded(input.maxDiffLines, base.maxDiffLines, 10, 2000),
+    maxReviewDiffLines: bounded(input.maxReviewDiffLines, base.maxReviewDiffLines, 100, 2000),
+    sastBaseline: clean(input.sastBaseline, 300) || base.sastBaseline,
+    required: [...new Set(required)],
+    mutationThreshold: bounded(input.mutationThreshold, base.mutationThreshold, 0, 100),
+    requireHumanSignoff: input.requireHumanSignoff ?? base.requireHumanSignoff,
+    allowRiskAcceptance: input.allowRiskAcceptance ?? base.allowRiskAcceptance,
+  }
+}
+
+/** Bound and de-duplicate reviewer rules so a pasted policy cannot make the blind packet unbounded. */
+export function normalizeRules(value: unknown): ReviewRule[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  return value.slice(0, 20).flatMap(entry => {
+    if (!entry || typeof entry !== 'object') return []
+    const item = entry as Record<string, unknown>
+    const text = clean(item.text, 500)
+    const path = clean(item.path, 200)
+    if (!text) return []
+    const key = `${path}\u0000${text}`
+    if (seen.has(key)) return []
+    seen.add(key)
+    return [{ ...(path ? { path } : {}), text }]
+  })
+}
+
+/** Bound known-non-issue patterns; a blank pattern would otherwise ignore every finding. */
+export function normalizeIgnoreRules(value: unknown): ReviewIgnoreRule[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  return value.slice(0, 50).flatMap(entry => {
+    if (!entry || typeof entry !== 'object') return []
+    const item = entry as Record<string, unknown>
+    const path = clean(item.path, 200)
+    const issue = clean(item.issue, 200)
+    const reason = clean(item.reason, 300)
+    if (!path || seen.has(`${path}\u0000${issue}`)) return []
+    seen.add(`${path}\u0000${issue}`)
+    return [{ path, ...(issue ? { issue } : {}), ...(reason ? { reason } : {}) }]
+  })
+}
+
+export function initVerification(input: Partial<VerificationPolicy> | undefined, risk: ProjectRisk, type: ProjectType): VerificationState {
+  return { policy: normalizeVerificationPolicy(input, risk, type), checks: [], reviews: [] }
+}
+
+/** Guess the evidence category from the command so a person does not have to label every line. */
+export function classifyCheckKind(command: string): VerificationCheckKind {
+  const text = command.toLowerCase()
+  if (/mutation|stryker|mutmut|pitest|mutant/.test(text)) return 'mutation'
+  if (/gitleaks|secretlint|trufflehog|detect-secrets|secret scan/.test(text)) return 'secret'
+  if (/semgrep|codeql|bandit|sonarqube|sonar-scanner|sast|security scan/.test(text)) return 'sast'
+  if (/npm audit|pnpm audit|yarn audit|osv-scanner|dependency-check|audit-ci|pip-audit/.test(text)) return 'dependency'
+  if (/hypothesis|fast-check|proptest|property-based|property test/.test(text)) return 'property'
+  if (/differential|golden|snapshot|approval test|regression compare/.test(text)) return 'differential'
+  if (/afl|libfuzzer|fuzz/.test(text)) return 'fuzz'
+  if (/dafny|lean |lean4|coq|verus|smt|formal proof|proof-carrying/.test(text)) return 'formal'
+  if (/tsc|typecheck|mypy|pyright|vue-tsc/.test(text)) return 'typecheck'
+  if (/integration|e2e|playwright|cypress|selenium/.test(text)) return 'integration'
+  if (/build|compile|bundle/.test(text)) return 'build'
+  return 'unit'
+}
+
+/** Read a mutation runner's percent from a bounded log tail; unknown output is undefined, never a guessed pass. */
+export function parseMutationScore(output: string): number | undefined {
+  const patterns = [
+    /mutation score[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%/i,
+    /([0-9]+(?:\.[0-9]+)?)\s*%\s*mutation score/i,
+    /mutation score[^0-9]*([0-9]+(?:\.[0-9]+)?)/i,
+  ]
+  for (const pattern of patterns) {
+    const match = output.match(pattern)
+    const value = match?.[1] ? Number(match[1]) : undefined
+    if (Number.isFinite(value)) return Math.max(0, Math.min(100, value as number))
+  }
+  return undefined
+}
+
+export const digestText = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 32)
+
+export interface DiffPacket {
+  chunks: string[]
+  lines: number
+  files: string[]
+  truncated: boolean
+  digest: string
+}
+
+/**
+ * Pack a diff into bounded chunks. A single huge diff is deliberately marked incomplete instead of being silently
+ * truncated: SWE-PRBench and real-PR evaluations show review quality collapsing as the diff grows.
+ */
+export function chunkDiff(diff: string, maxLines: number, maxTotalLines?: number): DiffPacket {
+  const lines = diff.split(/\r?\n/)
+  const limit = clamp(maxLines, 10, 2000)
+  const files = [...new Set([...diff.matchAll(/^diff --git a\/(.+?) b\//gm)].map(match => match[1] ?? '').filter(Boolean))]
+  const chunks: string[] = []
+  const maxTotal = clamp(maxTotalLines ?? limit * 4, 10, 4000)
+  const kept = lines.slice(0, maxTotal)
+  for (let index = 0; index < kept.length; index += limit) chunks.push(kept.slice(index, index + limit).join('\n'))
+  return { chunks: chunks.length ? chunks : ['（空 diff）'], lines: lines.length, files, truncated: lines.length > maxTotal, digest: digestText(diff) }
+}
+
+/**
+ * Convert a small glob subset (`*`, `**`, `?`) to a path regex. Patterns are matched against repo-relative paths,
+ * and a pattern without a slash also matches a basename so `*.generated.ts` behaves as people expect.
+ */
+export function globMatches(pattern: string, path: string): boolean {
+  const normalized = path.replace(/\\/g, '/').replace(/^\.?\//, '')
+  const trimmed = pattern.trim().replace(/\\/g, '/').replace(/^\.?\//, '')
+  if (!trimmed) return false
+  const source = trimmed.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\u0000/g, '.*')
+  const regex = new RegExp(`^${source}$`)
+  return regex.test(normalized) || (!trimmed.includes('/') && regex.test(normalized.split('/').at(-1) ?? ''))
+}
+
+/** Rules that apply to at least one changed file; a path-less rule applies to every review. */
+export function applicableRules(rules: ReviewRule[], files: string[]): ReviewRule[] {
+  return rules.filter(rule => !rule.path || files.some(file => globMatches(rule.path!, file)))
+}
+
+/** The first known-non-issue rule matching a finding path and (when set) its issue text. */
+export function matchingIgnoreRule(rules: ReviewIgnoreRule[], path: string, issue?: string): ReviewIgnoreRule | undefined {
+  return rules.find(rule => globMatches(rule.path, path)
+    && (!rule.issue || (issue ?? '').toLocaleLowerCase().includes(rule.issue.toLocaleLowerCase())))
+}
+
+/** Find the strongest duplicate of a finding: severity wins, then confidence, so a weak duplicate cannot hide a real one. */
+const severityRank: Record<ReviewSeverity, number> = { minor: 1, major: 2, critical: 3 }
+
+/** De-duplicate findings within one pass by file/line/issue; keep the strongest evidence and the highest confidence. */
+export function dedupeFindings(findings: ReviewFinding[]): ReviewFinding[] {
+  const merged = new Map<string, ReviewFinding>()
+  for (const finding of findings) {
+    const key = findingKey(finding)
+    const existing = merged.get(key)
+    if (!existing) { merged.set(key, finding); continue }
+    const stronger = severityRank[finding.severity] >= severityRank[existing.severity] ? finding : existing
+    const confidence = Math.max(existing.confidence ?? 0, finding.confidence ?? 0)
+    merged.set(key, {
+      ...stronger,
+      id: existing.id,
+      evidence: stronger.evidence || existing.evidence,
+      suggestion: stronger.suggestion ?? existing.suggestion,
+      ...(confidence ? { confidence } : {}),
+      resolved: existing.resolved || finding.resolved ? true : stronger.resolved,
+    })
+  }
+  return [...merged.values()]
+}
+
+/** Explain why a finding is non-blocking under the policy, without dropping it from the audit trail. */
+function policyIgnoreReason(finding: ReviewFinding, rules: ReviewIgnoreRule[], threshold: number): string | undefined {
+  const match = matchingIgnoreRule(rules, finding.file, finding.issue)
+  if (match) return `known non-issue: ${match.reason ?? match.path}`
+  if (threshold > 0 && finding.confidence !== undefined && finding.confidence < threshold) {
+    return `confidence ${finding.confidence} below threshold ${threshold}`
+  }
+  return undefined
+}
+
+/**
+ * Re-apply a changed policy to recorded findings. A finding a person already triaged keeps that decision; only
+ * policy-owned findings are recomputed, so editing known non-issues or the confidence floor takes effect without
+ * silently overriding a human decision.
+ */
+export function applyPolicyIgnores(project: Project): void {
+  const policy = project.verification?.policy
+  if (!policy) return
+  for (const run of project.verification?.reviews ?? []) {
+    for (const finding of run.findings) {
+      if (finding.triage) continue
+      const reason = policyIgnoreReason(finding, policy.knownNonIssues ?? [], policy.confidenceThreshold ?? 0)
+      if (reason) {
+        finding.ignored = true
+        finding.ignoreReason = reason
+      } else {
+        delete finding.ignored
+        delete finding.ignoreReason
+      }
+    }
+  }
+}
+
+export interface ReviewPacketInput {
+  project: Pick<Project, 'id' | 'title' | 'requirement' | 'risk' | 'type'>
+  itemTitle: string
+  acceptance: string
+  diff: string
+  checks: VerificationCheck[]
+  pass: 1 | 2
+  checklist: ReviewChecklist
+  maxDiffLines: number
+  /** Total budget for the whole packet; omitted keeps the legacy four-chunk ceiling. */
+  maxReviewDiffLines?: number
+  base?: string
+  /** Read-only related files; content is bounded by the caller and never includes git history. */
+  context?: ReviewContextFile[]
+  rules?: ReviewRule[]
+  knownNonIssues?: ReviewIgnoreRule[]
+}
+
+/** Build the only thing a reviewer sees: requirement, acceptance, tool evidence and diff. No production history. */
+export function buildReviewPacket(input: ReviewPacketInput): { text: string; pending: PendingReview } {
+  const packed = chunkDiff(input.diff, input.maxDiffLines, input.maxReviewDiffLines)
+  const checklist = input.checklist === 'spec'
+    ? '需求/契约/回归：逐条对照验收标准，找漏实现、边界、兼容和回归；不要评价代码风格。'
+    : '正确性：找逻辑错误、空值/边界、并发、错误处理、资源泄漏、注入和测试盲区；不要评价代码风格。'
+  const severity = '严重度定义：critical = 数据丢失、越权/鉴权绕过、金额算错、不可逆迁移、正常路径崩溃或契约破坏；'
+    + 'major = 现实边界条件下会失败、吞错、竞态、重试重复、兼容性破坏；minor = 当前不产生运行时后果但脆弱。'
+    + '不要报纯格式、命名、import 顺序、注释风格或“可以再抽个函数”。'
+  const checks = input.checks.length
+    ? input.checks.map(check => `- ${check.ok ? '通过' : '失败'} · ${CHECK_LABELS[check.kind]} · ${check.command}`
+      + `${check.mutationScore !== undefined ? ` · 变异分数 ${check.mutationScore}%` : ''}`).join('\n')
+    : '- 还没有工具证据；缺少证据本身就是阻塞项。'
+  const rules = applicableRules(input.rules ?? [], packed.files)
+  const ruleText = rules.length
+    ? `团队规则（与本 diff 有关；违反时在 finding 的 rule 字段写明规则）：\n${rules.map(rule => `- ${rule.path ? `[${rule.path}] ` : ''}${rule.text}`).join('\n')}`
+    : '团队规则：无额外规则；以需求、验收标准和通用正确性为准。'
+  const ignoreText = input.knownNonIssues?.length
+    ? `已确认的非问题（不要重复报；匹配的 finding 不会阻塞门禁）：\n${input.knownNonIssues.map(rule => `- ${rule.path}${rule.issue ? `（仅问题含“${rule.issue}”）` : ''}${rule.reason ? `：${rule.reason}` : ''}`).join('\n')}`
+    : '已确认的非问题：无。'
+  const contextText = input.context?.length
+    ? `相关仓库上下文（只读，用来判断调用方/契约/共享类型；不是实现者报告，也不含 git 历史）：\n`
+      + input.context.map(file => `--- ${file.path}（${file.reason}${file.truncated ? '，已截断' : ''}） ---\n${file.content}`).join('\n')
+    : '相关仓库上下文：未提供；如果只凭 diff 无法判断跨文件影响，必须在 coverage 写 partial，不要猜。'
+  const text = [
+    `盲审包 · 第 ${input.pass} 遍 · ${checklist}`,
+    '规则：你只看到最终产物，不知道它是谁写的、怎么写的。不要读取 git 历史、提交信息、实现者报告或上游对话；'
+      + '不要假设实现者已经自测。只根据下面的验收标准、工具证据、仓库上下文和 diff 判断。你不能替项目批准门禁，只能提交 findings。',
+    '范围：只报 diff 新增/修改行直接导致的问题；未改代码只有在这次改动使其变为可达时才报。'
+      + '没有具体触发条件、输入或调用序列的，不要写成 finding；可以省略或放进 summary 的“未能验证”部分。'
+      + '没有发现问题就返回空 findings，不要凑数。行号不确定就省略 line，不要猜。',
+    severity,
+    '先为每个改动文件写一句审查计划（看什么、依赖什么），再给结论；不要跳过文件。',
+    `项目：${input.project.title}（风险 ${input.project.risk}）`,
+    `需求：${input.project.requirement}`,
+    `本任务：${input.itemTitle}`,
+    `验收标准：${input.acceptance}`,
+    `工具证据：\n${checks}`,
+    ruleText,
+    ignoreText,
+    contextText,
+    `Diff（${packed.lines} 行，${packed.files.length} 个文件，${packed.chunks.length} 块${packed.truncated ? '，已截断' : ''}）：\n`
+      + packed.chunks.map((chunk, index) => `--- chunk ${index + 1}/${packed.chunks.length} ---\n${chunk}`).join('\n'),
+    '输出 JSON：{"checklist":"correctness|spec","verdict":"passed|failed","coverage":"complete|partial",'
+      + '"summary":"...","findings":[{"severity":"critical|major|minor","file":"path","line":12,"issue":"...",'
+      + '"evidence":"具体输入/状态/调用序列与失败结果","confidence":0-100,"rule":"命中的团队规则（可选）","suggestion":"..."}]}。'
+      + 'confidence 必须是你对“这是真实缺陷”的判断，不是严重度；没有证据就不要给高分。'
+      + '没有发现就写空 findings；覆盖不完整、diff 被截断或你看不到足够上下文时，必须写 partial，不要猜。',
+  ].join('\n\n')
+  return {
+    text,
+    pending: { at: new Date().toISOString(), digest: packed.digest, diffLines: packed.lines, chunks: packed.chunks.length,
+      files: packed.files, truncated: packed.truncated, ...(input.context?.length ? { contextFiles: input.context.length } : {}),
+      ...(input.base ? { base: input.base } : {}) },
+  }
+}
+
+const safe = (value: string): string => value.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120)
+
+/** A review result file lives outside the worktree so it is never committed into the project's integration branch. */
+export function reviewFilePath(projectId: string, itemId: string): string {
+  return join(tmpdir(), 'dsh-superagent-reviews', `${safe(projectId)}-${safe(itemId)}.json`)
+}
+
+export function ensureReviewDirectory(path: string): void {
+  mkdirSync(dirname(path), { recursive: true })
+}
+
+/** Read the reviewer's structured result; a missing or malformed file is a blocker, never an implicit approval. */
+export function readReviewFile(path: string): ReviewInput | undefined {
+  try {
+    if (statSync(path).size > 1_000_000) return undefined
+    return parseReviewInput(JSON.parse(readFileSync(path, 'utf8')) as unknown)
+  } catch { return undefined }
+}
+
+const severityOf = (value: unknown): ReviewSeverity | undefined =>
+  value === 'critical' || value === 'major' || value === 'minor' ? value : undefined
+
+/** A model identity from a review file; an empty or malformed value is treated as absent, never guessed. */
+export function parseModelFingerprint(value: unknown): ModelFingerprint | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const item = value as Record<string, unknown>
+  const provider = clean(item.provider, 80)
+  const model = clean(item.model, 160)
+  if (!provider || !model) return undefined
+  const reasoningEffort = clean(item.reasoningEffort, 40)
+  const family = clean(item.family, 80)
+  const variant = clean(item.variant, 80)
+  return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}),
+    ...(family ? { family } : {}), ...(variant ? { variant } : {}) }
+}
+
+/** Coarse family key: an explicit family wins; otherwise the provider is the best available proxy. */
+export const modelFamily = (model: ModelFingerprint | undefined): string | undefined =>
+  model ? `${(model.family || model.provider).trim().toLowerCase()}` : undefined
+
+/** The first author model used by the change; release-only projects fall back to release or tech lead. */
+function authorModelOf(project: Project): ModelFingerprint | undefined {
+  const roles = project.workItems.some(item => item.role === 'implementer') ? ['implementer']
+    : project.workItems.some(item => item.role === 'release') ? ['release'] : ['tech-lead']
+  return project.team.find(member => roles.includes(member.role))?.model
+}
+
+const findingKey = (finding: ReviewFinding): string =>
+  `${finding.file.trim().toLowerCase()}:${finding.line ?? 0}:${finding.issue.replace(/\s+/g, ' ').trim().toLowerCase()}`
+
+const blockingKeys = (run: ReviewRun): Set<string> => new Set(run.findings
+  .filter(finding => finding.severity === 'critical' || finding.severity === 'major').map(findingKey))
+
+/**
+ * Metrics are descriptive, not gate inputs. They answer whether the reviewer stack is finding different things and
+ * whether findings are later confirmed, not whether the change is correct.
+ */
+export function computeReviewMetrics(project: Project): ReviewMetrics {
+  const state = project.verification
+  const reviews = state?.reviews ?? []
+  const author = authorModelOf(project)
+  const keys = new Set<string>()
+  const blocking = new Set<string>()
+  const resolved = new Set<string>()
+  let blockingFindings = 0
+  let ignoredFindings = 0
+  let lowConfidenceFindings = 0
+  let reviewTokens = 0
+  let reviewMinutes = 0
+  let overBudgetPasses = 0
+  let budgetMissingPasses = 0
+  let sameFamilyPasses = 0
+  let crossFamilyPasses = 0
+  const policy = state?.policy
+  for (const run of reviews) {
+    const key = modelKey(run.model)
+    if (key) keys.add(key)
+    if (run.tokens) reviewTokens += run.tokens
+    if (run.durationMs) reviewMinutes += Math.round(run.durationMs / 60_000)
+    if ((policy?.maxReviewTokens ?? 0) > 0 && (run.tokens ?? 0) > (policy?.maxReviewTokens ?? 0)) overBudgetPasses++
+    if ((policy?.maxReviewMinutes ?? 0) > 0 && (run.durationMs ?? 0) > (policy?.maxReviewMinutes ?? 0) * 60_000) overBudgetPasses++
+    if ((policy?.maxReviewTokens ?? 0) > 0 && run.tokens === undefined
+      || (policy?.maxReviewMinutes ?? 0) > 0 && run.durationMs === undefined) budgetMissingPasses++
+    const authorFamily = modelFamily(author)
+    const reviewerFamily = modelFamily(run.model)
+    if (authorFamily && reviewerFamily) {
+      if (authorFamily === reviewerFamily) sameFamilyPasses++
+      else crossFamilyPasses++
+    }
+    for (const finding of run.findings) {
+      if (finding.ignored) ignoredFindings++
+      if (finding.confidence === undefined || finding.confidence < 50) lowConfidenceFindings++
+      if (finding.ignored || finding.severity !== 'critical' && finding.severity !== 'major') continue
+      blockingFindings++
+      const findingId = findingKey(finding)
+      blocking.add(findingId)
+      if (finding.resolved) resolved.add(findingId)
+    }
+  }
+  const pass1 = reviews.filter(run => run.pass === 1).at(-1)
+  const pass2 = reviews.filter(run => run.pass === 2).at(-1)
+  let disagreementRate: number | null = null
+  if (pass1 && pass2) {
+    const left = blockingKeys(pass1)
+    const right = blockingKeys(pass2)
+    const union = new Set([...left, ...right])
+    if (union.size) {
+      const intersection = [...left].filter(item => right.has(item)).length
+      disagreementRate = Math.round((1 - intersection / union.size) * 100)
+    }
+  }
+  return {
+    completedPasses: reviews.length,
+    failedPasses: reviews.filter(run => run.status === 'failed').length,
+    blockingFindings,
+    uniqueBlockingFindings: blocking.size,
+    resolvedBlockingFindings: resolved.size,
+    reviewerModels: keys.size,
+    sameFamilyPasses,
+    crossFamilyPasses,
+    ignoredFindings,
+    lowConfidenceFindings,
+    reviewTokens,
+    reviewMinutes,
+    overBudgetPasses,
+    budgetMissingPasses,
+    disagreementRate,
+    rescueRate: blocking.size ? Math.round(resolved.size / blocking.size * 100) : null,
+  }
+}
+
+/** Stable comparison key; the provider is part of it because the same model name under two providers is not the same run. */
+export const modelKey = (model: ModelFingerprint | undefined): string | undefined =>
+  model?.provider && model.model ? `${model.provider}/${model.model}` : undefined
+
+/** `auto` becomes multi-model only when the staffed team actually carries more than one model. */
+export function effectiveVerificationMode(project: Project): 'single-model' | 'multi-model' {
+  const policy = project.verification?.policy
+  if (!policy || policy.mode === 'single-model') return 'single-model'
+  if (policy.mode === 'multi-model') return 'multi-model'
+  // Auto upgrades only when the reviewer channel itself was explicitly staffed with another model. Inheriting the
+  // global executor default is not enough: that is how a Pro default would otherwise slip into multi-model without
+  // the user adding a second model.
+  const reviewer = project.team.find(member => member.role === 'reviewer')
+  if (!reviewer?.model || reviewer.modelSource !== 'explicit') return 'single-model'
+  const models = new Set(project.team.map(member => modelKey(member.model)).filter(Boolean))
+  return models.size > 1 ? 'multi-model' : 'single-model'
+}
+
+/** The model that authored the change this review is checking; release-only projects use the release engineer. */
+function authorModelKeys(project: Project): string[] {
+  const roles = project.workItems.some(item => item.role === 'implementer') ? ['implementer']
+    : project.workItems.some(item => item.role === 'release') ? ['release'] : ['tech-lead']
+  return [...new Set(project.team.filter(member => roles.includes(member.role))
+    .map(member => modelKey(member.model)).filter((key): key is string => Boolean(key)))]
+}
+
+/**
+ * Multi-model blockers: the reviewer must be a different model from the author, and the number of distinct reviewer
+ * models must meet the policy. A human-only review with no model fingerprint cannot satisfy this.
+ */
+export function multiModelBlockers(project: Project): string[] {
+  const policy = project.verification?.policy
+  if (!policy?.enforced || effectiveVerificationMode(project) !== 'multi-model') return []
+  const state = project.verification
+  if (!state) return ['多模型验证未初始化']
+  const blockers: string[] = []
+  const authors = authorModelKeys(project)
+  if (!authors.length) blockers.push('多模型验证没有记录实现模型，无法证明 reviewer 是另一个模型')
+  const reviewerMember = project.team.find(member => member.role === 'reviewer')
+  if (reviewerMember?.modelSource !== 'explicit') {
+    blockers.push('reviewer 岗位没有显式配置另一个模型；不能继承默认模型，更不能自动换成 Pro')
+  }
+  const required = Math.max(1, policy.minReviewerModels)
+  const reviewerModels = new Set<string>()
+  for (let pass = 1; pass <= policy.reviewPasses; pass++) {
+    const run = state.reviews.filter(item => item.pass === pass).at(-1)
+    if (!run) continue
+    const key = modelKey(run.model)
+    if (!key) { blockers.push(`第 ${pass} 遍盲审没有模型指纹；多模型模式不能把纯人工记录当跨模型审查`); continue }
+    reviewerModels.add(key)
+    if (authors.includes(key)) blockers.push(`第 ${pass} 遍盲审用的是实现模型 ${key}，不是独立模型`)
+  }
+  if (reviewerModels.size < required) {
+    blockers.push(`多模型验证要求至少 ${required} 个不同的 reviewer 模型，当前只有 ${reviewerModels.size} 个`)
+  }
+  return blockers
+}
+
+export function parseReviewInput(raw: unknown): ReviewInput {
+  const value = typeof raw === 'string' ? JSON.parse(raw) as unknown : raw
+  if (!value || typeof value !== 'object') throw new Error('审查结果必须是 JSON 对象')
+  const object = value as Record<string, unknown>
+  const verdict = object.verdict === 'passed' || object.verdict === 'failed' ? object.verdict : undefined
+  if (!verdict) throw new Error('审查结果必须有 verdict: passed 或 failed')
+  const checklist = object.checklist === 'spec' ? 'spec' : object.checklist === 'correctness' ? 'correctness' : undefined
+  const coverage = object.coverage === 'partial' ? 'partial' : 'complete'
+  const model = parseModelFingerprint(object.model)
+  const summary = clean(object.summary, 1200)
+  if (!summary) throw new Error('审查结果必须有 summary')
+  const findings = Array.isArray(object.findings) ? object.findings.slice(0, 100).flatMap((entry, index) => {
+    if (!entry || typeof entry !== 'object') return []
+    const item = entry as Record<string, unknown>
+    const severity = severityOf(item.severity)
+    const file = clean(item.file, 300)
+    const issue = clean(item.issue, 600)
+    const evidence = clean(item.evidence, 600)
+    if (!severity || !file || !issue) throw new Error(`findings[${index}] 需要 severity、file、issue`)
+    return [{ id: clean(item.id, 80) || `finding-${index + 1}`, severity, file, issue, evidence: evidence || '未附证据',
+      ...(typeof item.line === 'number' && Number.isFinite(item.line) ? { line: Math.max(1, Math.round(item.line)) } : {}),
+      ...(clean(item.suggestion, 600) ? { suggestion: clean(item.suggestion, 600) } : {}),
+      ...(typeof item.confidence === 'number' && Number.isFinite(item.confidence)
+        ? { confidence: clamp(item.confidence, 0, 100) } : {}),
+      ...(clean(item.rule, 200) ? { rule: clean(item.rule, 200) } : {}),
+      ...(item.resolved === true ? { resolved: true } : {}) }]
+  }) : []
+  return { verdict, summary, findings, coverage, ...(checklist ? { checklist } : {}), ...(model ? { model } : {}),
+    ...(typeof object.tokens === 'number' && Number.isFinite(object.tokens) ? { tokens: clamp(object.tokens, 0, 10_000_000) } : {}),
+    ...(typeof object.durationMs === 'number' && Number.isFinite(object.durationMs) ? { durationMs: clamp(object.durationMs, 0, 86_400_000) } : {}) }
+}
+
+/** Record one independent pass. Re-recording the same pass replaces it, as a re-review after fixes should. */
+export function recordReview(project: Project, input: ReviewInput, actor: string, pass: 1 | 2): Project {
+  const state = project.verification ??= initVerification(undefined, project.risk, project.type)
+  const checklist = input.checklist ?? (pass === 2 ? 'spec' : 'correctness')
+  const pending = state.pendingReview
+  const coverage = pending?.truncated ? 'partial' : input.coverage ?? 'complete'
+  const policy = state.policy
+  const findings = dedupeFindings(input.findings ?? []).map(finding => {
+    const reason = policyIgnoreReason(finding, policy.knownNonIssues ?? [], policy.confidenceThreshold ?? 0)
+    return reason ? { ...finding, ignored: true, ignoreReason: reason } : finding
+  })
+  const run: ReviewRun = { pass, checklist, coverage, at: new Date().toISOString(), actor,
+    ...(input.model ? { model: input.model } : {}),
+    status: input.verdict, findings, summary: input.summary,
+    packetDigest: pending?.digest ?? '', diffLines: pending?.diffLines ?? 0, chunks: pending?.chunks ?? 0,
+    ...(input.tokens !== undefined ? { tokens: input.tokens } : {}),
+    ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
+    ...(pending?.contextFiles ? { contextFiles: pending.contextFiles } : {}) }
+  state.reviews = [...state.reviews.filter(item => item.pass !== pass), run].sort((a, b) => a.pass - b.pass)
+  state.pendingReview = undefined
+  state.metrics = computeReviewMetrics(project)
+  project.events.push({ at: run.at, actor, action: `review-pass-${pass}`,
+    detail: `${checklist} / ${run.status} / ${run.findings.length} findings / ${run.findings.filter(item => item.ignored).length} ignored` })
+  return project
+}
+
+/** A failed/failed-to-produce review is visible evidence, not a silent pass. */
+export function recordReviewFailure(project: Project, actor: string, pass: 1 | 2, reason: string): Project {
+  return recordReview(project, { verdict: 'failed', summary: reason, findings: [], coverage: 'partial' }, actor, pass)
+}
+
+export type ReviewTriage = 'open' | 'resolved' | 'ignored'
+
+/**
+ * A person's triage of one finding. `resolved` means the change was fixed; `ignored` means the team accepts it as a
+ * non-issue. Both stop the finding from blocking the next gate, but neither edits code or hides the finding.
+ */
+export function triageReviewFinding(project: Project, pass: 1 | 2, findingId: string, decision: ReviewTriage,
+  note: string, actor: string): Project {
+  const run = project.verification?.reviews.filter(item => item.pass === pass).at(-1)
+  const finding = run?.findings.find(item => item.id === findingId)
+  if (!run || !finding) throw new Error('审查发现不存在')
+  const cleanNote = note.replace(/\s+/g, ' ').trim().slice(0, 400)
+  finding.triage = decision
+  finding.resolved = decision === 'resolved'
+  finding.ignored = decision === 'ignored'
+  if (decision === 'ignored') finding.ignoreReason = `human triage${cleanNote ? `: ${cleanNote}` : ''}`
+  else delete finding.ignoreReason
+  if (cleanNote) finding.triageNote = cleanNote
+  else delete finding.triageNote
+  project.verification!.metrics = computeReviewMetrics(project)
+  project.events.push({ at: new Date().toISOString(), actor, action: `review-finding-${decision}`,
+    detail: `pass ${pass} / ${finding.file}${finding.line ? `:${finding.line}` : ''} / ${finding.issue.slice(0, 120)}${cleanNote ? ` / ${cleanNote}` : ''}` })
+  return project
+}
+
+const latestReview = (project: Project, pass: 1 | 2): ReviewRun | undefined =>
+  project.verification?.reviews.filter(item => item.pass === pass).at(-1)
+
+/** Every reason the blind-review half of the gate cannot pass yet. */
+export function reviewBlockers(project: Project): string[] {
+  const policy = project.verification?.policy
+  if (!policy?.enforced) return []
+  const state = project.verification
+  if (!state) return ['验证未初始化']
+  const blockers: string[] = []
+  for (let pass = 1; pass <= policy.reviewPasses; pass++) {
+    const run = latestReview(project, pass as 1 | 2)
+    if (!run) { blockers.push(`缺少第 ${pass} 遍盲审`); continue }
+    if (run.status === 'failed') blockers.push(`第 ${pass} 遍盲审未通过：${run.summary.slice(0, 120)}`)
+    if (run.coverage !== 'complete') blockers.push(`第 ${pass} 遍盲审覆盖不完整（diff 可能过大或未审完）`)
+    if (policy.maxReviewTokens > 0 && run.tokens === undefined) {
+      blockers.push(`第 ${pass} 遍盲审没有记录 tokens，无法核对上限 ${policy.maxReviewTokens}`)
+    } else if (policy.maxReviewTokens > 0 && run.tokens! > policy.maxReviewTokens) {
+      blockers.push(`第 ${pass} 遍盲审用了 ${run.tokens} tokens，超过上限 ${policy.maxReviewTokens}`)
+    }
+    if (policy.maxReviewMinutes > 0 && run.durationMs === undefined) {
+      blockers.push(`第 ${pass} 遍盲审没有记录耗时，无法核对上限 ${policy.maxReviewMinutes} 分钟`)
+    } else if (policy.maxReviewMinutes > 0 && run.durationMs! > policy.maxReviewMinutes * 60_000) {
+      blockers.push(`第 ${pass} 遍盲审耗时 ${Math.round(run.durationMs! / 60_000)} 分钟，超过上限 ${policy.maxReviewMinutes} 分钟`)
+    }
+    const open = run.findings.filter(item => !item.ignored && !item.resolved
+      && (item.severity === 'critical' || item.severity === 'major'))
+    if (open.length) blockers.push(`第 ${pass} 遍盲审还有 ${open.length} 个 critical/major 未处理`)
+  }
+  const checklists = new Set(state.reviews.map(item => item.checklist))
+  if (policy.reviewPasses === 2 && checklists.size < 2) blockers.push('两遍盲审必须使用不同检查清单（correctness / spec）')
+  blockers.push(...multiModelBlockers(project))
+  return blockers
+}
+
+/** Deterministic evidence blockers; a model's prose can never substitute for a command's exit code. */
+export function checkBlockers(project: Project, includeMutation = true): string[] {
+  const policy = project.verification?.policy
+  if (!policy?.enforced) return []
+  const state = project.verification
+  if (!state) return ['验证未初始化']
+  const blockers: string[] = []
+  for (const kind of policy.required) {
+    if (kind === 'mutation' && !includeMutation) continue
+    const latest = state.checks.filter(item => item.kind === kind).at(-1)
+    if (!latest) { blockers.push(`缺少${CHECK_LABELS[kind]}证据`); continue }
+    if (!latest.ok) { blockers.push(`${CHECK_LABELS[kind]}未通过：${latest.command}`); continue }
+    if (kind === 'mutation' && (latest.mutationScore === undefined || latest.mutationScore < policy.mutationThreshold)) {
+      blockers.push(`变异分数 ${latest.mutationScore ?? '未知'}% 低于 ${policy.mutationThreshold}%`)
+    }
+  }
+  return blockers
+}
+
+/** Gate-specific blockers, shared by the gate state machine and the approve endpoint. */
+export function gateBlockers(project: Project, gateId: ProjectGate['id']): string[] {
+  const policy = project.verification?.policy
+  if (!policy?.enforced) return []
+  if (gateId === 'code-review') return reviewBlockers(project)
+  if (gateId === 'qa') return checkBlockers(project, false)
+  if (gateId === 'release') {
+    const blockers = [...reviewBlockers(project), ...checkBlockers(project, true)]
+    const securityGate = project.gates.find(gate => gate.id === 'security')
+    if (project.risk === 'high' && securityGate && securityGate.status !== 'passed')
+      blockers.push('高风险项目的安全门尚未通过')
+    const accepted = project.verification?.riskAcceptance
+    const acceptedActors = new Set(accepted?.approvals?.map(item => item.actor) ?? (accepted ? [accepted.actor] : []))
+    if (policy.requireHumanSignoff && project.risk === 'high' && acceptedActors.size < 2
+      && (project.requiredApprovals ?? 1) < 2) blockers.push('高风险发布需要两位不同的人签字，或两位不同的人分别记录风险接受')
+    return blockers
+  }
+  return []
+}
+
+export function verificationBlockers(project: Project): string[] {
+  return [...reviewBlockers(project), ...checkBlockers(project, true)]
+}
+
+/** Compact lines for the panel and events; no model verdict is presented as a passed gate. */
+export function verificationSummary(project: Project): string {
+  const state = project.verification
+  if (!state) return '未启用强验证'
+  const mode = effectiveVerificationMode(project) === 'multi-model' ? '多模型' : '单模型'
+  const checks = state.checks.length ? state.checks.map(item => `${CHECK_LABELS[item.kind]}${item.ok ? '✓' : '×'}`).join(' ')
+    : '无工具证据'
+  const reviews = state.reviews.length ? state.reviews.map(item => `第${item.pass}遍${item.status === 'passed' ? '✓' : '×'}`).join(' ')
+    : '无盲审'
+  return `${mode} · ${checks} · ${reviews}`
+}

@@ -1,0 +1,304 @@
+/**
+ * Digital employees (Wakers) and groups of them: stored profiles, the fallback binding for new tickets, routing by
+ * match keywords, and the role instructions appended to a ticket's assignment.
+ */
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import type { ExecutorBinding, Ticket } from '../core/index.ts'
+import type { RoleModel } from '../policy.ts'
+import { KV } from '../kv.ts'
+import type { Store } from './store.ts'
+import type { RolePermissions, RoleProfile } from './projects.ts'
+
+/** A bad Waker or group request that the management API reports with its own status. */
+export class WakerError extends Error {
+  constructor(readonly status: 400 | 404 | 409, message: string) { super(message) }
+}
+const Name = z.string().trim().min(1).max(40)
+const Text = (max: number) => z.string().trim().max(max).default('')
+const Path = z.string().trim().max(260).refine(value => value === '' || value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
+  || value.startsWith('\\\\'), 'An absolute path, or empty to use the ticket workspace').default('')
+const Keywords = z.array(z.string().trim().min(1).max(48)).max(12).default([])
+/** A digital employee profile: the role, standing instructions, skills, notes and workspace it executes tickets under. */
+export interface Waker {
+  id: string
+  name: string
+  role: string
+  brief: string
+  instruction: string
+  directory: string
+  skills: string[]
+  /** Global tools this employee may use; empty means the executor's full work-tool set. */
+  tools: string[]
+  memory: string
+  /** Optional per-employee model; empty inherits the global executor model. */
+  model?: RoleModel
+  /** Versioned role envelope: permissions, gate skills, knowledge, memory, eval ids and tool scope. */
+  roleProfile?: RoleProfile
+  match: string[]
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+/** A long-lived team of Wakers with one Lead; members share the ticket workspace and coordinate through Agent Teams. */
+export interface WakerGroup {
+  id: string
+  name: string
+  brief: string
+  leaderId: string
+  memberIds: string[]
+  instruction: string
+  directory: string
+  match: string[]
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+const RolePermissionsSchema = z.object({
+  write: z.boolean(), shell: z.boolean(), network: z.boolean(), deploy: z.boolean(), merge: z.boolean(),
+  allowPaths: z.array(z.string().trim().min(1).max(160)).max(64).default([]),
+  allowCommands: z.array(z.string().trim().min(1).max(64)).max(48).default([]),
+  allowDomains: z.array(z.string().trim().min(1).max(160)).max(64).default([]),
+}).strict()
+/** A complete role profile persisted with the employee, so its powers can be audited without re-deriving them. */
+const RoleProfileSchema = z.object({
+  version: z.string().trim().min(1).max(40),
+  instructions: z.string().max(6000),
+  tools: z.array(z.string().trim().min(1).max(64)).max(40),
+  knowledge: z.array(z.string().trim().min(1).max(80)).max(20),
+  memory: z.string().max(4000),
+  permissions: RolePermissionsSchema,
+  gateSkills: z.array(z.string().trim().min(1).max(80)).max(12),
+  evals: z.array(z.string().trim().min(1).max(80)).max(20),
+}).strict()
+export const WakerDraftSchema = z.object({
+  name: Name,
+  role: Name,
+  brief: Text(160),
+  instruction: Text(4000),
+  directory: Path,
+  skills: z.array(z.string().trim().min(1).max(80)).max(24).default([]),
+  tools: z.array(z.string().trim().min(1).max(64)).max(32).default([]),
+  memory: Text(4000),
+  roleProfile: RoleProfileSchema.optional(),
+  model: z.object({ provider: z.string().trim().min(1), model: z.string().trim().min(1), reasoningEffort: z.string().trim().min(1).optional() }).strict().optional(),
+  match: Keywords,
+  enabled: z.boolean().default(true),
+}).strict()
+export const GroupDraftSchema = z.object({
+  name: Name,
+  brief: Text(160),
+  leaderId: z.string().trim().min(1),
+  memberIds: z.array(z.string().trim().min(1)).min(2).max(12),
+  instruction: Text(4000),
+  directory: Path,
+  match: Keywords,
+  enabled: z.boolean().default(true),
+}).strict()
+export type WakerDraft = z.infer<typeof WakerDraftSchema>
+export type GroupDraft = z.infer<typeof GroupDraftSchema>
+
+/** A stored profile resolved with its member Wakers, which is what execution and the board use. */
+export interface Profile {
+  kind: 'waker' | 'group'
+  id: string
+  name: string
+  role: string
+  brief: string
+  instruction: string
+  directory: string
+  skills: string[]
+  tools: string[]
+  memory: string
+  /** Optional per-employee model inherited by its tickets. */
+  model?: RoleModel
+  /** The role's versioned operating envelope, including permissions and gate skills. */
+  roleProfile?: RoleProfile
+  match: string[]
+  enabled: boolean
+  /** Group members in order; the first is the Lead. Empty for a single Waker. */
+  members: Waker[]
+}
+const isWaker = (value: unknown): value is Waker => !!value && typeof value === 'object' && 'name' in value && 'role' in value
+const isGroup = (value: unknown): value is WakerGroup => !!value && typeof value === 'object' && 'leaderId' in value && 'memberIds' in value
+
+/** A model-facing teammate name for a Waker: lower-kebab-case, stable across tickets, at most 64 characters. */
+export const teammateName = (waker: Pick<Waker, 'id'>): string => `w-${waker.id.replace(/^w-/, '').slice(0, 12)}`
+const cleanText = (value: string): string => value.replace(/\s+/g, ' ').trim()
+const now = (): string => new Date().toISOString()
+
+/** All stored Wakers, newest first. */
+export function listWakers(store: Pick<Store, 'keys' | 'get'>): Waker[] {
+  return store.keys(KV.workers.waker.prefix).flatMap(key => {
+    const value = store.get<unknown>(key as never)
+    return isWaker(value) ? [value] : []
+  }).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+/** All stored groups, newest first. */
+export function listGroups(store: Pick<Store, 'keys' | 'get'>): WakerGroup[] {
+  return store.keys(KV.workers.group.prefix).flatMap(key => {
+    const value = store.get<unknown>(key as never)
+    return isGroup(value) ? [value] : []
+  }).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+/** Create or update a Waker; an omitted `id` creates one. */
+export function saveWaker(store: Store, draft: WakerDraft, id?: string): Waker {
+  const parsed = WakerDraftSchema.parse(draft)
+  const found = id === undefined ? undefined : store.get<unknown>(KV.workers.waker(id))
+  const existing = isWaker(found) ? found : undefined
+  if (id !== undefined && !existing) throw new WakerError(404, 'Waker not found')
+  const at = now()
+  const waker: Waker = { id: existing?.id ?? `w-${randomUUID().slice(0, 12)}`, ...parsed, name: cleanText(parsed.name),
+    role: cleanText(parsed.role), createdAt: existing?.createdAt ?? at, updatedAt: at }
+  if (listWakers(store).some(item => item.id !== waker.id && item.name.toLocaleLowerCase() === waker.name.toLocaleLowerCase())) {
+    throw new WakerError(409, `A Waker named ${waker.name} already exists`)
+  }
+  store.set(KV.workers.waker(waker.id), waker)
+  return waker
+}
+/** Delete a Waker, refusing while a group still uses it (a group with a missing member cannot execute). */
+export function deleteWaker(store: Store, id: string): void {
+  if (!isWaker(store.get<unknown>(KV.workers.waker(id)))) throw new WakerError(404, 'Waker not found')
+  const used = listGroups(store).filter(group => group.memberIds.includes(id) || group.leaderId === id)
+  if (used.length) throw new WakerError(409, `In use by group ${used.map(group => group.name).join(', ')}`)
+  store.delete(KV.workers.waker(id))
+  const fallback = fallbackBinding(store)
+  if (fallback?.kind === 'waker' && fallback.id === id) store.delete(KV.workers.fallback)
+}
+/** Create or update a group; members must be enabled Wakers and include the leader. */
+export function saveGroup(store: Store, draft: GroupDraft, id?: string): WakerGroup {
+  const parsed = GroupDraftSchema.parse(draft)
+  const found = id === undefined ? undefined : store.get<unknown>(KV.workers.group(id))
+  const existing = isGroup(found) ? found : undefined
+  if (id !== undefined && !existing) throw new WakerError(404, 'Group not found')
+  const all = listWakers(store)
+  const known = (wakerId: string) => all.find(item => item.id === wakerId && item.enabled)
+  if (!known(parsed.leaderId)) throw new WakerError(400, 'The group leader must be an enabled Waker')
+  const memberIds = [...new Set([parsed.leaderId, ...parsed.memberIds])]
+  for (const wakerId of memberIds) if (!known(wakerId)) throw new WakerError(400, 'Every group member must be an enabled Waker')
+  const at = now()
+  const group: WakerGroup = { id: existing?.id ?? `g-${randomUUID().slice(0, 12)}`, ...parsed, memberIds,
+    name: cleanText(parsed.name), createdAt: existing?.createdAt ?? at, updatedAt: at }
+  if (listGroups(store).some(item => item.id !== group.id && item.name.toLocaleLowerCase() === group.name.toLocaleLowerCase())) {
+    throw new WakerError(409, `A group named ${group.name} already exists`)
+  }
+  store.set(KV.workers.group(group.id), group)
+  return group
+}
+/** Delete a group; tickets already bound to it keep their recorded binding. */
+export function deleteGroup(store: Store, id: string): void {
+  if (!isGroup(store.get<unknown>(KV.workers.group(id)))) throw new WakerError(404, 'Group not found')
+  store.delete(KV.workers.group(id))
+  const fallback = fallbackBinding(store)
+  if (fallback?.kind === 'group' && fallback.id === id) store.delete(KV.workers.fallback)
+}
+/** Resolve a stored Waker or group to an executable profile, or undefined when it is disabled, deleted, or missing a member. */
+export function profileOf(store: Pick<Store, 'keys' | 'get'>, kind: 'waker' | 'group', id: string): Profile | undefined {
+  const all = listWakers(store)
+  if (kind === 'waker') {
+    const value = store.get<unknown>(KV.workers.waker(id))
+    if (!isWaker(value) || !value.enabled) return undefined
+    return { ...value, kind, tools: value.tools ?? [], members: [] }
+  }
+  const value = store.get<unknown>(KV.workers.group(id))
+  if (!isGroup(value) || !value.enabled) return undefined
+  const members = value.memberIds.flatMap(memberId => all.filter(item => item.id === memberId && item.enabled))
+    .map(item => ({ ...item, tools: item.tools ?? [] }))
+  if (members.length !== value.memberIds.length || !members.length) return undefined
+  const lead = members.find(item => item.id === value.leaderId) ?? members[0]!
+  const ordered = [lead, ...members.filter(item => item.id !== lead.id)]
+  // A group runs under its Lead, but the Lead may need any tool a member needs to delegate. Each teammate is
+  // narrowed to its own list when it is spawned, so the union lives only in the Lead's scope.
+  const tools = [...new Set(ordered.flatMap(item => item.tools ?? []))]
+  return { kind, id: value.id, name: value.name, role: lead.role, brief: value.brief, instruction: value.instruction,
+    directory: value.directory, skills: lead.skills, tools, memory: '', ...(lead.model ? { model: lead.model } : {}),
+    ...(lead.roleProfile ? { roleProfile: lead.roleProfile } : {}),
+    match: value.match, enabled: value.enabled, members: ordered }
+}
+/** Every executable profile, Wakers before groups, in listing order. */
+export function profiles(store: Pick<Store, 'keys' | 'get'>): Profile[] {
+  return [...listWakers(store).flatMap(item => profileOf(store, 'waker', item.id) ?? []),
+    ...listGroups(store).flatMap(item => profileOf(store, 'group', item.id) ?? [])]
+}
+/** The fallback profile new tickets use when no match keyword selects one. */
+export function fallbackBinding(store: Pick<Store, 'get'>): { kind: 'waker' | 'group'; id: string } | undefined {
+  const value = store.get<unknown>(KV.workers.fallback)
+  return !!value && typeof value === 'object' && 'kind' in value && 'id' in value
+    ? value as { kind: 'waker' | 'group'; id: string } : undefined
+}
+/** Set or clear the fallback executor for new tickets; the profile must be executable. */
+export function setFallback(store: Pick<Store, 'get' | 'set' | 'delete' | 'keys'>, kind: 'waker' | 'group' | undefined, id?: string): void {
+  if (kind === undefined) { store.delete(KV.workers.fallback); return }
+  if (!id) throw new WakerError(400, 'An id is required for a fallback executor')
+  if (!profileOf(store, kind, id)) throw new WakerError(400, 'The fallback must be an enabled Waker or group')
+  store.set(KV.workers.fallback, { kind, id })
+}
+/** The model-facing binding recorded on a ticket for a profile. */
+export function bindingOf(profile: Profile): ExecutorBinding {
+  return { kind: profile.kind, id: profile.id, name: profile.name, role: profile.role,
+    ...profile.kind === 'group' ? { members: profile.members.map(item => ({ id: item.id, name: item.name, role: item.role })) } : {} }
+}
+/**
+ * Pick the profile for a ticket: a match keyword found in its title or request text wins, the longest keyword first; with no
+ * matched profile the configured fallback applies. Returns undefined when neither exists, keeping legacy execution.
+ */
+export function chooseProfile(store: Pick<Store, 'keys' | 'get'>, text: string): Profile | undefined {
+  const haystack = text.toLocaleLowerCase()
+  const scored = profiles(store).flatMap(profile => profile.match.flatMap(keyword => haystack.includes(keyword.toLocaleLowerCase())
+    ? [{ profile, score: keyword.length }] : [])).sort((a, b) => b.score - a.score)
+  const fallback = fallbackBinding(store)
+  return scored[0]?.profile ?? (fallback ? profileOf(store, fallback.kind, fallback.id) : undefined)
+}
+/**
+ * Role instructions appended to a ticket's assignment. A single Waker works the ticket itself; a group's ticket is worked by
+ * its Lead, which coordinates the other members through the official Agent Teams tools.
+ */
+export function profilePrompt(profile: Profile): string {
+  const roleProfile = profile.roleProfile
+  const scope = profile.kind === 'group' ? profile.members[0]?.tools ?? [] : profile.tools
+  const shared = [profile.instruction.trim() && `Standing instructions:\n${profile.instruction.trim()}`,
+    roleProfile && `Role profile v${roleProfile.version}. Permission envelope: write=${roleProfile.permissions.write ? 'yes' : 'no'}, shell=${roleProfile.permissions.shell ? 'yes' : 'no'}, network=${roleProfile.permissions.network ? 'yes' : 'no'}, deploy=${roleProfile.permissions.deploy ? 'yes' : 'no'}, merge=${roleProfile.permissions.merge ? 'yes' : 'no'}.`,
+    roleProfile?.gateSkills.length && `Hard gate: before write/edit, pwsh/bash or any network tool, actually load ${roleProfile.gateSkills.join(', ')} with the skill tool. The host denies mutating tools until one of these skills has loaded successfully.`,
+    roleProfile?.knowledge.length && `Knowledge to consult: ${roleProfile.knowledge.join(', ')}.`,
+    roleProfile?.evals.length && `Certification evals for this role: ${roleProfile.evals.join(', ')}.`,
+    profile.skills.length && `Skills this role must load before planning: ${profile.skills.join(', ')}. Call the skill tool for each one, use its workflow, and say which skills you actually loaded; never claim a skill you did not load.`,
+    scope.length && `${profile.kind === 'group' ? 'Lead tool scope' : 'Tool scope'}: ${scope.join(', ')}.`,
+    profile.kind === 'group' && 'Each teammate is narrowed by the host to its own tool scope; do not ask it to use a tool outside that scope.',
+    profile.memory.trim() && `Working notes:\n${profile.memory.trim()}`].filter(Boolean).join('\n')
+  if (profile.kind === 'waker') {
+    return ['Digital employee:', `You are "${profile.name}", the ${profile.role} executing this ticket.`,
+      profile.brief && `Remit: ${profile.brief}`, shared, 'Work only within this remit; report work outside it as dropped.']
+      .filter(Boolean).join('\n')
+  }
+  const members = profile.members.map(item => `- ${teammateName(item)} = ${item.name} (${item.role})${item.brief ? ` — ${item.brief}` : ''}`)
+  const lead = profile.members[0]!
+  return ['Digital employee group:', `You are the Lead of "${profile.name}", acting as ${lead.name} (${lead.role}).`,
+    profile.brief && `Group remit: ${profile.brief}`,
+    `The host pre-spawns this bench under these Agent Teams names, so each member\'s tool scope can be applied:\n${members.join('\n')}`,
+    'A spawned teammate is not yet a participant. Before creating tasks, decide this ticket\'s minimum roster: the Lead plus only',
+    'the roles whose trigger applies. Create team tasks and send work only to selected members; leave every other member on the bench',
+    'with no task and no message. Do not assign all members by default.',
+    'Use the official Agent Teams tools: spawn any listed teammate that is missing, then create shared tasks with team_task_create,'
+      + ' assign them with team_task_update, send the work with send_message, and wait_agent while they run. Split write scopes'
+      + ' before parallel edits; overlapping writes are not locked. You own the final result and must report it yourself.',
+    'Name the roster you selected, the members you left out, and a one-line reason for each in your final report.',
+    shared, 'Delegate only within each member\'s remit; a member\'s report is evidence, not the final answer.']
+    .filter(Boolean).join('\n')
+}
+/** Append a profile's role instructions to an assignment without losing its accepted text. */
+export const withProfile = (base: string, profile: Profile): string => base.trim()
+  ? `${base.trim()}\n\n--- Executor profile ---\n${profilePrompt(profile)}` : profilePrompt(profile)
+/** Count tickets by binding, over open tickets and recent ended tickets. */
+export function executorUse(tickets: Ticket[]): Map<string, { assigned: number; working: number }> {
+  const use = new Map<string, { assigned: number; working: number }>()
+  for (const ticket of tickets) {
+    const binding = ticket.execution?.waker
+    if (!binding) continue
+    const key = `${binding.kind}:${binding.id}`
+    const row = use.get(key) ?? { assigned: 0, working: 0 }
+    row.assigned++
+    if (!ticket.ended && ticket.assignments.at(-1)?.state === 'running') row.working++
+    use.set(key, row)
+  }
+  return use
+}
