@@ -521,7 +521,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/role-budget.spec.ts` | Per-role budget breach: token ceiling, wall-clock ceiling, token precedence, under-limit allowance, and zero as not configured |
 | `tests/role-profile.spec.ts` | Role profiles and supply chain: complete versioned profiles, profile rendering with permissions and hard gate, backfill without overwriting custom tools, gate denial before a normalized successful skill load, and manifest clean/review/blocked with SHA-256 |
 | `tests/memory-knowledge.spec.ts` | Memory layering and knowledge freshness: scope isolation, TTL pruning, semantic source requirement, secret-shaped text refusal, fresh/stale/expired retrieval, and audit events |
-| `tests/role-approval.spec.ts` | Role approval thresholds: standard/elevated/critical quorums and expiry, category escalation, unknown-role fallback, and command holds that request the configured number of approvers |
+| `tests/role-approval.spec.ts` | Role approval thresholds: one approver for all three tiers, tier-specific expiry, policy category mapping, unknown-role fallback, and distinct signers when a checkpoint asks for two |
 | `tests/role-policy.spec.ts` | Role path, command and domain policy: allow/deny paths, empty-list denial, chained commands, substitution and redirection refusal, destructive git/docker/kubectl/npm refusal, domain whitelist, and legacy compatibility |
 | `tests/review-context.spec.ts` | Review context collector: changed-file/import/mentioner priority, size and file caps, skipped dependency/generated/lock paths, and path-escape refusal |
 | `tests/github-pr.spec.ts` | GitHub pull requests: URL parsing, `gh pr view` JSON, and CheckRun and StatusContext rollup normalization |

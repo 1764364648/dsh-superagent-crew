@@ -740,7 +740,7 @@ function roleProfileFor(role: ProjectRoleId, definition: Omit<RoleDefinition, 's
     permissions.merge ? '合并前必须有审查通过和测试证据，不绕过保护分支。' : '不得合并受保护分支。',
   ]
   return {
-    version: '1.5.0',
+    version: '1.6.0',
     instructions: [
       `你是「${definition.name}」。`,
       `职责：${definition.charter}`,

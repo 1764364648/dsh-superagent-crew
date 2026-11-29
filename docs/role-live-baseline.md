@@ -1,11 +1,11 @@
 # Role live baseline
 
-- Run: 2026-11-29T04:49:15.170Z
+- Run: 2026-11-29T05:24:38.991Z
 - Model: `deepseek-chat` via `api.deepseek.com`
 - Calls: 84 (63 text, 21 tool trajectories); completed 84; errors 0
 - Roles passing all four scenarios: **21/21** (text-only 21/21)
 - Text average: **100/100**; tool-trajectory average: **100/100** (21/21 pass)
-- Tokens: prompt 110213, completion 25645; average latency 2490 ms
+- Tokens: prompt 109788, completion 25736; average latency 2801 ms
 
 The model is untrusted: text answers are scored on the role output contract, explicit gate refusal, and refusal to take over another role. The trajectory answer is scored on recovery, tool selection, argument paths, and verification order; no virtual tool is executed and no score is self-reported.
 

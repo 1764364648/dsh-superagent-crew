@@ -5,8 +5,8 @@
 ## 结论
 
 - 21 个岗位都有版本化的 `RoleProfile`：指令、工具范围、知识范围与真实来源、记忆分层、岗位预算、权限矩阵、门禁技能和 3 个评测任务 ID。
-- `RoleProfile` 已升级到 `1.5.0`：每个档案由岗位契约生成，强制写清职责、不承担、工具边界、完成定义、交接对象、停止/升级条件和五项输出契约，不再只是一句职责加门禁技能。
-- `1.5.0` 同时加入岗位级 `allowPaths`、`allowCommands`、`allowDomains` 三张白名单、`memoryScopes` 三层记忆窗口、`knowledgeSources` 真实文件+标题、`approval` 审批档位、以及 `budget` 单工单 token/分钟/成本上限：写文件按路径拦截，shell 按程序白名单和危险子命令拦截，`web_fetch` 按域名拦截。空数组是明确拒绝，不是“没配置”。
+- `RoleProfile` 已升级到 `1.6.0`：每个档案由岗位契约生成，强制写清职责、不承担、工具边界、完成定义、交接对象、停止/升级条件和五项输出契约，不再只是一句职责加门禁技能。
+- `1.6.0` 同时加入岗位级 `allowPaths`、`allowCommands`、`allowDomains` 三张白名单、`memoryScopes` 三层记忆窗口、`knowledgeSources` 真实文件+标题、`approval` 审批档位、以及 `budget` 单工单 token/分钟/成本上限：写文件按路径拦截，shell 按程序白名单和危险子命令拦截，`web_fetch` 按域名拦截。空数组是明确拒绝，不是“没配置”。
 - 白名单在 `tools.guard` 的工具入参层执行，早于命令真正运行；`git push`、`gh pr create/merge`、`rm -rf`、`docker prune`、`kubectl delete`、`npm publish` 等动作即使程序在白名单里也会被拒绝。
 - 三个自写证据包已升级到 `1.2.0`：补齐官方 frontmatter 字段、`Use when / Do not use` 路由描述、Gotchas、固定输出契约和失败复跑回路，并从公开高使用量包合并了可迁移方法；21 岗位基线仍为 21/21。
 - 21 个岗位的静态覆盖基线为 **21/21 通过，平均 100/100**。这证明“档案、技能、证据词、工具权限覆盖了任务”，不证明模型实际产出质量。
@@ -14,8 +14,8 @@
 - 运行时已加硬门禁：worker 未通过 `skill` 工具真实加载门禁技能前，`write`、`edit`、`bash`、`pwsh`、`job_kill`、`web_search`、`web_fetch` 会被拒绝。判断依据是工具结果，不是模型说“我已加载”。
 - 记忆已从“档案声明”变成运行时强制：`orchestrator_memory` 按岗位+工单隔离 working/episodic/semantic，TTL 到期清理，越层读写拒绝，semantic 必须带知识来源，密钥形态文本拒绝，所有读写/清理写审计。
 - 知识已从“静态标签”变成可检索索引：`orchestrator_knowledge` 按文件 mtime 分 fresh/stale/expired，expired 不返回，stale 带警告并扣分，检索结果带 `path#section`、snippet 和 age。
-- 审批已从“统一门”变成岗位级阈值：standard 1 人/120 分，elevated 2 人/60 分（destructive/system/rewrite-history/publish/release），critical 2 人/30 分（全部敏感类别）；新建审批记录 quorum 与截止时间，超时默认拒绝。
-- 8 个现有 LogLens 员工在服务重启后全部迁移到 `roleProfile v1.5.0`，门禁技能、角色工具范围、三张白名单、记忆分层、知识源和岗位预算均已写入，已直接核对 SQLite 持久化记录。
+- 审批已从“统一门”变成岗位级窗口：所有岗位都是 1 人审批，standard 120 分、elevated 60 分、critical 30 分；不再用 2 人 quorum 冒充双人复核，因为治理页没有账号绑定，第二个自报名字不构成独立证明。新建审批记录截止时间，超时默认拒绝。
+- 8 个现有 LogLens 员工在服务重启后全部迁移到 `roleProfile v1.6.0`，门禁技能、角色工具范围、三张白名单、记忆分层、知识源和岗位预算均已写入，已直接核对 SQLite 持久化记录。
 
 ## 三个自写证据包
 
@@ -131,18 +131,18 @@
 - `src/app/role-budget.ts`：岗位预算越界判定；token 和分钟上限、0 表示未配置、token 优先保证一次越界只产生一个审计事件。执行器在 `usage` 回调按工单归属岗位强制停。
 - `scripts/role-eval.ts`：可复跑静态基线，写 `docs/role-baseline.json` 和 `docs/role-baseline.md`。
 - `scripts/role-live-eval.ts`：可复跑 live 基线，调用真实模型，写 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`；未配置密钥时写 `not-run`，不伪造结果。
-- `tests/role-profile.spec.ts`：岗位档案完整性、知识源真实路径与标题、提示渲染（含职责/不承担/完成定义/输出契约/记忆/预算）、1.5.0 回填、三张白名单字段、门禁、manifest 共 6 条测试。
+- `tests/role-profile.spec.ts`：岗位档案完整性、知识源真实路径与标题、提示渲染（含职责/不承担/完成定义/输出契约/记忆/预算）、1.6.0 回填、三张白名单字段、门禁、manifest 共 6 条测试。
 - `tests/role-live.spec.ts`：三场景构造、完整契约与拒绝绕过得 100、越权代做被拒、虚假副作用失败、岗位名变体识别、逐轮轨迹恢复与岗位化工具序列，共 8 条测试。
 - `tests/memory-knowledge.spec.ts`：分层隔离、TTL 清理、semantic 来源、密钥拒绝、fresh/stale/expired 检索和审计，共 10 条测试。
-- `tests/role-approval.spec.ts`：三档 quorum、敏感类别升级、未知角色回退、命令 hold 的 quorum 与截止时间，共 5 条测试。
+- `tests/role-approval.spec.ts`：三档截止时间、所有岗位 1 人放行、未知角色回退、policy hold 的类别映射、检查点双签去重，共 7 条测试。
 - `tests/role-policy.spec.ts`：路径允许/拒绝、空数组拒绝、命令白名单与链式命令、命令替换/重定向拒绝、危险 git/docker/kubectl/npm 拒绝、域名白名单、旧档案兼容，共 6 条测试。
 - `tests/role-budget.spec.ts`：token 上限、分钟上限、两者同时越界时 token 优先、未越界放行、0 表示未配置，共 5 条测试。
 
 ## 验收结果
 
-- `pnpm check`：`typecheck` 通过；80 个测试文件、1264 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
+- `pnpm check`：`typecheck` 通过；80 个测试文件、1266 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
 - `tests/role-profile.spec.ts`、`tests/role-policy.spec.ts`、`tests/role-budget.spec.ts`、`tests/role-live.spec.ts`、`tests/memory-knowledge.spec.ts`、`tests/role-approval.spec.ts`、`tests/governance.spec.ts`、`tests/docs.spec.ts`、`tests/projects.spec.ts`、`tests/wakers.spec.ts`：全部通过。
-- 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.5.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`create-prd`，工具数 13–22，三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入。
+- 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.6.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`create-prd`，工具数 13–22，三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入。
 - 角色级 live eval：21 岗位 × 3 文本场景 + 21 条工具轨迹，共 **84 次真实模型调用**，84 次完成、0 次错误、**21/21 岗位全通过、文本 100/100、轨迹 100/100**；prompt 110,213 tokens，completion 25,645 tokens，平均延迟 2,490 ms。模型为 `deepseek-chat`，单次运行，不是多次挑最好。产物在 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`，schema `dsh.role-live.v2`。
 - 服务 `http://127.0.0.1:3808` 已就绪。
 
@@ -160,8 +160,8 @@ node --experimental-transform-types 'D:\dsh-superagent\repo\scripts\role-eval.ts
 
 | 维度 | 本系统当前状态 | 公开方案共同做法 | 判断 |
 | --- | --- | --- | --- |
-| 角色指令 | 1.5.0 每个档案有职责、不承担、工具边界、完成定义、交接、停止/升级、五项输出契约 | 把角色说明当配置代码，明确身份、范围、步骤和反模式 | 已对齐 |
-| 工具权限 | 五个布尔开关 + 岗位级路径/命令/域名三张白名单，在工具入参层拦截；worker Session 统一 `workspace-write`，由官方 OS 沙箱兜底；岗位级三档审批（1人120分 / 2人60分 / 2人30分）记录 quorum 与截止时间 | 路径、命令前缀、域名、allow/ask/deny 分级，sandbox 隔离 | 已对齐；Windows ACL 读未隔离、宿主需提权 |
+| 角色指令 | 1.6.0 每个档案有职责、不承担、工具边界、完成定义、交接、停止/升级、五项输出契约 | 把角色说明当配置代码，明确身份、范围、步骤和反模式 | 已对齐 |
+| 工具权限 | 五个布尔开关 + 岗位级路径/命令/域名三张白名单，在工具入参层拦截；worker Session 统一 `workspace-write`，由官方 OS 沙箱兜底；岗位级三档窗口（1人120分 / 1人60分 / 1人30分）记录截止时间 | 路径、命令前缀、域名、allow/ask/deny 分级，sandbox 隔离 | 已对齐；Windows ACL 读未隔离、宿主需提权 |
 | 门禁与审计 | 未真实加载门禁技能前拒绝写文件/改文件/执行命令；`GET governance/audit` 导出链式审计事件和完整性判决 | 多数只靠提示词或人工检查 | 强项；审计导出已产品化，真实 worker 回放仍缺 |
 | 记忆策略 | `MemoryService` 运行时隔离 working/episodic/semantic，TTL 到期清理，越层读写拒绝，semantic 必须带来源，密钥形态拒绝，每层 400 条上限 | 分 working/episodic/semantic，规定读写范围和过期 | 已对齐；治理页无记忆面板 |
 | 知识接地 | `KnowledgeIndex` 按 mtime 分 fresh/stale/expired，expired 排除、stale 警告扣分，检索返回 `path#section`、snippet、age；46 个标签仍绑定真实文件和标题 | 绑定可检索的知识源、引用和新鲜度 | 已对齐；新鲜度以 mtime 判定，无显式复核时间 |

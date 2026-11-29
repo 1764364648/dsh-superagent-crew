@@ -4,6 +4,20 @@ All notable changes are recorded here. Versions follow semantic versioning for t
 bundle; the role profile version is tracked separately because a role contract can change
 without changing the bundle's tool surface.
 
+## 0.3.1 — 2026-11-29
+
+### Changed
+
+- **One approver for every role** (`src/app/role-policy.ts`): the 2-person quorums on
+  elevated and critical roles are removed. The panel has no account binding, so a second
+  self-declared actor proves nothing; every sensitive command now needs one signature.
+  Tier differences remain in the deadline: standard 120 minutes, elevated 60, critical 30.
+- **RoleProfile** is `1.6.0`; stored `1.5.0` profiles are backfilled once at startup.
+- **Live baseline regenerated** under the one-approver prompts: 84 calls, 0 errors, 21/21 roles,
+  text 100 and tool trajectories 100.
+- The duplicate-signer guard remains for checkpoints that explicitly request two signatures,
+  such as the project high-risk release gate.
+
 ## 0.3.0 — 2026-11-29
 
 ### Added

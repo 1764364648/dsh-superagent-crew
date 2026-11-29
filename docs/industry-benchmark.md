@@ -19,8 +19,8 @@
 
 | 维度 | 行业做法 | 当前状态 | 缺口 | 验收证据 |
 | --- | --- | --- | --- | --- |
-| D1 角色契约 | 身份、范围、反模式、工具规则、完成定义、交接、升级路径都是配置 | `1.5.0` 已覆盖 21 岗位，由岗位契约生成；含五项输出契约、记忆分层、知识源、岗位预算和审批档位 | 交接仍是文本，不是 typed schema | 21 份档案快照 + 契约字段测试 |
-| D2 最小权限与沙箱 | 路径、命令前缀、域名、allow/ask/deny 分级，危险动作需审批，OS 进程沙箱 | 五个布尔开关 + 岗位级路径/命令/域名白名单；三档审批阈值（1人120分 / 2人60分 / 2人30分）按岗位与敏感类别生效，并记录 quorum 与截止时间；所有 worker Session 由 DSH 官方 `workspace-write` 预设接管，Windows ACL 下越界写入被拒 | Windows ACL 为 partial：读未隔离、硬链接可绕过、宿主需提权 | 越权用例全部被拒的集成测试 + 审批矩阵测试 + 沙箱探针（外写拒绝/内写成功），见 `docs/010-sandbox.md` |
+| D1 角色契约 | 身份、范围、反模式、工具规则、完成定义、交接、升级路径都是配置 | `1.6.0` 已覆盖 21 岗位，由岗位契约生成；含五项输出契约、记忆分层、知识源、岗位预算和审批档位 | 交接仍是文本，不是 typed schema | 21 份档案快照 + 契约字段测试 |
+| D2 最小权限与沙箱 | 路径、命令前缀、域名、allow/ask/deny 分级，危险动作需审批，OS 进程沙箱 | 五个布尔开关 + 岗位级路径/命令/域名白名单；三档审批窗口（1人120分 / 1人60分 / 1人30分），所有敏感类别都要 1 人签字并记录截止时间；所有 worker Session 由 DSH 官方 `workspace-write` 预设接管，Windows ACL 下越界写入被拒 | Windows ACL 为 partial：读未隔离、硬链接可绕过、宿主需提权 | 越权用例全部被拒的集成测试 + 审批矩阵测试 + 沙箱探针（外写拒绝/内写成功），见 `docs/010-sandbox.md` |
 | D3 门禁与审计 | 未满足前置条件不得执行；所有工具调用可追溯 | 未真实加载门禁技能前拒绝写文件/改文件/执行命令，按工具结果判定；`GET governance/audit` 导出链式事件+完整性判决 | 真实 worker 回放观察仍缺 | 真实 worker 回放的拒绝日志 + 审计导出测试 |
 | D4 记忆分层 | working / episodic / semantic 分层，规定读写、过期、脱敏 | `MemoryService` 在运行时按“岗位+工单”隔离；working 24h、episodic 30d、semantic 365d，超 TTL 自动清理；越层读写拒绝、semantic 必须带本岗位知识来源、密钥形态文本拒绝；每层 400 条上限；读写/清理写审计 | 治理页尚无记忆查看/清理面板 | 10 条记忆测试（分层、TTL、来源、密钥、审计） |
 | D5 知识接地 | 角色绑定可检索知识源，回答带引用和新鲜度 | `KnowledgeIndex` 按文件 mtime 与 `freshnessDays` 分 fresh/stale/expired；expired 永久排除，stale 返回 warning 并扣分；检索返回 `path#section`、snippet、age；每次检索写审计；`orchestrator_knowledge` 已接入 worker 工具 | 新鲜度以 mtime 判定，没有显式 `lastVerifiedAt`；部分旧文档会显示 stale | 46 个知识标签 + 过期/检索测试 + 真实 live 轨迹中的知识工具 |
@@ -32,7 +32,7 @@
 
 P0（开源前必须完成）
 
-1. D2 最小权限：路径、命令、域名三张岗位白名单在 `tools.guard` 拦截；进程层使用 DSH 官方 `workspace-write`，Windows ACL 探针证明越界写入被拒；岗位级三档审批、quorum、截止时间和命令 hold 已落地。
+1. D2 最小权限：路径、命令、域名三张岗位白名单在 `tools.guard` 拦截；进程层使用 DSH 官方 `workspace-write`，Windows ACL 探针证明越界写入被拒；岗位级三档窗口、单签审批和命令 hold 已落地。
 2. D4 记忆分层：`MemoryService` 在运行时强制读写层、TTL、semantic 来源与密钥拒绝，并写审计；`orchestrator_memory` 已接入 worker。
 3. D5 知识接地：`KnowledgeIndex` 自动过期、排除 expired、给 stale 警告并检索，`orchestrator_knowledge` 已接入 worker；46 个知识标签仍绑定真实文件和标题。
 4. D8 开源工程化：README、LICENSE、CONTRIBUTING、CODE_OF_CONDUCT、SECURITY、CHANGELOG、CI、Dependabot、SBOM、许可证和密钥扫描已就位；待公开远程后跑第一轮 CI 和 gitleaks 历史扫描。

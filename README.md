@@ -19,7 +19,7 @@ DAG runs with independent review and QA branches.
 - **21 role profiles** in `src/app/projects.ts`, each with responsibilities, non-goals,
   tool boundaries, definition of done, handoff, stop/escalation rules, five output
   contracts, layered memory scopes, grounded knowledge sources, an approval tier and a
-  per-ticket budget. Version `1.5.0`.
+  per-ticket budget. Version `1.6.0`.
 - **Layered memory at runtime** in `src/app/memory.ts`: working/episodic/semantic scopes
   per role and ticket, TTL pruning, read/write enforcement, a required source for
   semantic entries, secret-shaped text refused, and read/write/prune audits.
@@ -42,10 +42,10 @@ DAG runs with independent review and QA branches.
   [docs/role-live-baseline.md](docs/role-live-baseline.md) and
   [docs/role-live-baseline.json](docs/role-live-baseline.json). A missing key produces
   `not-run`, never a fabricated pass.
-- **Role-specific approval thresholds** in `src/app/role-policy.ts`: standard (1 approver,
-  120 min), elevated (2 approvers, 60 min for destructive/system/history/publish/release)
-  and critical (2 approvers, 30 min for every sensitive category); command holds record
-  the required quorum and expiry.
+- **Role-specific approval thresholds** in `src/app/role-policy.ts`: every role uses one
+  approver, because the panel has no account binding and a second self-declared name
+  proves nothing; roles differ only in the deadline — standard 120 min, elevated 60 min
+  and critical 30 min. Command holds record the expiry and the single signature.
 - **Chained audit export** at `GET governance/audit`: ordered events plus a verification
   verdict computed over the same read.
 - **Skill supply-chain manifest** in `src/app/role-skills.ts`: clean/review/blocked scan,

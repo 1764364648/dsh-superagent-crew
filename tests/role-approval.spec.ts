@@ -1,4 +1,4 @@
-/** Per-role approval thresholds: quorum, deadline, and the bound Waker's role decide the gate, not the prompt. */
+/** Per-role approval thresholds: one approver for every role, with a tier-specific deadline. */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,16 +29,17 @@ const ticket = (id: string, role: string): Ticket => ({
 })
 
 describe('role approval thresholds', () => {
-  it('holds a release tag for two approvers under a critical role', () => {
+  it('lets one approver release a critical role without a second signature', () => {
     store.tickets.save(ticket('rel', '发布工程师'))
     const refusal = governance.commandGate('rel', 'pwsh', { command: 'git tag v1.0' })
-    expect(refusal).toContain('2 approver(s)')
+    expect(refusal).toContain('1 approver(s)')
     const pending = governance.approvals().find(item => item.ticket === 'rel' && item.state === 'pending')!
-    expect(pending).toMatchObject({ category: 'tag', requiredApprovals: 2 })
+    expect(pending).toMatchObject({ category: 'tag', requiredApprovals: 1 })
     expect(pending.expiresAt).toBeTruthy()
+    const minutes = (Date.parse(pending.expiresAt!) - Date.now()) / 60_000
+    expect(minutes).toBeGreaterThan(25)
+    expect(minutes).toBeLessThan(35)
     governance.decideApproval(pending.id, 'approved', 'alice')
-    expect(governance.commandGate('rel', 'pwsh', { command: 'git tag v1.0' })).toContain('approval gate')
-    governance.decideApproval(pending.id, 'approved', 'bob')
     expect(governance.commandGate('rel', 'pwsh', { command: 'git tag v1.0' })).toBeUndefined()
   })
 
@@ -53,33 +54,40 @@ describe('role approval thresholds', () => {
     expect(governance.commandGate('doc', 'pwsh', { command: 'git tag v1.0' })).toBeUndefined()
   })
 
-  it('requires two approvers for a destructive command under an elevated role', () => {
+  it('requires one approver for a destructive command under an elevated role', () => {
     store.tickets.save(ticket('be', '后端工程师'))
     governance.commandGate('be', 'pwsh', { command: 'rm -rf build' })
-    expect(governance.approvals().find(item => item.ticket === 'be')?.requiredApprovals).toBe(2)
+    const pending = governance.approvals().find(item => item.ticket === 'be')!
+    expect(pending.requiredApprovals).toBe(1)
+    const minutes = (Date.parse(pending.expiresAt!) - Date.now()) / 60_000
+    expect(minutes).toBeGreaterThan(55)
+    expect(minutes).toBeLessThan(65)
   })
 
-  it('treats an unknown role on a real ticket as critical rather than lowering the bar', () => {
+  it('treats an unknown role on a real ticket as critical and keeps the short window', () => {
     store.tickets.save(ticket('unknown', '临时工'))
     governance.commandGate('unknown', 'pwsh', { command: 'git tag v1.0' })
-    expect(governance.approvals().find(item => item.ticket === 'unknown')).toMatchObject({ requiredApprovals: 2 })
+    const pending = governance.approvals().find(item => item.ticket === 'unknown')!
+    expect(pending).toMatchObject({ requiredApprovals: 1 })
+    const minutes = (Date.parse(pending.expiresAt!) - Date.now()) / 60_000
+    expect(minutes).toBeGreaterThan(25)
+    expect(minutes).toBeLessThan(35)
   })
 
-  it('does not let one operator fill a two-person quorum', () => {
-    store.tickets.save(ticket('dup', '发布工程师'))
-    governance.commandGate('dup', 'pwsh', { command: 'git tag v1.0' })
-    const pending = governance.approvals().find(item => item.ticket === 'dup')!
-    governance.decideApproval(pending.id, 'approved', 'alice')
-    expect(() => governance.decideApproval(pending.id, 'approved', 'ALICE')).toThrow(/distinct approvers/)
-    expect(governance.commandGate('dup', 'pwsh', { command: 'git tag v1.0' })).toContain('approval gate')
+  it('still refuses a duplicate signer when a checkpoint genuinely asks for two', () => {
+    const checkpoint = governance.requestCheckpoint({ ticket: 'dup', subject: 'merge', detail: 'two-person merge gate',
+      requiredApprovals: 2, minutes: 30 })
+    governance.decideApproval(checkpoint.id, 'approved', 'alice')
+    expect(() => governance.decideApproval(checkpoint.id, 'approved', 'ALICE')).toThrow(/distinct approvers/)
+    expect(governance.approvedCheckpoint('dup', 'merge')).toBeUndefined()
   })
 
-  it('applies the role threshold to a policy-held publish instead of keeping quorum one', () => {
+  it('applies the one-approver rule and the critical window to a policy-held publish', () => {
     store.tickets.save(ticket('pub', '发布工程师'))
     const refusal = governance.commandGate('pub', 'pwsh', { command: 'npm publish' })
-    expect(refusal).toContain('2 approver(s)')
+    expect(refusal).toContain('1 approver(s)')
     const pending = governance.approvals().find(item => item.ticket === 'pub')!
-    expect(pending).toMatchObject({ category: 'publish', requiredApprovals: 2 })
+    expect(pending).toMatchObject({ category: 'publish', requiredApprovals: 1 })
     const minutes = (Date.parse(pending.expiresAt!) - Date.now()) / 60_000
     expect(minutes).toBeGreaterThan(25)
     expect(minutes).toBeLessThan(35)

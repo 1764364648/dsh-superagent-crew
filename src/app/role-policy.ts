@@ -16,12 +16,13 @@ export interface RolePolicyFields {
 export type ApprovalCategory = 'tag' | 'release' | 'publish' | 'destructive' | 'system' | 'rewrite-history'
 
 /**
- * A role's approval threshold. Safety categories are never removed; roles differ in how many people must sign and how
- * long a signature lives. A release owner needs two people and thirty minutes; a document owner needs one and two hours.
+ * A role's approval threshold. Safety categories are never removed; every role uses one human approver, because the
+ * panel has no account binding and a second self-declared name proves nothing. Roles differ only in how long the
+ * approval window stays open: a release owner gets thirty minutes, a document owner two hours.
  */
 export interface RoleApprovalPolicy {
   tier: 'standard' | 'elevated' | 'critical'
-  /** Categories that need this role's elevated quorum; every other category uses quorum one. */
+  /** Legacy category list retained for stored 1.5.0 profiles; it no longer raises the signature count. */
   escalated: ApprovalCategory[]
   quorum: number
   expiresMinutes: number
@@ -31,9 +32,9 @@ export interface RoleApprovalPolicy {
 const STANDARD: RoleApprovalPolicy = { tier: 'standard', escalated: ['destructive', 'system', 'rewrite-history'],
   quorum: 1, expiresMinutes: 120, reason: 'standard role: one approver, two-hour window' }
 const ELEVATED: RoleApprovalPolicy = { tier: 'elevated', escalated: ['destructive', 'system', 'rewrite-history', 'publish', 'release'],
-  quorum: 2, expiresMinutes: 60, reason: 'elevated role: two approvers for state changes and releases, one for a tag' }
+  quorum: 1, expiresMinutes: 60, reason: 'elevated role: one approver, one-hour window' }
 const CRITICAL: RoleApprovalPolicy = { tier: 'critical', escalated: ['tag', 'release', 'publish', 'destructive', 'system', 'rewrite-history'],
-  quorum: 2, expiresMinutes: 30, reason: 'critical role: two approvers and thirty minutes for every sensitive action' }
+  quorum: 1, expiresMinutes: 30, reason: 'critical role: one approver, thirty-minute window' }
 
 /** Every role in the 21-seat library maps to one tier; unknown roles on a real ticket get the critical default. */
 const ROLE_TIERS: Record<string, RoleApprovalPolicy> = {
@@ -54,9 +55,9 @@ export function approvalPolicyFor(role: string | undefined, ticketExists: boolea
   return segment ? ROLE_TIERS[segment]! : CRITICAL
 }
 
-/** The quorum for one category under this role's threshold. */
-export function approvalQuorumFor(policy: RoleApprovalPolicy, category: string): number {
-  return policy.escalated.includes(category as ApprovalCategory) ? Math.max(1, policy.quorum) : 1
+/** The signature count for one category: one for every role and category; only the expiry window varies by tier. */
+export function approvalQuorumFor(policy: RoleApprovalPolicy, _category: string): number {
+  return Math.max(1, policy.quorum)
 }
 
 interface ProfileWithPolicy {
