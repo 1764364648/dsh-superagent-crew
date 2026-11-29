@@ -16,17 +16,17 @@ artifact in the repository; an unchecked item has none.
 | CI workflow | Added, **not run on a public remote** | `.github/workflows/ci.yml` |
 | Dependency update bot | Added, not active | `.github/dependabot.yml` |
 | SBOM | Generated locally; CI uploads it | `sbom.json` (not committed) |
-| License gate | Passed | `docs/licenses.md`; 289 components, 0 forbidden, 0 unknown |
-| Secret heuristic | Passed | `node scripts/check-secrets.mjs`, 290 files |
+| License gate | Passed | `docs/licenses.md`; 289 components, 277 allowed, 12 MPL-2.0, 0 forbidden, 0 unknown |
+| Secret heuristic | Passed | `node scripts/check-secrets.mjs`, 298 files |
 | gitleaks history scan | **Not run** | CI only |
-| Git repository initialized | **No** | `D:\dsh-superagent\repo` has no `.git` |
+| Git repository initialized | Done | `main`, root commit `6d06f52` |
 | Public remote configured | **No** | `git remote -v` empty |
 | Tag / GitHub release | **No** | — |
 | npm publish | **Deliberately disabled** | `"private": true`; this is a DSH bundle, not a library |
 
 ## Before the first public push
 
-1. Initialize git with the intended default branch and identity.
+1. Done: initialized `main` and created root commit `6d06f52` with 292 files.
 2. Confirm the license holder string in `LICENSE`. It currently says
    "DeepSeek Harness Team"; change it only if the rights holder is different.
 3. Add the public remote and push a **private** repository first.
