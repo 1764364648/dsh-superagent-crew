@@ -13,13 +13,13 @@ export const normalizeLoadedSkill = skillNameOf
  * The hard role gate. It reads the successful skill calls recorded by the worker's own `tools/post-execute` listener,
  * not what the model claims in text. A profile without a gate skill keeps the legacy profile-free behavior.
  */
-export function skillGateReason(profile: { roleProfile?: { gateSkills: string[]; flowSkills?: string[] } } | undefined, loaded: ReadonlySet<string>, tool: string | undefined): string | undefined {
+export function skillGateReason(profile: { roleProfile?: { gateSkills: string[]; flowSkills?: string[] } } | undefined, loaded: ReadonlySet<string>, tool: string | undefined, flowSkills?: string[]): string | undefined {
   if (!tool || !SKILL_GATED_TOOLS.has(tool)) return undefined
   const gates = profile?.roleProfile?.gateSkills ?? []
   if (gates.length && !gates.some(name => loaded.has(name))) {
     return `Role gate: load ${gates.join(' or ')} with the skill tool before using ${tool}; the host has not recorded a successful load for this worker.`
   }
-  const flows = profile?.roleProfile?.flowSkills ?? []
+  const flows = flowSkills ?? profile?.roleProfile?.flowSkills ?? []
   const missing = flows.filter(name => !loaded.has(name))
   if (missing.length) {
     return `Flow gate: load ${missing.join(', ')} with the skill tool before using ${tool}; every process-node skill is required, and the host has not recorded a successful load for this worker.`

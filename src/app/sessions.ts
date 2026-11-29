@@ -469,7 +469,7 @@ export class Sessions {
       const current = store.tickets.get(ticketId)
       if (!current || !liveTicket(current)) return 'Ticket ended; new work needs a new authorized ticket'
       const name = execution?.name
-      const gate = skillGateReason(profile, loaded, name)
+      const gate = skillGateReason(profile, loaded, name, current.execution?.flowSkills)
       if (gate) return gate
       const policy = rolePolicyReason(profile, name, execution?.arguments)
       const denied = policy ?? forbiddenCommand(name, execution?.arguments) ?? this.host.gate?.(ticketId, name, execution?.arguments)

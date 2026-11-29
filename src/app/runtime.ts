@@ -499,7 +499,7 @@ export class Runtime extends Service implements SourceHost {
       meta: { session: sessionId, chatTicket: true, workerPreset: settings.worker.preset,
         ...(profile ? { role: profile.id, roleName: profile.name } : {}),
         ...(staffing ? { projectId: staffing.projectId, projectItem: staffing.itemId,
-          projectStaffing: { kind: staffing.kind, id: staffing.id, name: staffing.name, role: staffing.role } } : {}) } }
+          projectStaffing: { kind: staffing.kind, id: staffing.id, name: staffing.name, role: staffing.role, itemId: staffing.itemId } } : {}) } }
     const received = this.engine.receive(trigger)
     if (received !== 'stored') return { triggerId: id, result: received === 'duplicate' ? 'duplicate' : 'filtered' }
     const short = title.trim().slice(0, 120)

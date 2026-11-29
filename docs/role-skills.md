@@ -55,6 +55,8 @@
 
 岗位 skill 回答“我是谁”，流程 skill 回答“这个节点必须按什么规程做”。这两层不能互相替代：21 个岗位原来只有岗位 skill，7 个流程节点没有独立规程。发布节点明确不挂 skill，保留“人签字 + 真实发布命令 + 回滚方案”；结束节点保留 `flow-closeout`，因为它有最终验证、清理和交接动作，不只是状态机改字。
 
+真正生效的流程 skill 不是按岗位固定写死，而是**按每张工单、每个流程节点动态解析**。派单时 `flowStageFor` 先看这张工单对应的项目任务 id（`pm-brief`、`tech-design`、`implement`、`review`、`qa`、`deploy`、`release` 等），再退回岗位语义；解析结果写进该工单的 `execution.flowNode` 和 `execution.flowSkills`，worker 的简报、运行时门禁和治理页都读这份结果，而不是读员工的静态档案。岗位档案里的 `flowSkills` 只作旧工单的兼容回退。这样同一个审查员接 `review` 工单会强制 `flow-review`，接 `implement` 工单会强制 `flow-execute`；发布工单显式解析为空数组，门禁放行但简报仍要求人签字、真实发布命令和回滚路径。
+
 | 节点 | 包 | 上游与被改造点 | 公开安装量 | 本项目的硬约束 |
 | --- | --- | --- | --- | --- |
 | 接单 | `flow-intake` | `mattpocock/skills` 的 `triage`，MIT | 366.3K | 固定 type/risk/outcome/acceptance/route；bugfix 必须有复现；高风险必须人审；缺信息转 `needs-info` |
@@ -152,11 +154,11 @@
 - `src/app/role-budget.ts`：岗位预算越界判定；token 和分钟上限、0 表示未配置、token 优先保证一次越界只产生一个审计事件。执行器在 `usage` 回调按工单归属岗位强制停。
 - `scripts/role-eval.ts`：可复跑静态基线，写 `docs/role-baseline.json` 和 `docs/role-baseline.md`。
 - `scripts/role-live-eval.ts`：可复跑 live 基线，调用真实模型，写 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`；未配置密钥时写 `not-run`，不伪造结果。
-- `src/app/flow-skills.ts`：六个流程节点技能（intake / dispatch / work / review / quality / done）、发布节点保留人签字、逐节点 manifest 认证，以及“每个流程技能都必须加载”的流程门禁。
-- `src/app/projects.ts`：`RoleProfile.flowSkills`、21 岗位到流程节点的映射、`1.7.0` 档案生成与回填。
-- `src/app/role-gate.ts`：角色门禁“任一加载即可”与流程门禁“每个都必须加载”串联；未加载时拒绝写文件、改文件和执行命令。
-- `tests/role-profile.spec.ts`：岗位档案完整性、知识源真实路径与标题、提示渲染（含职责/不承担/完成定义/输出契约/记忆/预算/流程门禁）、1.7.0 回填、三张白名单字段、角色门禁与流程门禁、manifest 共 7 条测试。
-- `tests/flow-skills.spec.ts`：六个流程包映射、发布节点留人、逐节点认证、缺失/带脚本包的可见状态、流程门禁，共 4 条测试。
+- `src/app/flow-skills.ts`：六个流程节点技能（intake / dispatch / work / review / quality / done）、发布节点保留人签字、逐节点 manifest 认证，以及 `flowStageFor` 按工单任务 id 动态选节点和“每个流程技能都必须加载”的门禁。
+- `src/app/projects.ts`：`RoleProfile.flowSkills`、21 岗位到流程节点的兼容回退映射、`1.7.0` 档案生成与回填。
+- `src/app/role-gate.ts`：角色门禁“任一加载即可”与动态流程门禁“每个都必须加载”串联；工单没有动态结果时才退回岗位档案；未加载时拒绝写文件、改文件和执行命令。
+- `tests/role-profile.spec.ts`：岗位档案完整性、知识源真实路径与标题、提示渲染（含职责/不承担/完成定义/输出契约/记忆/预算/流程门禁）、1.7.0 回填、三张白名单字段、角色门禁与动态流程门禁、工单按项目任务绑定节点、manifest 共 9 条测试。
+- `tests/flow-skills.spec.ts`：六个流程包映射、发布节点留人、逐节点认证、缺失/带脚本包的可见状态、按项目任务与岗位动态解析节点、流程门禁，共 7 条测试。
 - `tests/role-live.spec.ts`：三场景构造、完整契约与拒绝绕过得 100、越权代做被拒、虚假副作用失败、岗位名变体识别、逐轮轨迹恢复与岗位化工具序列，共 8 条测试。
 - `tests/memory-knowledge.spec.ts`：分层隔离、TTL 清理、semantic 来源、密钥拒绝、fresh/stale/expired 检索和审计，共 10 条测试。
 - `tests/role-approval.spec.ts`：三档截止时间、所有岗位 1 人放行、未知角色回退、policy hold 的类别映射、检查点双签去重、旧命令 hold 补截止并过期，共 8 条测试。
@@ -165,7 +167,7 @@
 
 ## 验收结果
 
-- `pnpm check`：`typecheck` 通过；81 个测试文件、1272 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
+- `pnpm check`：`typecheck` 通过；81 个测试文件、1277 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
 - `tests/role-profile.spec.ts`、`tests/role-policy.spec.ts`、`tests/role-budget.spec.ts`、`tests/role-live.spec.ts`、`tests/memory-knowledge.spec.ts`、`tests/role-approval.spec.ts`、`tests/governance.spec.ts`、`tests/docs.spec.ts`、`tests/projects.spec.ts`、`tests/wakers.spec.ts`：全部通过。
 - 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.7.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`create-prd`，流程技能分别为 `flow-intake`、`flow-staffing`、`flow-intake`、`flow-closeout`、`flow-quality`、`flow-review`、`flow-execute`、`flow-intake`，工具数 13–22，三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入。
 - 角色级 live eval：21 岗位 × 3 文本场景 + 21 条工具轨迹，共 **84 次真实模型调用**，84 次完成、0 次错误、**21/21 岗位全通过、文本 100/100、轨迹 100/100**；prompt 110,213 tokens，completion 25,645 tokens，平均延迟 2,490 ms。模型为 `deepseek-chat`，单次运行，不是多次挑最好。产物在 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`，schema `dsh.role-live.v2`。

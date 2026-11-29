@@ -6,7 +6,7 @@ import type { Store } from '../store.ts'
 import { listWakers } from '../wakers.ts'
 import { listProjects, type Project } from '../projects.ts'
 import type { AgentRecord, Approval, AuditEvent, ConfigSnapshot, EvalCase, EvalResult, FlowEvent, KillSwitch, KnowledgeEntry, MergeRecord, PolicyConfig, TokenUsage, TraceRecord } from '../governance.ts'
-import { flowSkillFor, flowSkillHealth, type FlowSkillHealth, type FlowSkillState } from '../flow-skills.ts'
+import { flowSkillFor, flowSkillHealth, type FlowNodeKey, type FlowSkillHealth, type FlowSkillState } from '../flow-skills.ts'
 
 export interface DoctorCheck { id: string; area: string; status: 'ok' | 'warn' | 'error'; title: string; detail: string; fix?: string }
 export interface DoctorReport { at: string; overall: 'ok' | 'warn' | 'error'; checks: DoctorCheck[] }
@@ -32,7 +32,9 @@ export interface AttemptTicket {
 }
 export interface FlowNode { key: string; label: string; status: 'done' | 'active' | 'pending' | 'blocked'; at?: string; detail?: string
   skill?: string; skillState?: FlowSkillState }
-export interface FlowView { ticketId: string; title: string; state: string; nodes: FlowNode[]; events: FlowEvent[] }
+export interface FlowView { ticketId: string; title: string; state: string; nodes: FlowNode[]; events: FlowEvent[]
+  /** What the ticket was actually dispatched to load, resolved from its project item or role. */
+  execution?: { node: FlowNodeKey; skills: string[] } }
 export interface CapabilityView { skills: { name: string; owners: string[] }[]; tools: { name: string; owners: string[] }[]
   knowledge: KnowledgeEntry[]; memory: { id: string; name: string; role: string; memory: string }[] }
 export interface EvalView extends EvalCase {
@@ -236,7 +238,10 @@ export function governanceView(input: {
     })
     const ended = !!ticket.ended
     const active = !ended && ticket.assignments.at(-1)?.state === 'running'
-    return { ticketId: ticket.id, title: ticket.title, state: ended ? 'ended' : active ? 'working' : 'queued', nodes, events }
+    const execution = ticket.execution?.flowNode
+      ? { node: ticket.execution.flowNode, skills: ticket.execution.flowSkills ?? [] } : undefined
+    return { ticketId: ticket.id, title: ticket.title, state: ended ? 'ended' : active ? 'working' : 'queued', nodes, events,
+      ...execution ? { execution } : {} }
   })
 
   const evals: EvalView[] = store.keys(KV.governance.eval).flatMap(key => store.get(key) ?? [])

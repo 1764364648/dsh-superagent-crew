@@ -329,6 +329,10 @@ export interface Execution {
   assignmentBase?: string
   /** The Waker or Group executing this ticket; absent for legacy tickets dispatched before executors existed. */
   waker?: ExecutorBinding
+  /** The process node this ticket actually serves, resolved from its project work item or role at dispatch time. */
+  flowNode?: 'intake' | 'dispatch' | 'work' | 'review' | 'quality' | 'release' | 'done'
+  /** Process-node skills for this ticket; empty on the human release stage, absent on legacy tickets. */
+  flowSkills?: string[]
 }
 
 /** Whether a ticket is open: it has not ended. */

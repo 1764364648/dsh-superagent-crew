@@ -9,6 +9,9 @@ import { PROJECT_ROLE_IDS, ROLE_LIBRARY, backfillRoleProfiles } from '../src/app
 import { listWakers, profileOf, profilePrompt, saveWaker } from '../src/app/wakers.ts'
 import { normalizeLoadedSkill, roleToolAllowed, skillGateReason } from '../src/app/role-gate.ts'
 import { roleSkillHealth, skillManifest } from '../src/app/role-skills.ts'
+import { DshExecutor } from '../src/executor/dsh.ts'
+import type { ExecutorHost } from '../src/executor/dsh.ts'
+import type { Ticket, Trigger } from '../src/core/index.ts'
 
 let directory: string
 let store: Store
@@ -122,10 +125,42 @@ it('denies mutating and command tools until a successful skill load is recorded,
   expect(skillGateReason(front, empty, 'bash')).toContain('frontend-design')
   expect(skillGateReason(front, new Set(['frontend-design']), 'edit')).toContain('flow-execute')
   expect(skillGateReason(front, new Set(['frontend-design', 'flow-execute']), 'edit')).toBeUndefined()
+  expect(skillGateReason(front, new Set(['frontend-design']), 'edit', ['flow-review'])).toContain('flow-review')
+  expect(skillGateReason(front, new Set(['frontend-design']), 'edit', [])).toBeUndefined()
   expect(skillGateReason(undefined, empty, 'bash')).toBeUndefined()
   expect(normalizeLoadedSkill('dsh-superagent-tdd')).toBe('tdd')
   expect(roleToolAllowed({ tools: ['read', 'grep'] }, 'write')).toBe(false)
   expect(roleToolAllowed({ tools: [] }, 'write')).toBe(true)
+})
+
+it('binds the ticket to the node of its project work item, ahead of the seat default', () => {
+  waker('审查员', ROLE_LIBRARY.reviewer.name)
+  const reviewer = listWakers(store).find(item => item.name === '审查员')!
+  const trigger = { id: 'tr-flow', source: 'chat', threads: [], actor: { source: 'chat', id: 'chat' }, human: true,
+    addressed: 'direct', at: '2026-10-28T00:00:00Z', text: '实现这个任务',
+    meta: { projectStaffing: { kind: 'waker', id: reviewer.id, name: reviewer.name, role: 'reviewer', itemId: 'implement' } } } as unknown as Trigger
+  store.triggers.save(trigger)
+  const ticket = { id: 'ticket-flow01', title: '实现这个任务', origin: { triggerId: 'tr-flow', triggerIds: [] },
+    mandate: { strength: 'explicit', policyVersion: 'v1', basis: { rules: [] }, actor: { source: 'chat', id: 'chat' }, scope: '' } } as unknown as Ticket
+  const host = { store, machine: { stateDir: join(directory, 'state') }, closing: () => false, paused: () => false,
+    effects: { handle: () => undefined, enqueue: () => undefined }, environment: () => [], sourceLink: async () => ({}), repliedTo: () => undefined } as unknown as ExecutorHost
+  const prepared = new DshExecutor(host).prepare(ticket,
+    { kind: 'accept', title: '实现这个任务', scope: '', reason: { code: 'explicitRouted' }, name: 'flow-test' } as never)
+  expect(prepared.execution?.flowNode).toBe('work')
+  expect(prepared.execution?.flowSkills).toEqual(['flow-execute'])
+})
+
+it('briefs the worker with its actual ticket node, not the role fallback', () => {
+  waker('前端员工', ROLE_LIBRARY.frontend.name)
+  const seat = listWakers(store).find(item => item.name === '前端员工')!
+  const profile = profileOf(store, 'waker', seat.id)!
+  const review = profilePrompt(profile, { node: 'review', skills: ['flow-review'], reason: 'independent review' })
+  expect(review).toContain('Flow stage')
+  expect(review).toContain('flow-review')
+  expect(review).not.toContain('Flow gate: also load every process-node skill')
+  const release = profilePrompt(profile, { node: 'release', skills: [], reason: 'human signature' })
+  expect(release).toContain('named human signature')
+  expect(release).not.toContain('Flow gate: also load every process-node skill')
 })
 
 it('certifies a skill with provenance, hash and scan, and blocks a missing or script-bearing pack', () => {

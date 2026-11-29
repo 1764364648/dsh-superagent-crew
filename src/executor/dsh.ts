@@ -19,6 +19,7 @@ import { WorktreeNameSchema } from '../app/assessment.ts'
 import { resultRelay } from '../app/notices.ts'
 import { bindingOf, chooseProfile, profileOf, teammateName, withProfile } from '../app/wakers.ts'
 import { withKnowledge } from '../app/governance.ts'
+import { flowStageFor } from '../app/flow-skills.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { cancelled, collectJob, killJobs, runningJobs, stopBackground, stopSubagents, until, untilQuiet } from './background.ts'
 
@@ -257,14 +258,18 @@ export class DshExecutor implements Executor {
     const staffing = sourceTrigger(this.host, ticket)?.meta.projectStaffing
     const forced = staffing && typeof staffing === 'object' && 'kind' in staffing && 'id' in staffing
       ? staffing as { kind: 'waker' | 'group'; id: string } : undefined
+    const staffed = staffing && typeof staffing === 'object' && 'role' in staffing
+      ? staffing as { itemId?: string; role?: string } : undefined
+    const projectItem = sourceTrigger(this.host, ticket)?.meta.projectItem
     const profile = forced
       ? profileOf(this.host.store, forced.kind, forced.id)
       : chooseProfile(this.host.store, request)
     if (forced && !profile) throw new Error(`Project staffing points to ${forced.kind} ${forced.id}, which is no longer enabled`)
+    const flow = flowStageFor({ itemId: staffed?.itemId ?? (typeof projectItem === 'string' ? projectItem : undefined), role: staffed?.role ?? profile?.role })
     const profileDirectory = profile && this.host.store.settings().executor.workspace !== 'shared' ? profile.directory : ''
-    const assignment = withKnowledge(profile ? withProfile(execution.assignment, profile) : execution.assignment, this.host.store, request)
+    const assignment = withKnowledge(profile ? withProfile(execution.assignment, profile, flow) : execution.assignment, this.host.store, request)
     return { ...ticket, execution: profile
-      ? { ...execution, assignmentBase: execution.assignment, waker: bindingOf(profile), assignment,
+      ? { ...execution, assignmentBase: execution.assignment, waker: bindingOf(profile), assignment, flowNode: flow.node, flowSkills: [...flow.skills],
         ...profileDirectory ? { directory: profileDirectory } : {} }
       : { ...execution, assignmentBase: execution.assignment, assignment } }
   }

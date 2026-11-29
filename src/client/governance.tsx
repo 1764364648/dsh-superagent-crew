@@ -1054,7 +1054,8 @@ function Flows({ data, open }: { data: GovernanceView; open: (id: string) => voi
     {data.flows.length === 0 ? <p className="dt-hint">{t('governance.noData')}</p> : data.flows.map(flow =>
       <div className="dt-gov-flow" key={flow.ticketId}>
         <header><button type="button" className="dt-gov-ticket-link" onClick={() => open(flow.ticketId)}>{flow.title}</button>
-          <span className="dt-gov-muted">{flow.state}</span></header>
+          <span className="dt-gov-muted">{flow.state}</span>
+          {flow.execution && <span className="dt-gov-muted">当前节点 {flow.execution.node} · {flow.execution.skills.join(', ') || '人签字'}</span>}</header>
         <div className="dt-gov-flow-track">{flow.nodes.map((node, index) => <Fragment key={node.key}>
           {index > 0 && <span className="dt-gov-flow-arrow">→</span>}
           <span className="dt-gov-node" data-state={node.status} data-skill-state={node.skillState}

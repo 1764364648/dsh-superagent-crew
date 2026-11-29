@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { FLOW_SKILL_NAMES, FLOW_SKILLS, flowSkillFor, flowSkillGate, flowSkillHealth } from '../src/app/flow-skills.ts'
+import { FLOW_SKILL_NAMES, FLOW_SKILLS, flowSkillFor, flowSkillGate, flowSkillGateForSkills, flowSkillHealth, flowStageFor } from '../src/app/flow-skills.ts'
 
 let home: string
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'flow-skills-')) })
@@ -48,4 +48,27 @@ it('gates a stage until the named package has actually loaded', () => {
   expect(flowSkillGate('work', new Set())).toContain('flow-execute')
   expect(flowSkillGate('work', new Set(['flow-execute']))).toBeUndefined()
   expect(flowSkillGate('review', new Set(['flow-review']))).toBeUndefined()
+})
+
+it('resolves a project ticket to the node of its own work item', () => {
+  expect(flowStageFor({ itemId: 'pm-brief' })).toMatchObject({ node: 'intake', skills: ['flow-intake'] })
+  expect(flowStageFor({ itemId: 'tech-design' })).toMatchObject({ node: 'dispatch', skills: ['flow-staffing'] })
+  expect(flowStageFor({ itemId: 'implement' })).toMatchObject({ node: 'work', skills: ['flow-execute'] })
+  expect(flowStageFor({ itemId: 'review-2' })).toMatchObject({ node: 'review', skills: ['flow-review'] })
+  expect(flowStageFor({ itemId: 'ui-e2e' })).toMatchObject({ node: 'quality', skills: ['flow-quality'] })
+  expect(flowStageFor({ itemId: 'release' })).toMatchObject({ node: 'release', skills: [] })
+  expect(flowStageFor({ itemId: 'deploy' })).toMatchObject({ node: 'release', skills: [] })
+})
+
+it('falls back to what an ad-hoc ticket role actually does', () => {
+  expect(flowStageFor({ role: 'reviewer' })).toMatchObject({ node: 'review', skills: ['flow-review'] })
+  expect(flowStageFor({ role: 'LogLens 质量与构建工程师（QA / Build）' })).toMatchObject({ node: 'quality', skills: ['flow-quality'] })
+  expect(flowStageFor({ role: 'LogLens 产品经理' })).toMatchObject({ node: 'intake', skills: ['flow-intake'] })
+  expect(flowStageFor({ role: 'implementer' })).toMatchObject({ node: 'work', skills: ['flow-execute'] })
+})
+
+it('requires every process skill named by a dynamic stage', () => {
+  expect(flowSkillGateForSkills(['flow-execute', 'flow-review'], new Set(['flow-execute']))).toContain('flow-review')
+  expect(flowSkillGateForSkills(['flow-execute', 'flow-review'], new Set(['flow-execute', 'flow-review']))).toBeUndefined()
+  expect(flowSkillGateForSkills([], new Set())).toBeUndefined()
 })

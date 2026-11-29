@@ -8,6 +8,7 @@ import type { ExecutorBinding, Ticket } from '../core/index.ts'
 import type { RoleModel } from '../policy.ts'
 import { KV } from '../kv.ts'
 import type { Store } from './store.ts'
+import { FLOW_SKILL_NAMES, type FlowStage } from './flow-skills.ts'
 import type { RolePermissions, RoleProfile } from './projects.ts'
 
 /** A bad Waker or group request that the management API reports with its own status. */
@@ -296,19 +297,25 @@ export function chooseProfile(store: Pick<Store, 'keys' | 'get'>, text: string):
  * Role instructions appended to a ticket's assignment. A single Waker works the ticket itself; a group's ticket is worked by
  * its Lead, which coordinates the other members through the official Agent Teams tools.
  */
-export function profilePrompt(profile: Profile): string {
+export function profilePrompt(profile: Profile, flow?: FlowStage): string {
   const roleProfile = profile.roleProfile
+  const skillNames = flow
+    ? [...new Set([...profile.skills.filter(name => !FLOW_SKILL_NAMES.includes(name)), ...flow.skills])]
+    : profile.skills
   const scope = profile.kind === 'group' ? profile.members[0]?.tools ?? [] : profile.tools
   const shared = [profile.instruction.trim() && `Standing instructions:\n${profile.instruction.trim()}`,
     roleProfile && `Role profile v${roleProfile.version}. Permission envelope: write=${roleProfile.permissions.write ? 'yes' : 'no'}, shell=${roleProfile.permissions.shell ? 'yes' : 'no'}, network=${roleProfile.permissions.network ? 'yes' : 'no'}, deploy=${roleProfile.permissions.deploy ? 'yes' : 'no'}, merge=${roleProfile.permissions.merge ? 'yes' : 'no'}.`,
     roleProfile?.gateSkills.length && `Hard gate: before write/edit, pwsh/bash or any network tool, actually load ${roleProfile.gateSkills.join(', ')} with the skill tool. The host denies mutating tools until one of these skills has loaded successfully.`,
-    roleProfile?.flowSkills?.length && `Flow gate: also load every process-node skill ${roleProfile.flowSkills.join(', ')}; unlike the role gate, these are all required, and the host denies the same tools until each one has loaded.`,
+    !flow && roleProfile?.flowSkills?.length && `Flow gate: also load every process-node skill ${roleProfile.flowSkills.join(', ')}; unlike the role gate, these are all required, and the host denies the same tools until each one has loaded.`,
+    flow && (flow.skills.length
+      ? `Flow stage: this ticket serves the ${flow.node} node (${flow.reason}). Load ${flow.skills.join(', ')} with the skill tool; the host denies mutating tools until it has recorded that load.`
+      : `Flow stage: this ticket serves the release node (${flow.reason}). Do not self-approve or run a release without a named human signature; prepare the evidence and wait for the release command and rollback path.`),
     roleProfile?.knowledge.length && `Knowledge to consult: ${roleProfile.knowledge.join(', ')}.`,
     roleProfile && `Grounded sources: ${Object.entries(roleProfile.knowledgeSources).map(([label, source]) => `${label} → ${source.path}#${source.section}`).join('; ')}. Cite the path when you use one; if a source cannot be opened, stop and report.`,
     roleProfile && `Memory scopes: working ${roleProfile.memoryScopes.working.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.working.write ? 'write' : 'no-write'} ${roleProfile.memoryScopes.working.ttlHours ?? 0}h; episodic ${roleProfile.memoryScopes.episodic.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.episodic.write ? 'write' : 'no-write'} ${roleProfile.memoryScopes.episodic.ttlDays ?? 0}d; semantic ${roleProfile.memoryScopes.semantic.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.semantic.write ? 'write' : 'no-write'}${roleProfile.memoryScopes.semantic.requiresSource ? ' with a cited source' : ''}. Never turn a temporary inference into long-term memory.`,
     roleProfile && `Ticket budget: ${roleProfile.budget.maxTokens} tokens, ${roleProfile.budget.maxMinutes} minutes, ¥${roleProfile.budget.maxCostCny}. Close out before the limit and hand over unfinished work.`,
     roleProfile?.evals.length && `Certification evals for this role: ${roleProfile.evals.join(', ')}.`,
-    profile.skills.length && `Skills this role must load before planning: ${profile.skills.join(', ')}. Call the skill tool for each one, use its workflow, and say which skills you actually loaded; never claim a skill you did not load.`,
+    skillNames.length && `Skills this role must load before planning: ${skillNames.join(', ')}. Call the skill tool for each one, use its workflow, and say which skills you actually loaded; never claim a skill you did not load.`,
     scope.length && `${profile.kind === 'group' ? 'Lead tool scope' : 'Tool scope'}: ${scope.join(', ')}.`,
     profile.kind === 'group' && 'Each teammate is narrowed by the host to its own tool scope; do not ask it to use a tool outside that scope.',
     profile.memory.trim() && `Working notes:\n${profile.memory.trim()}`].filter(Boolean).join('\n')
@@ -333,8 +340,8 @@ export function profilePrompt(profile: Profile): string {
     .filter(Boolean).join('\n')
 }
 /** Append a profile's role instructions to an assignment without losing its accepted text. */
-export const withProfile = (base: string, profile: Profile): string => base.trim()
-  ? `${base.trim()}\n\n--- Executor profile ---\n${profilePrompt(profile)}` : profilePrompt(profile)
+export const withProfile = (base: string, profile: Profile, flow?: FlowStage): string => base.trim()
+  ? `${base.trim()}\n\n--- Executor profile ---\n${profilePrompt(profile, flow)}` : profilePrompt(profile, flow)
 /** Count tickets by binding, over open tickets and recent ended tickets. */
 export function executorUse(tickets: Ticket[]): Map<string, { assigned: number; working: number }> {
   const use = new Map<string, { assigned: number; working: number }>()
