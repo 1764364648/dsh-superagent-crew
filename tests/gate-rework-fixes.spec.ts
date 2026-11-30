@@ -6,8 +6,9 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
-import { addProjectDefect, deferProjectDefect, getProject, markDefectsFixed, openDefects, planProject, requeueAfterFailedQuality,
-  saveProject, settleDefectsAfterQuality } from '../src/app/projects.ts'
+import { addProjectDefect, deferProjectDefect, ensureProjectWorkforce, finishProjectItem, getProject, markDefectsFixed, openDefects,
+  planProject, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality } from '../src/app/projects.ts'
+import type { Ticket, Trigger } from '../src/core/index.ts'
 import { projectMergeBlockers, verificationBlockers } from '../src/app/verification.ts'
 import { screenshotImageOk } from '../src/app/evidence.ts'
 
@@ -144,6 +145,62 @@ it('返工封顶后接受风险真的放行：解除 blocked 实现任务，项�
   expect(released.events.some(event => event.action === 'rework-unblocked-after-risk')).toBe(true)
 })
 
+it('多缺陷交接漏写会重开任务并计入轮次，连续三轮封顶', () => {
+  let project = planProject(store, { requirement: '修复发票金额边界并补测试', type: 'bugfix', risk: 'low' }, 'Admin')
+  saveProject(store, project)
+  addProjectDefect(project, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major', command: 'node invoice.test.mjs',
+    checkKind: 'unit', evidence: 'FAIL' })
+  addProjectDefect(project, { title: '盲审：负数金额未处理', severity: 'major', evidence: 'review f-2' })
+  const item0 = project.workItems.find(work => work.role === 'implementer')!
+  item0.ticketId = 'n3-0'
+  saveProject(store, project)
+  const handIn = 'D-1\n根因：边界用了 >\n回归用例：node invoice.test.mjs 断言 100 走新价'
+
+  for (const round of [1, 2, 3]) {
+    project = getProject(store, project.id)!
+    const item = project.workItems.find(work => work.role === 'implementer')!
+    item.status = 'active'
+    item.ticketId = `n3-${round}`
+    for (const defect of project.defects ?? []) defect.status = 'open'
+    saveProject(store, project)
+    const trigger = { id: `tr-n3-${round}`, at: '2026-11-30T00:00:00Z', threads: [],
+      meta: { projectId: project.id, projectItem: item.id } } as unknown as Trigger
+    store.triggers.save(trigger)
+    const ticket = { id: `n3-${round}`, origin: { triggerId: trigger.id },
+      ended: { outcome: 'completed', reason: handIn },
+      assignments: [{ report: { state: 'ready', summary: 'done' } }] } as unknown as Ticket
+    project = finishProjectItem(store, ticket)!
+    const next = project.workItems.find(work => work.role === 'implementer')!
+    expect(next.reworkRounds).toBe(round)
+    if (round < 3) {
+      expect(next.status).toBe('pending')
+      expect(project.events.filter(event => event.action === 'handin-incomplete')).toHaveLength(round)
+    } else {
+      expect(next.status).toBe('blocked')
+      expect(project.events.some(event => event.action === 'handin-escalated')).toBe(true)
+    }
+  }
+})
+
+it('停用座位按岗位复用，不新建同名员工；同名不同岗在写入前就报错', () => {
+  const at = '2026-11-30T00:00:00Z'
+  store.set(KV.workers.waker('w-disabled'), { id: 'w-disabled', name: '故障诊断工程师', role: '故障诊断工程师', brief: '',
+    instruction: '', directory: '', skills: [], tools: [], memory: '', match: ['故障诊断工程师'], enabled: false,
+    createdAt: at, updatedAt: at })
+  const created = ensureProjectWorkforce(store, ['debugger'])
+  // Reuse is not creation: the return only lists new seats, so it stays empty and the disabled seat is switched on.
+  expect(created).toEqual([])
+  expect((store.get(KV.workers.waker('w-disabled')) as { enabled?: boolean } | undefined)?.enabled).toBe(true)
+
+  // A same-name seat that occupies a different role must stop the fill before any new seat is written.
+  store.set(KV.workers.waker('w-conflict'), { id: 'w-conflict', name: '后端工程师', role: '产品经理', brief: '',
+    instruction: '', directory: '', skills: [], tools: [], memory: '', match: ['产品经理'], enabled: true,
+    createdAt: at, updatedAt: at })
+  const before = store.keys(KV.workers.waker).length
+  expect(() => ensureProjectWorkforce(store, ['backend'])).toThrow(/同名员工但岗位不同/)
+  expect(store.keys(KV.workers.waker).length).toBe(before)
+})
+
 it('红证重开清掉旧根因/回归，下一轮交接的新证据才能写进去', () => {
   const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)
@@ -166,14 +223,27 @@ it('红证重开清掉旧根因/回归，下一轮交接的新证据才能写进
   expect(reworked.regressionCase).toContain('100 走新价')
 })
 
-it('截图证据要能解出真实尺寸：只有文件头或文本改名都不算', () => {
+it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文本改名都不算', () => {
   const onePixelPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
   expect(screenshotImageOk('shot.png', onePixelPng)).toBeUndefined()
   expect(screenshotImageOk('shot.png', Buffer.from('%PDF-1.4 text!!!'))).toContain('PNG')
   // A PNG magic number followed by filler has no IHDR and must not pass.
   expect(screenshotImageOk('shot.png', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(9000, 7)]))).toContain('IHDR')
-  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  // A header plus an empty IDAT and IEND still has no pixel data; it must not pass as a screenshot.
+  const header = onePixelPng.subarray(0, 33)
+  const emptyIdat = Buffer.from([0, 0, 0, 0, 0x49, 0x44, 0x41, 0x54, 0, 0, 0, 0])
+  const iend = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0, 0, 0, 0])
+  expect(screenshotImageOk('shot.png', Buffer.concat([header, emptyIdat, iend, Buffer.alloc(9000)]))).toContain('IDAT')
+  // A real PNG with a 70 KB ancillary chunk before IDAT is a normal large screenshot; it must not be called truncated.
+  const textData = Buffer.from('k\0' + 'x'.repeat(69_990))
+  const text = Buffer.alloc(12 + textData.length)
+  text.writeUInt32BE(textData.length, 0); text.write('tEXt', 4); textData.copy(text, 8)
+  expect(screenshotImageOk('shot.png', Buffer.concat([header, text, onePixelPng.subarray(33)]))).toBeUndefined()
+  // A real JPEG carries a scan and EOI; a frame header alone is not a screenshot.
+  const realJpeg = Buffer.from('/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64')
+  expect(screenshotImageOk('shot.jpg', realJpeg)).toBeUndefined()
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01])
-  expect(screenshotImageOk('shot.jpg', jpeg)).toBeUndefined()
+  expect(screenshotImageOk('shot.jpg', fakeJpeg)).toContain('SOS')
   expect(screenshotImageOk('shot.jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))).toContain('SOF')
 })

@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-subprocess'
-import { copyFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { access, constants } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
@@ -681,16 +681,11 @@ export class Runtime extends Service implements SourceHost {
       const bytes = statSync(source, { throwIfNoEntry: false })?.size ?? 0
       if (bytes < 8_000) throw new Error(`"${image.path}" is ${bytes} bytes, which is not a real screenshot; capture the actual interface or device screen`)
       if (bytes > MAX_SCREENSHOT_BYTES) throw new Error(`"${image.path}" is ${bytes} bytes; screenshots above ${MAX_SCREENSHOT_BYTES} bytes are not accepted`)
-      // Size and extension are easy to fake: read enough bytes to decode the real image dimensions, not just a magic number.
-      const fd = openSync(source, 'r')
-      let head: Buffer = Buffer.alloc(0)
-      try {
-        const size = Math.min(bytes, 64 * 1024)
-        const buffer = Buffer.alloc(size)
-        readSync(fd, buffer, 0, size, 0)
-        head = buffer
-      } finally { closeSync(fd) }
-      const problem = screenshotImageOk(image.path, head)
+      // Size and extension are easy to fake: read the whole image, not just a header, and decode enough of it to prove
+      // the pixels/chunks are there. Reading only 64 KB used to reject a normal large screenshot as a truncated chunk.
+      const buffer = readFileSync(source)
+      if (buffer.length !== bytes) throw new Error(`"${image.path}" changed while it was being read; submit the screenshot again`)
+      const problem = screenshotImageOk(image.path, buffer)
       if (problem) throw new Error(`"${image.path}" 不是可用的截图：${problem}`)
       const target = join(dest, `${saved.length + 1}-${randomUUID().slice(0, 8)}-${basename(source).replace(/[^A-Za-z0-9_.-]/g, '_')}`)
       copyFileSync(source, target)
@@ -1372,6 +1367,9 @@ export class Runtime extends Service implements SourceHost {
           evidence: `${check.command}\n${check.output.slice(-1200)}` }))
         : checkBlockers(project, false).map(blocker => ({ title: blocker, severity: 'major' as const, evidence: blocker }))
       const requeued = requeueAfterFailedQuality(this.store, id, reason, actor, 3, failures)
+      // A red quality run invalidates the screenshots too: the next hand-in has to show the screen from this code,
+      // not the attempt that just failed. Clearing the record keeps old approval cards readable by file name.
+      this.governance.clearScreenshots(id, `质量检查失败，返工后旧截图作废：${reason.slice(0, 200)}`)
       this.governance.audit({ kind: 'system', actor, action: 'project-rework',
         detail: `${id}: ${reason.slice(0, 200)}` })
       return requeued
@@ -1701,6 +1699,9 @@ export class Runtime extends Service implements SourceHost {
     const received = this.engine.receive(trigger)
     if (received !== 'stored') throw new Error(`Rework trigger was not stored: ${received}`)
     this.engine.attach(ticket.id, id, `Rework after denied approval ${approval.id}`)
+    // A denied checkpoint invalidates the screen even when the follow-up lands on the same assignment: the next
+    // hand-in must capture the changed interface, and the old record must not satisfy the merge gate.
+    this.governance.clearScreenshots(ticket.id, `审批 ${approval.id} 被拒，返工后旧截图作废`)
     this.governance.audit({ kind: 'approval', actor: 'system', action: 'rework', ticket: ticket.id,
       detail: `${approval.id}: ${reason.slice(0, 240)}` })
     this.governance.recordFlow(ticket.id, 'work', 'active', `rework ${approval.id}`)

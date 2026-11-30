@@ -897,6 +897,16 @@ export function roleProfileByName(name: string | undefined): RoleProfile | undef
  * change therefore brings a UX expert, while a bug fix does not. The returned names are the seats actually created.
  */
 export function ensureProjectWorkforce(store: Store, roles: ProjectRoleId[]): Waker[] {
+  // Preflight every missing role before writing any seat. A same-name employee that occupies a different role used to
+  // make `saveWaker` throw halfway through, leaving the roles before it already created and the request half applied.
+  const existing = listWakers(store)
+  for (const role of roles) {
+    const definition = ROLE_LIBRARY[role]
+    if (existing.some(waker => bestRoleFor(waker) === role)) continue
+    if (existing.some(waker => waker.name === definition.name)) {
+      throw new Error(`岗位「${definition.name}」已有同名员工但岗位不同，不能自动补齐；请先改名或调整该员工的岗位`)
+    }
+  }
   const created: Waker[] = []
   for (const role of roles) {
     const definition = ROLE_LIBRARY[role]
@@ -1865,7 +1875,15 @@ export function requeueAfterFailedQuality(store: Store, projectId: string, reaso
   const rounds = (work.reworkRounds ?? 0) + 1
   if (rounds > maxRounds) {
     work.status = 'blocked'
-    for (const defect of defects) defect.status = 'reopened'
+    for (const defect of defects) {
+      defect.status = 'reopened'
+      // The previous cause/regression was disproved by this red run; the next hand-in must supply fresh evidence.
+      defect.rootCause = undefined
+      defect.regressionCase = undefined
+      defect.verification = undefined
+      defect.verifiedBy = undefined
+      defect.verifiedAt = undefined
+    }
     work.detail = `返工 ${maxRounds} 轮仍未通过，升级待人决策：${clean.slice(0, 300)}`
     project.events.push({ at: now(), actor, action: 'rework-escalated',
       detail: `${work.title}：${maxRounds} 轮封顶；${defects.map(defect => defect.id).join('、')} 仍未关闭。`
@@ -1874,7 +1892,18 @@ export function requeueAfterFailedQuality(store: Store, projectId: string, reaso
     syncProjectStatus(project)
     return saveProject(store, project)
   }
-  for (const defect of defects) { defect.status = 'in-progress'; defect.fixedBy = undefined }
+  for (const defect of defects) {
+    defect.status = 'in-progress'
+    defect.fixedBy = undefined
+    defect.fixedAt = undefined
+    // A red run disproves the old explanation and regression case; the next hand-in must write new ones, otherwise
+    // a reworked defect could close against the attempt that just failed.
+    defect.rootCause = undefined
+    defect.regressionCase = undefined
+    defect.verification = undefined
+    defect.verifiedBy = undefined
+    defect.verifiedAt = undefined
+  }
   work.reworkRounds = rounds
   work.status = 'blocked'
   work.detail = `第 ${rounds} 轮返工：${clean}`
@@ -1994,7 +2023,7 @@ export function deferProjectDefect(store: Store, projectId: string, defectId: st
  * evidence reopens it.
  */
 export function settleDefectsAfterQuality(store: Store, projectId: string, passed: boolean, evidence: string,
-  actor = 'System', checks?: readonly { command: string; ok: boolean }[]): { project: Project; closed: string[]; reopened: string[]; refused: string[] } {
+  actor = 'System', checks?: readonly { kind?: string; command: string; ok: boolean }[]): { project: Project; closed: string[]; reopened: string[]; refused: string[] } {
   const project = getProject(store, projectId)
   if (!project) throw new Error('项目不存在')
   const at = now()
@@ -2006,8 +2035,10 @@ export function settleDefectsAfterQuality(store: Store, projectId: string, passe
     if (defect.status !== 'fixed' && defect.status !== 'verification' && defect.status !== 'reopened') continue
     if (passed) {
       // A defect born from a failed command is only settled by that command passing in this run; some other green
-      // check (a lint pass, say) must never close a failing test it never re-ran.
-      const reran = !defect.command || !checks?.length || checks.some(check => check.command === defect.command && check.ok)
+      // check (a lint pass, say) must never close a failing test it never re-ran. A caller that supplies no checks
+      // cannot prove a rerun, so a command-bound defect stays in verification instead of being closed by omission.
+      const reran = !defect.command || (checks ?? []).some(check => check.command === defect.command && check.ok
+        && (!defect.checkKind || !check.kind || check.kind === defect.checkKind))
       if (!reran) {
         defect.status = 'verification'
         defect.verifiedBy = undefined
@@ -2166,8 +2197,20 @@ export function finishProjectItem(store: Store, ticket: Ticket, actor = 'System'
     const missed = owedBefore.filter(defect => defect.status === 'open'
       || defect.status === 'in-progress' || defect.status === 'reopened')
     if (missed.length) {
+      const rounds = (item.reworkRounds ?? 0) + 1
+      item.reworkRounds = rounds
       item.status = 'blocked'
-      item.detail = `交接报告漏写 ${missed.map(defect => defect.id).join('、')}：每张缺陷必须单独写根因和回归用例`
+      if (rounds >= 3) {
+        // A worker that keeps omitting defects must not get an infinite queue. The cap leaves the item blocked and
+        // asks a person to decide, exactly like three failed quality rounds.
+        item.detail = `交接连续 ${rounds} 轮漏写 ${missed.map(defect => defect.id).join('、')}，升级待人决策`
+        project.events.push({ at: now(), actor, action: 'handin-escalated',
+          detail: `${item.title}：${item.detail}。可选处置：换实现人重做 / 拆小需求后重排 / 记录风险接受并留档` })
+        syncProjectGates(project)
+        syncProjectStatus(project)
+        return saveProject(store, project)
+      }
+      item.detail = `交接报告漏写 ${missed.map(defect => defect.id).join('、')}：每张缺陷必须单独写根因和回归用例（第 ${rounds} 轮）`
       project.events.push({ at: now(), actor, action: 'handin-incomplete',
         detail: `${item.title}：${item.detail}` })
       syncProjectGates(project)

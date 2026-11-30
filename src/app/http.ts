@@ -255,7 +255,17 @@ function routes(runtime: HttpHost): Routes {
     // Fill the employee library so every role in the catalog owns one seat. A missing role is instantiated from its
     // role definition (charter, skills, tools, profile); a seat that already occupies the role is reused, never copied.
     'POST workforce/roles': ({ actor }) => {
-      const created = ensureProjectWorkforce(store, [...PROJECT_ROLE_IDS])
+      // Snapshot before the write, not after: if the fill aborts, the previous state is still restorable and the
+      // failure is visible in the audit instead of silently leaving half a roster.
+      runtime.governance.snapshot(actor ?? 'Admin', 'staff all roles (preflight)')
+      let created: ReturnType<typeof ensureProjectWorkforce>
+      try {
+        created = ensureProjectWorkforce(store, [...PROJECT_ROLE_IDS])
+      } catch (error) {
+        runtime.governance.audit({ kind: 'system', actor: actor ?? 'Admin', action: 'workforce-staff-failed',
+          detail: `补齐岗位库失败：${String(error instanceof Error ? error.message : error).slice(0, 300)}` })
+        throw error
+      }
       // Staffing changes are configuration: keep a restorable snapshot and an audit line, like every other edit.
       runtime.governance.snapshot(actor ?? 'Admin', `staff all roles (+${created.length})`)
       runtime.governance.audit({ kind: 'system', actor: actor ?? 'Admin', action: 'workforce-staff',
@@ -584,7 +594,7 @@ export function registerHttp(ctx: Context, runtime: HttpHost): () => void {
         ? record?.images[Number(key)]
         : record?.images.find(item => basename(item.path) === key)
       const immutable = !image && !/^\d+$/.test(key)
-        && /^[0-9]+-[0-9a-f]{8}-[A-Za-z0-9_.-]+$/.test(key)
+        && /^[A-Za-z0-9_.-]+$/.test(key) && key !== '.' && key !== '..' && basename(key) === key
         ? join(runtime.machine.stateDir, 'screenshots', decoded(parts[0]!).replace(/[^A-Za-z0-9_.-]/g, '_'), key)
         : undefined
       const path = image?.path ?? immutable

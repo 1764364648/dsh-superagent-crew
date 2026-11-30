@@ -136,7 +136,8 @@ it('质量不合格自动返工：缺陷建单、修复待验证、绿证关闭�
   const refusedDefect = (partial.defects ?? [])[1]!
   expect(refusedDefect.regressionCase).toBeUndefined()
   saveProject(store, partial)
-  const firstSettle = settleDefectsAfterQuality(store, project.id, true, 'unit ✓ pnpm test', '质量工程师')
+  const firstSettle = settleDefectsAfterQuality(store, project.id, true, 'unit ✓ pnpm test', '质量工程师',
+    [{ command: 'node judge2.cjs', ok: true }])
   expect(firstSettle.closed).toEqual(['D-1'])
   expect(firstSettle.refused.join()).toContain('D-2 缺回归用例')
   const stillOpen = getProject(store, project.id)!
@@ -148,7 +149,8 @@ it('质量不合格自动返工：缺陷建单、修复待验证、绿证关闭�
 
   // 5) 补录根因与回归用例后才关闭，并沉淀一条可复查的防复发规则
   recordDefectPrevention(store, project.id, 'D-2', { rootCause: '切换倍速时未重算上一帧时间戳', regressionCase: 'node repeat.cjs 断言反向 1×→3600× 差 ≤1 秒' }, '质量工程师')
-  const closed = settleDefectsAfterQuality(store, project.id, true, 'integration ✓ node judge2.cjs；unit ✓ pnpm test', '质量工程师')
+  const closed = settleDefectsAfterQuality(store, project.id, true, 'integration ✓ node judge2.cjs；unit ✓ pnpm test', '质量工程师',
+    [{ command: 'node judge2.cjs', ok: true }, { command: 'pnpm test', ok: true }])
   expect(closed.closed).toContain('D-2')
   const closedDefects = closed.project.defects ?? []
   expect(closedDefects.every(defect => defect.status === 'closed')).toBe(true)
@@ -176,18 +178,15 @@ it('质量不合格自动返工：缺陷建单、修复待验证、绿证关闭�
 
   // 6) 第 4 次封顶：不再静默停手，写升级事件并列出三种处置
   let capped = reopened.project
+  const handIn = 'D-1\n根因：边界换算仍按旧倍速\n回归用例：node repeat.cjs 断言 3600×→1× 首帧 ±1 秒'
   for (const round of [2, 3]) {
     capped.workItems.find(item => item.id === implementer.id)!.status = 'done'
-    const defect0 = (capped.defects ?? [])[0]
-    if (defect0) defect0.status = 'fixed'
-    saveProject(store, capped)
+    capped = saveProject(store, markDefectsFixed(capped, '实现工程师', handIn))
     capped = requeueAfterFailedQuality(store, project.id, `第 ${round} 轮：仍未通过`, 'Admin', 3,
       [{ title: '集成 / E2E未通过：node judge2.cjs', checkKind: 'integration' }])
   }
   capped.workItems.find(item => item.id === implementer.id)!.status = 'done'
-  const defectLast = (capped.defects ?? [])[0]
-  if (defectLast) defectLast.status = 'fixed'
-  saveProject(store, capped)
+  capped = saveProject(store, markDefectsFixed(capped, '实现工程师', handIn))
   const escalated = requeueAfterFailedQuality(store, project.id, '第 4 轮：仍未通过', 'Admin', 3,
     [{ title: '集成 / E2E未通过：node judge2.cjs', checkKind: 'integration' }])
   const cappedItem = escalated.workItems.find(item => item.id === implementer.id)!

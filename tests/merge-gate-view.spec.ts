@@ -2,6 +2,7 @@
  *  a page refresh may open a hold nor a hold may be reported open while the merge action would refuse. */
 import { afterEach, expect, it } from 'vitest'
 import { KV } from '../src/kv.ts'
+import { planProject, saveProject, updateProjectVerification } from '../src/app/projects.ts'
 import { feishu, startRuntime, type Host } from './fixtures/host.ts'
 
 let h: Host | undefined
@@ -35,12 +36,28 @@ it('shows the runtime merge gate, project check included, and raises nothing on 
   expect(row!.merge.checks.map(check => `${check.key}:${check.label}`))
     .toEqual(runtimeCheck.checks.map(check => `${check.key}:${check.label}`))
   expect(runtimeCheck.checks).toHaveLength(13)
-  const project = row!.merge.checks.find(check => check.key === 'project')!
+  const projectCheck = row!.merge.checks.find(check => check.key === 'project')!
   // A ticket outside any project has no project evidence to re-check, so this one may read open; what the page must
   // never do is disagree with the gate it mirrors, which the equality above already pins down.
-  expect(typeof project.ok).toBe('boolean')
+  expect(typeof projectCheck.ok).toBe('boolean')
   // Reading the board is not a hold: the approval queue stays empty, and only the real gate raises the checkpoint.
   expect(page.approvals.filter(item => item.ticket === ticketId)).toHaveLength(0)
   expect(h.runtime.mergeCheck(ticketId).record).toBeUndefined()
   expect(h.runtime.governance.approvals().filter(item => item.ticket === ticketId)).toHaveLength(1)
+
+  // An enforced project with a red typecheck must turn the same project check red on the page, not just be a boolean.
+  const projectModel = planProject(h.runtime.store, { requirement: '修复发票税额边界并补类型检查', type: 'bugfix', risk: 'low' }, 'Admin')
+  saveProject(h.runtime.store, projectModel)
+  const withVerification = updateProjectVerification(h.runtime.store, projectModel.id, { enforced: true, required: ['typecheck'] }, 'Admin')
+  withVerification.workItems[0]!.ticketId = ticketId
+  withVerification.verification!.checks.push({ kind: 'typecheck', command: 'npx tsc --noEmit', ok: false, output: 'error TS2322', at: '2026-11-30T00:00:00Z' })
+  saveProject(h.runtime.store, withVerification)
+  const afterProject = await h.runtime.governancePage()
+  const afterRow = afterProject.attempts.find(item => item.ticketId === ticketId)!
+  const redProject = afterRow.merge.checks.find(check => check.key === 'project')!
+  expect(redProject.ok).toBe(false)
+  expect(redProject.detail).toContain('类型检查未通过')
+  expect(redProject.detail).toContain('tsc')
+  const runtimeAfterProject = h.runtime.mergeCheck(ticketId, { raise: false })
+  expect(redProject.ok).toBe(runtimeAfterProject.checks.find(check => check.key === 'project')!.ok)
 })

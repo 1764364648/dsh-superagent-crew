@@ -102,6 +102,15 @@ it('serves the stored screenshot over the read-only evidence route, and 404s for
   expect(served.body.length).toBe(9_000)
   expect((await h.evidence(`/orchestrator/evidence/${ticket.id}/7`)).status).toBe(404)
   expect((await h.evidence('/orchestrator/evidence/unknown-ticket/0')).status).toBe(404)
+  // A pre-UUID approval card still points at `1-settings.png`; after a rework replaces the current record, the file
+  // name must still resolve from the ticket directory instead of 404ing.
+  const oldDir = join(h.runtime.machine.stateDir, 'screenshots', ticket.id.replace(/[^A-Za-z0-9_.-]/g, '_'))
+  mkdirSync(oldDir, { recursive: true })
+  writeFileSync(join(oldDir, '1-settings.png'), Buffer.concat([REAL_PNG, Buffer.alloc(8_500, 0)]))
+  h.runtime.store.delete(KV.governance.screenshots(ticket.id))
+  const old = await h.evidence(`/orchestrator/evidence/${ticket.id}/1-settings.png`)
+  expect(old.status).toBe(200)
+  expect(old.body.length).toBeGreaterThan(8_000)
 })
 
 it('refuses a ready report from a ticket with a declared device until a screenshot is recorded', async () => {
@@ -125,9 +134,18 @@ it('demands a screenshot for a UI-only ticket even when the requester declared n
   await h.runtime.idle()
   const ticket = h.runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
   expect(ticket.execution?.testResources).toBeUndefined()
-  const check = h.runtime.mergeCheck(ticket.id).checks.find(item => item.key === 'screenshots')!
-  // No interface file changed yet, so the rule does not fire; once a UI file lands it does.
-  expect(check.ok).toBe(true)
+  // Only a ticket-level review carries the UI file here; the screenshots rule must use the same fallback as the
+  // checkpoint, otherwise a UI-only change without a final attempt file would escape the evidence requirement.
+  h.runtime.store.set(KV.chat.review(ticket.id), { at: '2026-11-30T00:00:00Z', stat: ' src/client/settings.tsx | 2 +-',
+    patch: ['diff --git a/src/client/settings.tsx b/src/client/settings.tsx', '--- a/src/client/settings.tsx',
+      '+++ b/src/client/settings.tsx', '@@ -1 +1 @@', '<button />', '<button className="rounded" />'].join('\n'),
+    files: [{ path: 'src/client/settings.tsx', additions: 1, deletions: 1 }], truncated: false })
+  const check = h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!
+  expect(check.ok).toBe(false)
+  expect(check.detail).toContain('缺少')
+  const shot = screenshot(h, ticket.id, 'settings.png')
+  await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页' }] })
+  expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!.ok).toBe(true)
 })
 
 it('asks no interface screenshot of an Android app nobody declared a device for, but still asks it of desktop work', () => {

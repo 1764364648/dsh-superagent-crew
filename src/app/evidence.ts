@@ -2,6 +2,7 @@
  * Screenshot-evidence rules: which tickets must hand over real screenshots instead of file names or diffs, and which
  * files count as a screenshot. UI work and any run on a declared test device are evidence-bearing by definition.
  */
+import { inflateSync } from 'node:zlib'
 import type { Ticket } from '../core/index.ts'
 
 /** Paths that put a ticket on the interface side: front-end source trees and UI file types. */
@@ -35,38 +36,65 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
     if (file.length < 33 || file.toString('ascii', 12, 16) !== 'IHDR') return 'PNG 缺少 IHDR，无法读出尺寸'
     const width = file.readUInt32BE(16)
     const height = file.readUInt32BE(20)
+    const bitDepth = file[24]!
+    const colorType = file[25]!
+    const interlace = file[28]!
+    const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 3 ? 1 : colorType === 4 ? 2 : colorType === 6 ? 4 : 0
+    if (!channels) return `PNG 颜色类型非法：${colorType}`
     if (!width || !height || width > 20_000 || height > 20_000) return `PNG 尺寸非法：${width}×${height}`
-    // A real PNG carries chunk-length/type/CRC records. Require at least one IDAT and an IEND so a header followed by
-    // filler cannot pass as a screenshot.
+    // A real PNG carries chunk-length/type/CRC records and compressed pixel data. Requiring a non-empty, inflatable
+    // IDAT stream rejects a signature+header followed by filler or a zero-length IDAT that used to pass as a screenshot.
     let offset = 8
-    let sawIdat = false
+    const idat: Buffer[] = []
+    let sawIend = false
     while (offset + 12 <= file.length) {
       const length = file.readUInt32BE(offset)
       const type = file.toString('ascii', offset + 4, offset + 8)
       if (offset + 12 + length > file.length) return `PNG 的 ${type || '未知'} 块被截断`
-      if (type === 'IDAT') sawIdat = true
-      if (type === 'IEND') return sawIdat ? undefined : 'PNG 没有 IDAT 图像数据'
+      if (type === 'IDAT' && length > 0) idat.push(file.subarray(offset + 8, offset + 8 + length))
+      if (type === 'IEND') { sawIend = true; break }
       offset += 12 + length
     }
-    return 'PNG 缺少 IEND，不是完整图片'
+    if (!sawIend) return 'PNG 缺少 IEND，不是完整图片'
+    if (!idat.length) return 'PNG 没有 IDAT 图像数据'
+    let raw: Buffer
+    try { raw = inflateSync(Buffer.concat(idat)) }
+    catch { return 'PNG 图像数据无法解压，不是一张可读截图' }
+    const bitsPerPixel = channels * bitDepth
+    const rowBytes = (pixels: number) => Math.ceil(pixels * bitsPerPixel / 8)
+    let expected = 0
+    if (interlace === 0) expected = height * (1 + rowBytes(width))
+    else {
+      // Adam7: seven passes, each with its own filtered rows. A pass with no pixels contributes nothing.
+      const passes = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] as const
+      for (const [x, y, dx, dy] of passes) {
+        const passWidth = Math.ceil((width - x) / dx)
+        const passHeight = Math.ceil((height - y) / dy)
+        if (passWidth > 0 && passHeight > 0) expected += passHeight * (1 + rowBytes(passWidth))
+      }
+    }
+    if (raw.length !== expected) return `PNG 图像数据长度不对（${raw.length} != ${expected}），不是一张完整截图`
+    return undefined
   }
   if (ext === 'webp') {
     if (file.toString('ascii', 0, 4) !== 'RIFF' || file.toString('ascii', 8, 12) !== 'WEBP') return 'WebP 文件头不对'
+    if (file.length < 20 || file.readUInt32LE(4) + 8 > file.length) return 'WebP RIFF 长度不对，文件被截断'
     const chunk = file.toString('ascii', 12, 16)
-    if (chunk === 'VP8X' && file.length >= 30) {
+    const chunkSize = file.readUInt32LE(16)
+    if (chunk === 'VP8X' && chunkSize >= 10 && file.length >= 30) {
       const width = file.readUIntLE(24, 3) + 1
       const height = file.readUIntLE(27, 3) + 1
       if (!width || !height) return 'WebP 尺寸非法'
       return undefined
     }
-    if (chunk === 'VP8L' && file.length >= 25 && file[20] === 0x2f) {
+    if (chunk === 'VP8L' && chunkSize >= 5 && file.length >= 25 && file[20] === 0x2f) {
       const bits = file.readUInt32LE(21)
       const width = (bits & 0x3fff) + 1
       const height = ((bits >> 14) & 0x3fff) + 1
       if (!width || !height) return 'WebP 尺寸非法'
       return undefined
     }
-    if (chunk === 'VP8 ' && file.length >= 30 && file[23] === 0x9d && file[24] === 0x01 && file[25] === 0x2a) {
+    if (chunk === 'VP8 ' && chunkSize >= 10 && file.length >= 30 && file[23] === 0x9d && file[24] === 0x01 && file[25] === 0x2a) {
       const width = file.readUInt16LE(26) & 0x3fff
       const height = file.readUInt16LE(28) & 0x3fff
       if (!width || !height) return 'WebP 尺寸非法'
@@ -75,8 +103,10 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
     return 'WebP 缺少可解码的帧尺寸'
   }
   if (file[0] !== 0xff || file[1] !== 0xd8 || file[2] !== 0xff) return 'JPEG 文件头不对'
-  // Walk the JPEG segments until a start-of-frame marker carries the real height and width.
+  // Walk the JPEG segments until SOS. A frame header alone is not a readable screenshot: the scan must actually carry
+  // entropy-coded data and end with EOI, otherwise a fake SOF-only blob would pass.
   let offset = 2
+  let sawSof = false
   while (offset + 4 <= file.length) {
     if (file[offset] !== 0xff) { offset += 1; continue }
     let marker = file[offset + 1]!
@@ -91,12 +121,20 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
       const height = file.readUInt16BE(offset + 5)
       const width = file.readUInt16BE(offset + 7)
       if (!width || !height) return 'JPEG 尺寸非法'
+      sawSof = true
+      offset += 2 + length
+      continue
+    }
+    if (marker === 0xda) {
+      if (!sawSof) return 'JPEG 没有 SOF 帧尺寸'
+      const scanStart = offset + 2 + length
+      const eoi = file.indexOf(Buffer.from([0xff, 0xd9]), scanStart)
+      if (eoi <= scanStart) return 'JPEG 没有扫描数据，不是一张完整截图'
       return undefined
     }
     offset += 2 + length
-    marker = 0
   }
-  return 'JPEG 没有可解码的 SOF 帧尺寸'
+  return 'JPEG 没有可解码的 SOF/SOS 数据'
 }
 
 /** The MIME type to serve a screenshot with, or undefined when the extension is not one. */

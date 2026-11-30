@@ -666,7 +666,9 @@ export class Governance {
     const previous = this.screenshots(ticket)
     // Screenshots belong to the attempt that produced them: after a rework the old attempt's screen proves nothing
     // about the new code, so a different assignment starts a fresh set instead of merging the stale images in.
-    const sameAttempt = !assignmentId || !previous?.assignmentId || previous.assignmentId === assignmentId
+    // Only the same, explicitly identified attempt may merge. A legacy record without an assignment id must not leak
+    // its old screen into a new attempt, and an absent id must not be treated as a wildcard.
+    const sameAttempt = !!assignmentId && !!previous?.assignmentId && previous.assignmentId === assignmentId
     const merged = [...images, ...(sameAttempt ? previous?.images ?? [] : [])].filter((image, index, all) => image.path
       && all.findIndex(other => other.path === image.path) === index).slice(0, 8)
     const record: ScreenshotEvidence = { ticket, at: now(), images: merged,
@@ -685,6 +687,18 @@ export class Governance {
   }
   screenshots(ticket: string): ScreenshotEvidence | undefined {
     return this.store.get(KV.governance.screenshots(ticket))
+  }
+  /**
+   * Drop the current screenshot record without deleting the copied files. A rework invalidates the screen even when the
+   * worker keeps the same assignment (a denial on an open ticket attaches a follow-up instead of starting a new one); old
+   * approval cards still point at their immutable file names, but the merge gate no longer counts the stale record.
+   */
+  clearScreenshots(ticket: string, reason: string): void {
+    const record = this.screenshots(ticket)
+    if (!record) return
+    this.store.delete(KV.governance.screenshots(ticket))
+    this.audit({ kind: 'checkpoint', actor: 'system', action: 'screenshots-cleared', ticket,
+      detail: `${reason}；清掉 ${record.images.length} 张旧截图，旧审批卡仍按文件名读取原图` })
   }
   /** Whether an approval still authorizes work: approved, unused, unexpired, and with its quorum met. */
   approvalLive(approval: Approval): boolean {
