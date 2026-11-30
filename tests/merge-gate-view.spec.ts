@@ -1,0 +1,43 @@
+/** The board is a mirror of the real gate: it must show every runtime check, including the project evidence, and neither
+ *  a page refresh may open a hold nor a hold may be reported open while the merge action would refuse. */
+import { afterEach, expect, it } from 'vitest'
+import { KV } from '../src/kv.ts'
+import { feishu, startRuntime, type Host } from './fixtures/host.ts'
+
+let h: Host | undefined
+afterEach(async () => { await h?.stop(); h = undefined })
+
+it('shows the runtime merge gate, project check included, and raises nothing on read', async () => {
+  h = await startRuntime()
+  const trigger = feishu('1', '@bot 改发票税额')
+  h.runtime.receive(trigger)
+  await h.runtime.idle()
+  const result = await h.route({ kind: 'accept', trigger_id: trigger.id, title: '改发票税额', worktree_name: 'invoice-tax',
+    acknowledgement: '收到，改发票税额。' })
+  await h.runtime.idle()
+  const ticketId = (result.ticket as { ticket_id: string }).ticket_id
+  const patch = ['diff --git a/src/tax.js b/src/tax.js', '--- a/src/tax.js', '+++ b/src/tax.js', '@@ -1 +1 @@',
+    '-const rate = 0.13', '+const rate = 0.06'].join('\n')
+  h.runtime.store.set(KV.chat.review(ticketId), { at: '2026-11-30T00:00:00Z', stat: ' src/tax.js | 2 +-', patch,
+    files: [{ path: 'src/tax.js', additions: 1, deletions: 1 }], truncated: false })
+  Object.assign(h.controller, { modelCatalog: async () => ({ default: { provider: 'p', model: 'm1' },
+    routableProviders: ['p'], groups: [], failures: [] }) })
+  const page = await h.runtime.governancePage()
+  const row = page.attempts.find(item => item.ticketId === ticketId)
+  expect(row).toBeTruthy()
+  const keys = row!.merge.checks.map(check => check.key)
+  expect(keys).toContain('project')
+  expect(keys).toContain('checkpoint')
+  expect(keys).toContain('evidence')
+  const runtimeCheck = h.runtime.mergeCheck(ticketId, { raise: false })
+  expect(row!.merge.allowed).toBe(runtimeCheck.allowed)
+  expect(row!.merge.checks.map(check => check.ok)).toEqual(runtimeCheck.checks.map(check => check.ok))
+  const project = row!.merge.checks.find(check => check.key === 'project')!
+  // A ticket outside any project has no project evidence to re-check, so this one may read open; what the page must
+  // never do is disagree with the gate it mirrors, which the equality above already pins down.
+  expect(typeof project.ok).toBe('boolean')
+  // Reading the board is not a hold: the approval queue stays empty, and only the real gate raises the checkpoint.
+  expect(page.approvals.filter(item => item.ticket === ticketId)).toHaveLength(0)
+  expect(h.runtime.mergeCheck(ticketId).record).toBeUndefined()
+  expect(h.runtime.governance.approvals().filter(item => item.ticket === ticketId)).toHaveLength(1)
+})

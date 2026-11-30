@@ -3,6 +3,7 @@ import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types
 import type { Ticket } from '../../core/index.ts'
 import { KV } from '../../kv.ts'
 import type { Store } from '../store.ts'
+import { screenshotRequirement } from '../evidence.ts'
 import { listWakers } from '../wakers.ts'
 import { listProjects, type Project } from '../projects.ts'
 import type { AgentRecord, Approval, AuditEvent, ConfigSnapshot, EvalCase, EvalResult, FlowEvent, KillSwitch, KnowledgeEntry, MergeRecord, PolicyConfig, TokenUsage, TraceRecord } from '../governance.ts'
@@ -86,6 +87,9 @@ export function governanceView(input: {
   store: Store; actor: string; doctor: DoctorReport; models: ModelCatalog; circuits: GovernanceView['circuits']; snapshots: ConfigSnapshot[]; approvals: Approval[];
   audit: AuditEvent[]; auditIntegrity: GovernanceView['auditIntegrity']; knowledge: KnowledgeEntry[]; usage: TokenUsage;
   ticketLimit: number; monthLimit: number; inputPrice: number; outputPrice: number; policy: PolicyConfig
+  /** The runtime's own merge gate per Ticket. When given, the page shows it instead of its local copy, so the board
+   *  can never call a gate open that the merge action would refuse. */
+  merge?: ReadonlyMap<string, { allowed: boolean; reason: string; checks: MergeCheck[] }>
 }): GovernanceView {
   const { store, actor, doctor, models, circuits, snapshots, approvals, audit, auditIntegrity, knowledge, usage, ticketLimit, monthLimit,
     inputPrice, outputPrice, policy } = input
@@ -172,6 +176,9 @@ export function governanceView(input: {
         .some(event => event.node === 'review' && event.status === 'done')
       const flowQuality = (store.keys(`${KV.governance.flow.prefix}${ticket.id}:`).flatMap(key => store.get(key) ?? []) as FlowEvent[])
         .some(event => event.node === 'quality' && event.status === 'done')
+      // UI work and a run on a declared device must hand over the real screen; the panel shows it beside the diff.
+      const needShots = screenshotRequirement(ticket, latest?.files ?? review?.files ?? [])
+      const shotCount = store.get(KV.governance.screenshots(ticket.id))?.images.length ?? 0
       const checks: MergeCheck[] = [
         { key: 'ended', label: '工单已结束', ok: !!ticket.ended, detail: ticket.ended ? ticket.ended.at : '仍开放' },
         { key: 'report', label: '最新报告 ready', ok: report === 'ready', detail: report ?? '没有报告' },
@@ -181,6 +188,8 @@ export function governanceView(input: {
           detail: latest ? `${latest.assignmentId.slice(0, 12)} ${latest.base?.slice(0, 8) ?? '?'}..${latest.head?.slice(0, 8) ?? '?'}` : '缺少 attempt 证据' },
         { key: 'review', label: '代码审查事件已记录', ok: flowReview, detail: flowReview ? 'review done' : '没有 review 事件' },
         { key: 'quality', label: '质量门事件已记录', ok: flowQuality, detail: flowQuality ? 'quality done' : '没有 quality 事件' },
+        { key: 'screenshots', label: '界面/测试截图已交', ok: !needShots || shotCount > 0,
+          detail: !needShots ? '不适用' : shotCount ? `${shotCount} 张` : `缺少：${needShots}` },
         { key: 'approval', label: '没有待审批命令', ok: !approvals.some(item => item.ticket === ticket.id && item.state === 'pending'),
           detail: approvals.some(item => item.ticket === ticket.id && item.state === 'pending') ? '仍有 pending 审批' : '无' },
         { key: 'merged', label: '未重复合并', ok: !mergeRecord || !!mergeRecord.revertedAt,
@@ -189,8 +198,11 @@ export function governanceView(input: {
       const allowed = checks.every(check => check.ok)
       const failed = checks.find(check => !check.ok)
       const reason = failed ? `${failed.label}：${failed.detail}` : '全部门禁通过'
+      // The runtime gate is the authority: it also covers the project's verification evidence and the human hold.
+      const gate = input.merge?.get(ticket.id)
       return { ticketId: ticket.id, title: ticket.title, ended: !!ticket.ended, tokens: ticketUse?.totalTokens ?? 0,
-        merge: { allowed, reason, branch, directory, checks, merged: !!mergeRecord && !mergeRecord.revertedAt,
+        merge: { allowed: gate?.allowed ?? allowed, reason: gate?.reason ?? reason, branch, directory,
+          checks: gate?.checks ?? checks, merged: !!mergeRecord && !mergeRecord.revertedAt,
           ...mergeRecord?.mergeCommit ? { mergeCommit: mergeRecord.mergeCommit } : {},
           ...mergeRecord?.revertedAt ? { revertedAt: mergeRecord.revertedAt } : {} },
         attempts: ticket.assignments.map((assignment, index) => {

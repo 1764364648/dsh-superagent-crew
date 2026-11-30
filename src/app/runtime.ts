@@ -22,7 +22,7 @@ import { Commands } from '../infra/commands.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, executionRoot, ticketEnvironment, type Variable } from './execution-environment.ts'
 import { isScreenshotPath, screenshotRequirement } from './evidence.ts'
-import { KNOWN_WORKER_TOOLS, governanceView, type DoctorCheck, type DoctorReport, type GovernanceView } from './views/governance.ts'
+import { KNOWN_WORKER_TOOLS, governanceView, type DoctorCheck, type DoctorReport, type GovernanceView, type MergeCheck } from './views/governance.ts'
 import { listGroups, listWakers, profileOf } from './wakers.ts'
 import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjectTicket, blockProjectItem, cancelProject, decideProjectGate as decideProjectGateModel, finishProjectItem, getProject,
   listProjects, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, recordDefectPrevention, reopenProjectItem as reopenProjectItemModel, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember,
@@ -679,8 +679,9 @@ export class Runtime extends Service implements SourceHost {
     return { saved: saved.length, total: record.images.length, paths: saved.map(item => item.path),
       ...(requirement ? { requirement } : {}) }
   }
-  /** Recompute the real merge gate; this is the single authority used by the panel and the merge action. */
-  mergeCheck(ticketId: string): { allowed: boolean; checks: { key: string; label: string; ok: boolean; detail: string }[]; record?: MergeRecord } {
+  /** Recompute the real merge gate; this is the single authority used by the panel and the merge action. A read-only
+   *  caller (the governance page) passes `raise: false`, so looking at the board never creates a hold or withdraws one. */
+  mergeCheck(ticketId: string, { raise = true }: { raise?: boolean } = {}): { allowed: boolean; checks: { key: string; label: string; ok: boolean; detail: string }[]; record?: MergeRecord } {
     const ticket = this.store.tickets.get(ticketId)
     if (!ticket) throw new Error('Ticket not found')
     if (this.governance.killSwitch().active) throw new Error('Global kill switch is active; merge is disabled until a person releases it')
@@ -698,7 +699,7 @@ export class Runtime extends Service implements SourceHost {
     const filesForReview = evidence?.files?.length ? evidence.files : review?.files ?? []
     // A merge checkpoint with no line-level diff is a card a person cannot judge ("0 个文件"): withdraw it here and
     // leave the gate shut, instead of parking an empty approval in the queue.
-    if (!patchText.trim()) {
+    if (raise && !patchText.trim()) {
       for (const item of this.governance.approvals()) {
         if (item.kind !== 'checkpoint' || item.subject !== 'merge' || item.ticket !== ticketId || item.state !== 'pending') continue
         this.governance.withdrawCheckpoint(item.id, '没有逐行改动（patch 为空）：先让执行者把改动留在工单工作树，再发起合并审批')
@@ -709,7 +710,7 @@ export class Runtime extends Service implements SourceHost {
     // A reverted merge is not merged, so it needs a fresh checkpoint before it can be merged again.
     // Nothing to read means nothing to sign: without a line-level diff the gate refuses and sends the work back instead of
     // parking an empty card in the approval queue (the exact card a person cannot judge).
-    if (!checkpoint && (!record || record.revertedAt) && patchText.trim()) {
+    if (raise && !checkpoint && (!record || record.revertedAt) && patchText.trim()) {
       const repository = this.store.settings().executor.repository || 'repository'
       const files = filesForReview
       const patch = patchText
@@ -1770,8 +1771,18 @@ export class Runtime extends Service implements SourceHost {
       return { ...item, diff: patch.slice(0, 20_000), diffTruncated: review.truncated || patch.length > 20_000,
         ...(paths ? { paths } : {}) }
     })
+    // The board must show the same gate the merge action enforces: read-only, so opening the page raises no hold.
+    const merge = new Map<string, { allowed: boolean; reason: string; checks: MergeCheck[] }>()
+    for (const ticket of this.store.tickets.list()) {
+      try {
+        const check = this.mergeCheck(ticket.id, { raise: false })
+        const failed = check.checks.find(item => !item.ok)
+        merge.set(ticket.id, { allowed: check.allowed, reason: failed ? `${failed.label}：${failed.detail}` : '全部门禁通过',
+          checks: check.checks })
+      } catch { /* A kill switch or an unreadable ticket leaves the row to its local view. */ }
+    }
     return governanceView({ store: this.store, actor, doctor, models, circuits: this.sessions.modelCircuits(), snapshots: this.governance.snapshots(30),
-      approvals, audit: this.governance.auditLog(80), auditIntegrity: this.governance.verifyAudit(),
+      approvals, merge, audit: this.governance.auditLog(80), auditIntegrity: this.governance.verifyAudit(),
       knowledge: this.governance.knowledge(), usage: this.governance.monthUsage(), ticketLimit: config.ticketTokenLimit,
       monthLimit: config.monthTokenLimit, inputPrice: config.inputPricePerMillion, outputPrice: config.outputPricePerMillion,
       policy: this.governance.policyConfig() })
