@@ -600,9 +600,10 @@ export class Runtime extends Service implements SourceHost {
         const head = await this.git(directory, ['rev-parse', 'HEAD']).catch(() => '')
         const status = await this.git(directory, ['status', '--porcelain']).catch(() => '')
         const dirty = !!status
-        // A stash commit records tracked working-tree edits without changing the checkout; untracked files stay listed.
-        const snapshot = dirty ? await this.git(directory, ['stash', 'create']).catch(() => '') : ''
-        const base = snapshot && /^[0-9a-f]{7,40}$/.test(snapshot) ? snapshot : head
+        // Review the diff from HEAD, not from a stash snapshot. Merge commits the whole worktree with `git add -A`,
+        // so any tracked edit that already existed at start must stay inside the reviewed diff instead of riding in
+        // after approval. `dirtyAtStart` still records that the baseline itself was not clean.
+        const base = head
         const untracked = status.split(/\r?\n/).filter(line => line.startsWith('?? ')).map(line => line.slice(3))
         const evidence: AttemptEvidence = { ticket: ticketId, assignmentId, index: ticket.assignments.findIndex(item => item.id === assignmentId) + 1,
           at: new Date().toISOString(), ...(assignment.startedAt ? { startedAt: assignment.startedAt } : {}),
@@ -686,12 +687,31 @@ export class Runtime extends Service implements SourceHost {
   private flowDone(ticket: string, node: 'review' | 'quality' | 'release'): boolean {
     return this.governance.flows(ticket).some(event => event.node === node && event.status === 'done')
   }
+  /** The ticket-level review only when it was captured from the same worktree tree as the current attempt. */
+  private currentReview(ticketId: string) {
+    const review = this.store.get(KV.chat.review(ticketId))
+    const last = this.store.tickets.get(ticketId)?.assignments.at(-1)
+    const evidence = last ? this.governance.attempt(ticketId, last.id) : undefined
+    if (review?.tree && evidence?.tree && review.tree !== evidence.tree) return undefined
+    return review
+  }
   /** The files the approver is shown: the attempt's own diff first, the ticket-level review as fallback. */
   private filesForReview(ticketId: string) {
     const last = this.store.tickets.get(ticketId)?.assignments.at(-1)
-    const review = this.store.get(KV.chat.review(ticketId))
+    const review = this.currentReview(ticketId)
     const evidence = last ? this.governance.attempt(ticketId, last.id) : undefined
     return evidence?.files?.length ? evidence.files : review?.files ?? []
+  }
+  /** Refresh the ticket-level review whenever the attempt itself has no reviewed files, so a stale review cannot
+   * become the binding for a newer tree and then be invalidated at finalize time. */
+  private async ensureReview(ticket: Ticket): Promise<void> {
+    const last = ticket.assignments.at(-1)
+    const evidence = last ? this.governance.attempt(ticket.id, last.id) : undefined
+    if (evidence?.files?.length) return
+    const review = this.currentReview(ticket.id)
+    // An existing review with no tree can only be trusted when the attempt itself has no tree to compare. Once a tree
+    // exists, a legacy review (or one from another tree) must be recaptured before it can bind a screenshot.
+    if (!review || (evidence?.tree && (!review.tree || review.tree !== evidence.tree))) await this.captureTicketReview(ticket)
   }
   /** The screenshot rule this ticket has not met yet, or undefined when none applies or a screenshot already exists. */
   async requiredScreenshot(ticketId: string): Promise<string | undefined> {
@@ -702,8 +722,9 @@ export class Runtime extends Service implements SourceHost {
     // now so the stale screen is refused before the ticket ends instead of only failing later at the merge gate.
     if (last) await this.captureAttempt(ticketId, last.id, 'end')
     // A UI-only attempt has no attempt-level files until the review is captured, which normally happens at ticket end.
-    // Capture it here so a ready report sees the same diff the merge gate will see instead of passing without a screen.
-    if (!this.filesForReview(ticketId).length) await this.captureTicketReview(ticket)
+    // Refresh it whenever the attempt has no files, not only when it is absent: an older review from a different tree
+    // would otherwise be bound to the new tree here and invalidated at finalize.
+    await this.ensureReview(ticket)
     // Ready must carry a reviewable diff, even for a UI-only ticket: a screenshot without code cannot be merged, and
     // passing ready here would only move the failure to the merge gate after the work is already handed in.
     const files = this.filesForReview(ticketId)
@@ -760,9 +781,10 @@ export class Runtime extends Service implements SourceHost {
     // patch; without this capture the binding recorded now would differ from the one mergeCheck computes later.
     const last = ticket.assignments.at(-1)
     if (last) await this.captureAttempt(ticketId, last.id, 'end')
-    // A UI-only attempt can have no attempt-level files; capture the ticket review before binding so the screen the
-    // worker is handing in is bound to the same diff ready and merge will validate.
-    if (!this.filesForReview(ticketId).length) await this.captureTicketReview(ticket)
+    // A UI-only attempt can have no attempt-level files; refresh the ticket review before binding so the screen the
+    // worker is handing in is bound to the same diff ready and merge will validate. Refresh even when an older review
+    // exists: that review may describe a different tree.
+    await this.ensureReview(ticket)
     const record = this.governance.saveScreenshots(ticketId, saved, last?.id, note,
       this.checkpointBinding(ticketId))
     const requirement = screenshotRequirement(ticket, this.filesForReview(ticketId))
@@ -773,7 +795,7 @@ export class Runtime extends Service implements SourceHost {
   private checkpointBinding(ticketId: string): string {
     const last = this.store.tickets.get(ticketId)?.assignments.at(-1)
     const evidence = last ? this.governance.attempt(ticketId, last.id) : undefined
-    const review = this.store.get(KV.chat.review(ticketId))
+    const review = this.currentReview(ticketId)
     const patchText = evidence?.patch?.trim() ? evidence.patch : review?.patch ?? ''
     // Prefer the tree hash: a dirty worktree's stash commit gets a new hash each capture, which made a screenshot
     // submitted before the report stale by the time mergeCheck recomputed the same content.
@@ -788,7 +810,7 @@ export class Runtime extends Service implements SourceHost {
     if (this.governance.killSwitch().active) throw new Error('Global kill switch is active; merge is disabled until a person releases it')
     const last = ticket.assignments.at(-1)
     const report = last?.report?.state
-    const review = this.store.get(KV.chat.review(ticketId))
+    const review = this.currentReview(ticketId)
     const evidence = last ? this.governance.attempt(ticketId, last.id) : undefined
     const record = this.store.get(KV.governance.merge(ticketId))
     let checkpoint = this.governance.approvedCheckpoint(ticketId, 'merge')
@@ -869,7 +891,10 @@ export class Runtime extends Service implements SourceHost {
     const checks = [
       { key: 'ended', label: '工单已结束', ok: !!ticket.ended, detail: ticket.ended?.at ?? '仍开放' },
       { key: 'report', label: '最新报告 ready', ok: report === 'ready', detail: report ?? '没有报告' },
-      { key: 'diff', label: '最新 Attempt 有改动文件', ok: !!evidence?.files.length, detail: evidence ? `${evidence.files.length} 文件` : '没有 attempt 证据' },
+      { key: 'diff', label: '最新 Attempt 有改动文件', ok: filesForReview.length > 0,
+        detail: filesForReview.length
+          ? (evidence?.files.length ? `attempt ${evidence.files.length} 文件` : `工单 review 兜底 ${filesForReview.length} 文件（attempt 未捕获到 diff）`)
+          : (evidence ? 'attempt 与工单 review 都没有改动文件' : '没有 attempt 证据') },
       { key: 'evidence', label: '有可审的逐行改动', ok: !!patchText.trim(),
         detail: patchText.trim() ? `${filesForReview.length} 文件 · diff ${patchText.length} 字符`
           : '没有逐行改动（patch 为空）：先把改动留在工单工作树，再发起合并（未发起人审）' },

@@ -160,6 +160,69 @@ it('demands a screenshot for a UI-only ticket even when the requester declared n
   expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!.ok).toBe(false)
 })
 
+it('accepts the ticket review as the diff check when the attempt captured no files', async () => {
+  h = await startRuntime()
+  const { ticket } = await dispatched(h)
+  h.runtime.store.set(KV.chat.review(ticket.id), { at: '2026-11-30T00:00:00Z',
+    stat: ' src/client/settings.tsx | 2 +-',
+    patch: 'diff --git a/src/client/settings.tsx b/src/client/settings.tsx\n--- a/src/client/settings.tsx\n+++ b/src/client/settings.tsx\n@@ -1 +1 @@\n-<SettingsIcon />\n+<SettingsIcon slot="header" />\n',
+    files: [{ path: 'src/client/settings.tsx', additions: 1, deletions: 1 }], truncated: false })
+  const check = h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'diff')!
+  expect(check.ok).toBe(true)
+  expect(check.detail).toContain('review 兜底')
+})
+
+it('does not let a review captured from an older tree satisfy the diff or evidence check', async () => {
+  h = await startRuntime()
+  const { ticket } = await dispatched(h)
+  const last = ticket.assignments.at(-1)!
+  h.runtime.governance.saveAttempt({ ticket: ticket.id, assignmentId: last.id, index: 1,
+    at: '2026-11-30T00:00:00Z', base: 'abc1234', head: 'def9999', tree: 'def9999', dirtyAtStart: false,
+    untracked: [], stat: '', patch: '', files: [], truncated: false })
+  h.runtime.store.set(KV.chat.review(ticket.id), { at: '2026-11-30T00:00:00Z', tree: 'def5678',
+    stat: ' src/client/settings.tsx | 2 +-',
+    patch: 'diff --git a/src/client/settings.tsx b/src/client/settings.tsx\n--- a/src/client/settings.tsx\n+++ b/src/client/settings.tsx\n@@ -1 +1 @@\n-<SettingsIcon />\n+<SettingsIcon slot="header" />\n',
+    files: [{ path: 'src/client/settings.tsx', additions: 1, deletions: 1 }], truncated: false })
+  const checks = h.runtime.mergeCheck(ticket.id, { raise: false }).checks
+  expect(checks.find(item => item.key === 'diff')!.ok).toBe(false)
+  expect(checks.find(item => item.key === 'evidence')!.ok).toBe(false)
+})
+
+it('reviews tracked edits that were already dirty when the attempt started instead of hiding them from merge', async () => {
+  h = await startRuntime()
+  const { ticket } = await dispatched(h)
+  const last = ticket.assignments.at(-1)!
+  h.runtime.store.delete(KV.governance.attempt(ticket.id, last.id))
+  const baseSpawn = h.subprocess.spawn.getMockImplementation()!
+  const text = (value: string) => ({ readFrom: () => ({ text: value, nextOffset: value.length, lossy: false }) })
+  const done = Promise.resolve({ exitCode: 0, signal: null })
+  const patch = 'diff --git a/src/client/settings.tsx b/src/client/settings.tsx\n--- a/src/client/settings.tsx\n+++ b/src/client/settings.tsx\n@@ -1 +1 @@\n-<SettingsIcon />\n+<SettingsIcon slot="header" />\n'
+  h.subprocess.spawn.mockImplementation(spec => {
+    const argv = [...spec.argv]
+    while (argv[0] === 'env' || /^[A-Z_]+=/.test(argv[0] ?? '')) argv.shift()
+    if (argv[0] !== 'git') return baseSpawn(spec)
+    const command = argv.slice(1).join(' ')
+    if (command === 'status --porcelain') return { done, collected: { stdout: text(' M src/client/settings.tsx'), stderr: text('') } }
+    if (command === 'rev-parse HEAD') return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
+    if (command === 'rev-parse --git-path index') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command === 'read-tree abc1234' || command === 'add -A') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command === 'write-tree') return { done, collected: { stdout: text('def5678'), stderr: text('') } }
+    if (command.includes('diff --numstat')) return { done, collected: { stdout: text('1\t1\tsrc/client/settings.tsx'), stderr: text('') } }
+    if (command.includes('diff --stat')) return { done, collected: { stdout: text(' src/client/settings.tsx | 2 +-'), stderr: text('') } }
+    if (command.includes('diff --find-renames')) return { done, collected: { stdout: text(patch), stderr: text('') } }
+    return baseSpawn(spec)
+  })
+  const capture = (h.runtime as unknown as { captureAttempt(ticket: string, assignment: string, phase: 'start' | 'end'): Promise<void> })
+    .captureAttempt.bind(h.runtime)
+  await capture(ticket.id, last.id, 'start')
+  await capture(ticket.id, last.id, 'end')
+  const evidence = h.runtime.governance.attempt(ticket.id, last.id)!
+  expect(evidence.base).toBe('abc1234')
+  expect(evidence.dirtyAtStart).toBe(true)
+  expect(evidence.files.map(file => file.path)).toEqual(['src/client/settings.tsx'])
+  expect(evidence.patch).toContain('SettingsIcon slot="header"')
+})
+
 it('does not count a legacy screenshot record without an assignment id as evidence for the current hand-in', async () => {
   h = await startRuntime()
   const { ticket } = await dispatched(h)

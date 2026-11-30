@@ -6,6 +6,8 @@ export interface ChatReviewFile { path: string; additions: number | null; deleti
 export interface ChatReviewRecord {
   at: string
   base?: string
+  /** Tree this review was captured from, when a stable worktree tree was available. */
+  tree?: string
   stat: string
   patch: string
   files: ChatReviewFile[]
@@ -62,7 +64,7 @@ export async function captureChatReview(run: Run, cwd: string, signal: AbortSign
   } catch { return undefined }
   if (!patch.trim()) return undefined
   const truncated = patch.length > CHAT_REVIEW_MAX
-  return { at, ...base ? { base } : {}, stat: stat.trimEnd(), patch: truncated
+  return { at, ...base ? { base } : {}, ...treeOverride ? { tree: treeOverride } : {}, stat: stat.trimEnd(), patch: truncated
     ? `${patch.slice(0, CHAT_REVIEW_MAX)}\n\n[diff truncated at ${CHAT_REVIEW_MAX} characters]` : patch,
     files: filesOf(numstat), truncated }
 }
