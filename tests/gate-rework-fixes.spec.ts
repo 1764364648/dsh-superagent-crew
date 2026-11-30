@@ -95,6 +95,17 @@ it('未启用强验证的项目：记录性缺陷不再卡合并，卡片与门�
   expect(projectMergeBlockers(getProject(store, project.id)!)).toEqual([])
 })
 
+it('启用强验证的项目：未关闭缺陷仍会卡项目合并', () => {
+  const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
+  project.verification = { ...(project.verification ?? {}), policy: { ...(project.verification?.policy ?? {}), enforced: true } } as never
+  saveProject(store, project)
+  addProjectDefect(project, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major', command: 'node invoice.test.mjs',
+    checkKind: 'unit', evidence: 'FAIL 金额 100' })
+  saveProject(store, project)
+  expect(verificationBlockers(getProject(store, project.id)!).join(' ')).toContain('D-1')
+  expect(projectMergeBlockers(getProject(store, project.id)!).join(' ')).toContain('D-1')
+})
+
 it('deferred 有唯一可达路径：必须写理由，写入后不再阻塞门禁', () => {
   const project = planProject(store, { requirement: '修文档错字', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)

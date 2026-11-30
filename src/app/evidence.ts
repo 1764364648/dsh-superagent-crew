@@ -36,7 +36,19 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
     const width = file.readUInt32BE(16)
     const height = file.readUInt32BE(20)
     if (!width || !height || width > 20_000 || height > 20_000) return `PNG 尺寸非法：${width}×${height}`
-    return undefined
+    // A real PNG carries chunk-length/type/CRC records. Require at least one IDAT and an IEND so a header followed by
+    // filler cannot pass as a screenshot.
+    let offset = 8
+    let sawIdat = false
+    while (offset + 12 <= file.length) {
+      const length = file.readUInt32BE(offset)
+      const type = file.toString('ascii', offset + 4, offset + 8)
+      if (offset + 12 + length > file.length) return `PNG 的 ${type || '未知'} 块被截断`
+      if (type === 'IDAT') sawIdat = true
+      if (type === 'IEND') return sawIdat ? undefined : 'PNG 没有 IDAT 图像数据'
+      offset += 12 + length
+    }
+    return 'PNG 缺少 IEND，不是完整图片'
   }
   if (ext === 'webp') {
     if (file.toString('ascii', 0, 4) !== 'RIFF' || file.toString('ascii', 8, 12) !== 'WEBP') return 'WebP 文件头不对'
