@@ -555,6 +555,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 
 `tests/fixtures/` holds what several tests share: `host.ts`, a simulated DeepSeek Harness host; `panel-server.ts` and `panel.tsx`, the fake management API and the panel around a page; `deployment.ts`, a resolved deployment; `git.ts`, the environment of every git the tests start, which names no repository; and `async.ts`.
 
+Buildability is judged at HEAD, the release artifact. The owner chose not to rewrite history, so the intermediate commit `e8e6af7` is kept as-is even though its tree does not build alone; `0479fa3` and later run `tsc --noEmit`, the test suite and the bundled build. Screenshots are PNG or JPEG only; WebP is not an accepted evidence format.
+
 ## Persistence
 
 One SQLite file, `<stateDir>/orchestrator.sqlite`, which only the Store opens.
