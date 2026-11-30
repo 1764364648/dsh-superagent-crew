@@ -753,6 +753,17 @@ export class Governance {
     }
     return expired
   }
+  /** Withdraw a pending checkpoint that cannot be judged (for example a merge hold with an empty diff). It is recorded
+   *  as denied with the reason, but no rework is dispatched: the gate itself already sends the work back. */
+  withdrawCheckpoint(id: string, note: string): Approval | undefined {
+    const found = this.store.get(KV.governance.approval(id))
+    if (!found || found.state !== 'pending' || found.kind !== 'checkpoint') return undefined
+    const next: Approval = { ...found, state: 'denied', decidedAt: now(), decidedBy: 'system', note }
+    this.store.set(KV.governance.approval(id), next)
+    this.audit({ kind: 'checkpoint', actor: 'system', action: 'withdrawn', ticket: found.ticket,
+      detail: `${found.category}: ${note.slice(0, 200)}` })
+    return next
+  }
   decideApproval(id: string, state: 'approved' | 'denied', actor: string, note?: string): Approval {
     const found = this.store.get(KV.governance.approval(id))
     if (!found) throw new Error('Approval not found')

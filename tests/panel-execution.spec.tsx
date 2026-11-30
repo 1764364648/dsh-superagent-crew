@@ -13,31 +13,33 @@ it('shows the global task board with work-log counts, attention, the all-task ta
       value: { zh: '已开启', en: 'on' } } } }] })]
   await mount()
   await click(zh['tab.execution'])
-  expect(document.querySelector('.dt-board-title')?.textContent).toContain(zh.boardTitle)
+  expect(document.querySelector('.ct-title')?.textContent).toContain(zh.boardTitle)
   expect(server.requests.some(request => request.path === 'tickets/board')).toBe(true)
   expect(text()).toContain(zh.executorRunning)
   expect(text()).toContain(zh.boardWorkLog)
-  expect(all('.dt-board-kpi').map(kpi => kpi.textContent)).toEqual([
+  expect(all('.ct-metric').map(kpi => kpi.textContent)).toEqual([
     `5${zh.boardTotal}${zh.boardTotalNote}`, `2${zh.boardWorking}${zh.boardWorkingNote}`,
     `2${zh.boardAttention}${zh.boardAttentionNote}`, `1${zh.boardEnded}${zh.boardEndedNote}`])
-  expect(document.querySelectorAll('.dt-board-attention-row').length).toBe(2)
+  expect(document.querySelectorAll('.ct-attention-row').length).toBe(2)
   expect(text()).toContain('需要确认按钮颜色')
-  expect(all('.dt-board-task .dt-open').map(button => button.textContent)).toEqual(['修复回归', '执行中的工单', '修复回归', '截图工具', '旧工单'])
-  expect(all('.dt-board-task-meta').every(meta => meta.textContent?.startsWith('Alice'))).toBe(true)
-  expect(all('.dt-board-actor').map(actor => actor.textContent)).toEqual([zh.boardUnassigned, zh.boardUnassigned,
-    zh.boardUnassigned, zh.boardUnassigned, zh.boardUnassigned])
-  expect(all('.dt-board-origin').map(origin => origin.textContent)).toEqual(['GitHub', 'GitHub', 'GitHub', 'GitHub', 'GitHub'])
-  await click(all('.dt-board-kpi').find(kpi => kpi.textContent?.includes(zh.boardEnded))!)
-  expect(all('.dt-board-task .dt-open').map(button => button.textContent)).toEqual(['旧工单'])
+  expect(all('.ct-ledger .ct-open').map(button => button.textContent)).toEqual(['修复回归', '执行中的工单', '修复回归', '截图工具', '旧工单'])
+  // Each ledger row carries the executor, who opened the work, and the origin the task came from.
+  expect(all('.ct-row-meta').length).toBe(5)
+  expect(all('.ct-row-meta').every(meta => meta.textContent?.includes('Alice'))).toBe(true)
+  expect(all('.ct-ledger-row').map(row => row.querySelectorAll('.ct-cell')[1]?.textContent)).toEqual(['GitHub', 'GitHub', 'GitHub', 'GitHub', 'GitHub'])
+  await click(all('.ct-metric').find(kpi => kpi.textContent?.includes(zh.boardEnded))!)
+  expect(all('.ct-ledger .ct-open').map(button => button.textContent)).toEqual(['旧工单'])
   expect(text()).toContain(zh['outcome.stopped'])
-  await click(all('.dt-board-kpi').find(kpi => kpi.textContent?.includes(zh.boardAttention))!)
-  expect(all('.dt-board-task .dt-open').map(button => button.textContent)).toEqual(['修复回归', '截图工具'])
+  await click(all('.ct-metric').find(kpi => kpi.textContent?.includes(zh.boardAttention))!)
+  expect(all('.ct-ledger .ct-open').map(button => button.textContent)).toEqual(['修复回归', '截图工具'])
   await click(find(zh.boardLanes, '[role="tab"]'))
-  expect(document.querySelectorAll('.dt-board-lane').length).toBe(4)
-  expect(document.querySelectorAll('.dt-board-card').length).toBe(2)
-  expect(all('.dt-board-load .dt-lv').map(item => item.textContent)).toEqual(['执行中 2 / 3', '排队 0'])
+  expect(document.querySelectorAll('.ct-lane').length).toBe(4)
+  expect(document.querySelectorAll('.ct-lane-card').length).toBe(2)
+  const capacity = document.querySelector('.ct-cap-num')?.textContent ?? ''
+  expect(capacity).toContain('2 / 3')
+  expect(capacity).toContain('排队 0')
   // The pause is its own action: an Execution settings draft started before it still saves.
-  await click(find(zh['tab.settings'], '.dt-board-head button'))
+  await click(find(zh['tab.settings'], '.ct-head button'))
   expect(tab(zh['tab.settings']).getAttribute('aria-selected')).toBe('true')
   expect(document.querySelector('.dt-settings-link[aria-current="page"]')?.textContent).toBe(zh['promptPart.runtime/work'])
   await type(field<HTMLInputElement>(zh.maxWorkers), '4')
@@ -55,7 +57,7 @@ it('shows the global task board with work-log counts, attention, the all-task ta
 it('stops an open Ticket from its page after confirmation', async () => {
   await mount()
   await click(zh['tab.execution'])
-  await click(all('.dt-board-task .dt-open').find(button => button.textContent === '修复回归')!)
+  await click(all('.ct-ledger .ct-open').find(button => button.textContent === '修复回归')!)
   await click(zh.stop)
   expect(server.requests.some(request => request.path.endsWith('/stop'))).toBe(false)
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('停止“修复回归”')
@@ -66,7 +68,7 @@ it('stops an open Ticket from its page after confirmation', async () => {
 it('shows a Ticket with its stage, its Mandate details with the Trigger and Decision behind it, its Threads, and the rest behind disclosures', async () => {
   await mount()
   await click(zh['tab.execution'])
-  await click(all('.dt-board-task .dt-open').find(button => button.textContent === '修复回归')!)
+  await click(all('.ct-ledger .ct-open').find(button => button.textContent === '修复回归')!)
   expect(document.querySelector('.dt-page-title h2')?.textContent).toBe('修复回归')
   // Progress is in the Channels and the Session, so the page has no report section.
   expect(all('.dt-section-title').map(title => title.querySelector('.dt-section-name')?.textContent)).toEqual(['授权详情', '未送达的输入', '订阅的线程'])
@@ -106,7 +108,7 @@ it('links a question to its Channel, folds consecutive automated messages among 
     '2026-09-22T00:06:00Z', 1), ci('i2', '2026-09-22T00:05:00Z', 0)] }
   await mount()
   await click(zh['tab.execution'])
-  await click(all('.dt-board-task .dt-open').find(button => button.textContent === '修复回归')!)
+  await click(all('.ct-ledger .ct-open').find(button => button.textContent === '修复回归')!)
   expect(all('.dt-banner a').map(link => [link.textContent, link.getAttribute('href')])).toEqual([['去飞书回答',
     'https://applink.feishu.cn/client/chat/open?openChatId=oc_1']])
   await click('已送达的输入 · 2')
@@ -138,7 +140,7 @@ it('offers a Ticket awaiting review its review place and Session in the page hea
 it('keeps what a person types in the Execution settings, converting it once on save', async () => {
   await mount()
   await click(zh['tab.execution'])
-  await click(find(zh['tab.settings'], '.dt-board-head button'))
+  await click(find(zh['tab.settings'], '.ct-head button'))
   const blocked = () => field<HTMLInputElement>(zh.blockedCommands), root = () => field<HTMLInputElement>(zh.executionDirectory),
     workers = () => field<HTMLInputElement>(zh.maxWorkers)
   // A separator typed before the next command, a space inside a path and a cleared number stay as typed.
@@ -237,8 +239,8 @@ it('words an ended Ticket by its outcome, on its row and its page, with a person
   server.ticketDetails.t5 = { ...server.ticketDetails.t1!, ...fields, stage: 'ended' }
   await mount()
   await click(zh['tab.execution'])
-  await click(all('.dt-board-kpi').find(kpi => kpi.textContent?.includes(zh.boardEnded))!)
-  expect(all('.dt-board-status .dt-stage').map(stage => stage.textContent)).toEqual([zh['outcome.merged'], zh['outcome.stopped']])
+  await click(all('.ct-metric').find(kpi => kpi.textContent?.includes(zh.boardEnded))!)
+  expect(all('.ct-ledger-row .ct-chip').map(chip => chip.textContent)).toEqual([zh['outcome.merged'], zh['outcome.stopped']])
   await click('已合并的工单')
   expect(document.querySelector('.dt-status-line .dt-stage')?.textContent).toBe(zh['outcome.merged'])
   expect(text()).toContain(zh['outcome.merged'])

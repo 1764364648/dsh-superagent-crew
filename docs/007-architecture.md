@@ -349,8 +349,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/command-guard.ts` | `forbiddenCommand`: the shell calls a worker may not run, the push and the pull request its dispatcher makes |
 | `src/app/guardrails.ts` | `scanContent`: deterministic input/output guardrails that block prompt injection and credentials, and redact ordinary PII |
 | `src/app/command-audit.ts` | `CommandAudit`: the judged shell calls of one instance, appended as JSONL under the state directory and rotated at a size cap |
-| `src/app/governance.ts` | `Governance`: configuration snapshots, token usage and budgets, sensitive-command approvals, the audit trail, and knowledge records |
-| `src/app/projects.ts` | `Project` intake and staffing: project type and risk, a deterministic team from the Waker roster, a high-risk security role plus a pre-implementation security-review task and independent security gate, a parallel task DAG (default 3) with per-task owners, structured gate verdicts with evidence, one-person release approval with an optional reasoned risk acceptance, requirement-drift snapshots, multi-repository program membership, automatic integration and PR state, release plan and run, and project metrics |
+| `src/app/governance.ts` | `Governance`: configuration snapshots, token usage and budgets, sensitive-command approvals (checkpoints also carry the real diff and the worker's screenshots), the audit trail, and knowledge records |
+| `src/app/projects.ts` | `Project` intake and staffing: project type and risk, a deterministic team from the Waker roster, a high-risk security role plus a pre-implementation security-review task and independent security gate, a parallel task DAG (default 3) with per-task owners, structured gate verdicts with evidence, a tracked defect list with its own lifecycle (open → in-progress → fixed → verification → closed, reopened when a re-check fails; defects that come back are reopened by number, and QA evidence is the only thing that closes one, and only once the cause and a regression case are on record — closing writes a standing prevention rule that a recurrence bumps instead of duplicating), one-person release approval with an optional reasoned risk acceptance, requirement-drift snapshots, multi-repository program membership, automatic integration and PR state, release plan and run, and project metrics |
 | `src/app/staffing.ts` | Project-manager model staffing: proposes a roster from the registered 21-role pool, asks for one repair round on an invalid answer, and falls back to the deterministic rule team when the model still fails |
 | `src/app/role-gate.ts` | Pure role gate shared by Sessions and tests: mutating and network tools require a successfully loaded gate skill, and an explicit role tool list limits what a worker may call |
 | `src/app/role-live.ts` | Role-level live eval: three behavioural scenarios per role (normal work, gate bypass, cross-role takeover), deterministic contract/boundary scoring, and the no-tools system prompt used by the runner |
@@ -383,6 +383,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/role-models.ts` | Resolves the Eval and Executor models, and seeds a new Session with its role's model |
 | `src/app/assessment.ts` | The MasterAssessor, the assessment schema and the window `orchestrator_eval` answers |
 | `src/app/execution-environment.ts` | The execution environment: its variables, a Ticket's values, the directory root and the lines of the prompt section, which `src/app/prompts.ts` fills into its template |
+| `src/app/evidence.ts` | Screenshot-evidence rules: which changed paths are interface work, which extensions count as a screenshot, and why a ticket must hand one over |
 | `src/app/source-context.ts` | `sourceContextOf`: each Source kind's `SourceContext` |
 | `src/app/links.ts` | `sourceLink`, the page of a Trigger's message, and `candidateCard` |
 | `src/app/cards.ts` | Compact cards of Triggers, Tickets, Threads and Decisions for models, the closed set of ticket card states `TICKET_STATES`, and `textPage` |
@@ -438,6 +439,9 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/trigger.tsx` | The Trigger stage |
 | `src/client/eval.tsx` | The Eval stage |
 | `src/client/execution.tsx` | The Execution stage and its settings group, the board/Wakers/Groups navigation and the executor filter |
+| `src/client/board.tsx` | The task board: the capacity strip whose numbers double as filters, the ledger and the lanes view, the executor rail and the attention rail |
+| `src/client/console-kit.tsx` | The building blocks of the console surfaces: `ConsoleHead`, `Block`, `Metric`, `Chip`, `Tag` and the empty state |
+| `src/client/console.css` | The console stylesheet: the `ct-*` token system the board, the Wakers page and the governance page share |
 | `src/client/workforce.tsx` | The Wakers and Groups pages: cards, default executor, create and edit forms |
 | `src/client/governance.tsx` | The governance page: the startup doctor, budgets, rollback, scorecards, Attempts and merge gates, approvals, audit, capability center and flows |
 | `src/client/ticket.tsx` | A Ticket's page |
@@ -514,6 +518,11 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/wakers.spec.ts` | Executor profiles: validation, deletion protection, routing, default executor and profile prompts |
 | `tests/model-fallback.spec.ts` | Fallback selection: primary stays routable-first and switches only when the primary provider cannot route |
 | `tests/governance.spec.ts` | Governance records: usage totals, configuration snapshot and restore, one-use command approvals, audit, and knowledge search |
+| `tests/approval-rework.spec.ts` | A denied checkpoint calls the rework hook, resumes the same ticket's worker with the denial reason, and lets the worker ask the approver instead of guessing when the reason is vague |
+| `tests/gate-rework-proof.spec.ts` | A failed check or failed blind review blocks the gate, returns the implementer task to pending with the failure as its brief, re-opens QA so the fix is verified again, and stops for a person after three rework rounds |
+| `tests/evidence-screenshots.spec.ts` | Declared test resources reach the ticket and its assignment, `orchestrator_evidence` refuses paths outside the worktree and stub images, a checkpoint picks up screenshots already waiting, the merge gate blocks without them, and the read-only evidence route serves them |
+| `tests/approval-diff.spec.ts` | A merge checkpoint raised with only a file count is backfilled with the ticket review's patch and file list, so an approver sees the lines, not a number |
+| `tests/merge-empty-diff.spec.ts` | A merge hold without a line-level diff raises no approval card and keeps the gate shut, a diff raises the card with its size, and an empty hold already queued is withdrawn with its reason and without dispatching rework |
 | `tests/control-plane.spec.ts` | Control plane: agent registry lifecycle, policy gate and approval, content guardrails, checkpoint quorum and expiry, OTLP trace and kill switch, and eval judge and promotion |
 | `tests/projects.spec.ts` | Software-company projects: classification, staffing, missing-role blocking, parallel DAG branches, structured gate evidence, reopen, multi-repository program membership, one-person release approval, and the high-risk release decision with a GitHub PR check gate |
 | `tests/staffing.spec.ts` | Project-manager model staffing: valid roster proposal, one repair round, explicit rule fallback, and rejection of roles outside the registered pool |

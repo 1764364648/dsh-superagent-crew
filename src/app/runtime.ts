@@ -689,18 +689,30 @@ export class Runtime extends Service implements SourceHost {
     const review = this.store.get(KV.chat.review(ticketId))
     const evidence = last ? this.governance.attempt(ticketId, last.id) : undefined
     const record = this.store.get(KV.governance.merge(ticketId))
-    const pending = this.governance.approvals().some(item => item.ticket === ticketId && item.state === 'pending')
     const checkpoint = this.governance.approvedCheckpoint(ticketId, 'merge')
     // A UI change or a run on a declared device must hand over the real screen; the gate refuses without one.
     const needShots = screenshotRequirement(ticket, evidence?.files ?? [])
     const shots = this.governance.screenshots(ticketId)?.images ?? []
+    // The patch a person is asked to sign off on: the attempt's own diff first, the ticket-level review as fallback.
+    const patchText = (evidence?.patch?.trim() ? evidence.patch : review?.patch ?? '')
+    const filesForReview = evidence?.files?.length ? evidence.files : review?.files ?? []
+    // A merge checkpoint with no line-level diff is a card a person cannot judge ("0 个文件"): withdraw it here and
+    // leave the gate shut, instead of parking an empty approval in the queue.
+    if (!patchText.trim()) {
+      for (const item of this.governance.approvals()) {
+        if (item.kind !== 'checkpoint' || item.subject !== 'merge' || item.ticket !== ticketId || item.state !== 'pending') continue
+        this.governance.withdrawCheckpoint(item.id, '没有逐行改动（patch 为空）：先让执行者把改动留在工单工作树，再发起合并审批')
+      }
+    }
+    const pending = this.governance.approvals().some(item => item.ticket === ticketId && item.state === 'pending')
     // A merge is a human checkpoint by default: the first check raises one pending request with the head and report as evidence.
     // A reverted merge is not merged, so it needs a fresh checkpoint before it can be merged again.
-    if (!checkpoint && (!record || record.revertedAt)) {
+    // Nothing to read means nothing to sign: without a line-level diff the gate refuses and sends the work back instead of
+    // parking an empty card in the approval queue (the exact card a person cannot judge).
+    if (!checkpoint && (!record || record.revertedAt) && patchText.trim()) {
       const repository = this.store.settings().executor.repository || 'repository'
-      const review = this.store.get(KV.chat.review(ticketId))
-      const files = evidence?.files?.length ? evidence.files : review?.files ?? []
-      const patch = evidence?.patch ?? review?.patch
+      const files = filesForReview
+      const patch = patchText
       const fileLines = files.slice(0, 10).map(file => {
         const add = file.additions === null ? '?' : `+${file.additions}`
         const del = file.deletions === null ? '?' : `-${file.deletions}`
@@ -736,17 +748,21 @@ export class Runtime extends Service implements SourceHost {
     const checks = [
       { key: 'ended', label: '工单已结束', ok: !!ticket.ended, detail: ticket.ended?.at ?? '仍开放' },
       { key: 'report', label: '最新报告 ready', ok: report === 'ready', detail: report ?? '没有报告' },
-      { key: 'diff', label: '最新 Attempt 有 diff', ok: !!evidence?.files.length, detail: evidence ? `${evidence.files.length} 文件` : '没有 attempt 证据' },
+      { key: 'diff', label: '最新 Attempt 有改动文件', ok: !!evidence?.files.length, detail: evidence ? `${evidence.files.length} 文件` : '没有 attempt 证据' },
+      { key: 'evidence', label: '有可审的逐行改动', ok: !!patchText.trim(),
+        detail: patchText.trim() ? `${filesForReview.length} 文件 · diff ${patchText.length} 字符`
+          : '没有逐行改动（patch 为空）：先把改动留在工单工作树，再发起合并（未发起人审）' },
       { key: 'base', label: '起点/终点已记录', ok: !!evidence?.base && !!evidence.head, detail: evidence ? `${evidence.base?.slice(0, 8) ?? '?'}..${evidence.head?.slice(0, 8) ?? '?'}` : '缺失' },
       { key: 'review', label: '代码审查事件已记录', ok: this.flowDone(ticketId, 'review'), detail: this.flowDone(ticketId, 'review') ? 'done' : 'pending' },
       { key: 'quality', label: '质量门事件已记录', ok: this.flowDone(ticketId, 'quality'), detail: this.flowDone(ticketId, 'quality') ? 'done' : 'pending' },
-      { key: 'project', label: '项目验证与门禁未通过', ok: projectBlockers.length === 0, detail: projectDetail },
+      { key: 'project', label: '项目验证与门禁通过', ok: projectBlockers.length === 0, detail: projectDetail },
       { key: 'screenshots', label: '界面/测试截图已交', ok: !needShots || shots.length > 0,
         detail: !needShots ? '不适用' : shots.length
           ? `${shots.length} 张：${shots.slice(0, 2).map(image => image.caption ?? basename(image.path)).join('、')}`
           : `缺少：${needShots}` },
       { key: 'approval', label: '没有待审批命令', ok: !pending, detail: pending ? '仍有 pending 审批' : '无' },
-      { key: 'checkpoint', label: '合并人审已通过', ok: !!checkpoint, detail: checkpoint ? `审批 ${checkpoint.id}` : '需要一位人审批准合并检查点（已发起）' },
+      { key: 'checkpoint', label: '合并人审已通过', ok: !!checkpoint,
+        detail: checkpoint ? `审批 ${checkpoint.id}` : patchText.trim() ? '需要一位人审批准合并检查点（已发起）' : '缺 diff，未发起人审：先补齐改动再走审批' },
       { key: 'repository', label: '仓库已配置', ok: !!repository, detail: repository || 'execution.repository 为空' },
       { key: 'merged', label: '未重复合并', ok: !record || !!record.revertedAt, detail: record?.revertedAt ? '已回滚' : record ? '已合并' : '尚未合并' },
     ]
