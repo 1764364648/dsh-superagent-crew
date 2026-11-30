@@ -102,17 +102,19 @@ export function BoardStatus({ filter: current, state, reload }: {
         </div>
         {mode === 'list' ? (rows.length ? <>
           <div className="ct-ledger-cols" role="presentation">
-            <span>#</span><span /><span>{t('boardTask')}</span><span>{t('boardExecutor')}</span>
+            <span>#</span><span>{t('boardTask')}</span><span>{t('boardExecutor')}</span>
             <span>{t('boardOrigin')}</span><span>{t('boardUpdated')}</span>
           </div>
           {rows.map((ticket, index) => {
             const thread = ticket.threads[0]
             return <div className="ct-ledger-row" data-state={laneOf(ticket)} key={ticket.id} role="row">
               <span className="ct-idx">{String(index + 1).padStart(2, '0')}</span>
-              <span><TicketChip ticket={ticket} /></span>
               <div style={{ minWidth: 0 }}>
-                <button type="button" className="ct-open ct-row-title" onClick={() => open(ticket.id)}>{ticket.title}</button>
-                <div className="ct-row-meta">{ticket.executor ? <span className="ct-who">{ticket.executor.name} · </span> : null}
+                <div className="ct-row-head">
+                  <button type="button" className="ct-open ct-row-title" onClick={() => open(ticket.id)}>{ticket.title}</button>
+                  <TicketChip ticket={ticket} /></div>
+                <div className="ct-row-meta"><span className="ct-meta-state">{ticketMark(t, ticket).label}</span>
+                  {ticket.executor ? <span className="ct-who">{ticket.executor.name} · </span> : null}
                   {actorName(t, ticket.actor) || t('boardUnknown')}{ticket.summary ? ` · ${ticket.summary}` : ''}</div>
               </div>
               <span className="ct-cell">{ticket.executor ? <>{ticket.executor.name}

@@ -525,8 +525,9 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
         <div className="ct-gates">{current.gates.map(gate => <div key={gate.id} className="ct-gate" data-state={gate.status}>
           <div className="ct-gate-head"><span className="ct-gate-title">{gate.label}</span>
             <Chip tone={toneOfGate(gate.status)} label={gateState[gate.status] ?? gate.status} plain /></div>
-          {gate.blockers && gate.blockers.length > 0 && <p className="ct-gate-note" style={{ color: 'var(--dsw-alias-state-error-primary)' }}>
-            未完成：{gate.blockers.join('；')}</p>}
+          {gate.blockers && gate.blockers.length > 0 && <div className="ct-gate-blockers">
+            <span className="ct-gate-blocker-lead">未完成</span>
+            <ul>{gate.blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul></div>}
           {(gate.requiredApprovals ?? 1) > 1 && <p className="ct-gate-note">
             多签 {(gate.approvals ?? []).length}/{gate.requiredApprovals}：{(gate.approvals ?? []).map(item => item.actor).join('、') || '尚无签字'}</p>}
           {gate.evidence && <p className="ct-gate-note">{gate.decision === 'failed' ? '不通过' : '通过'}：{gate.evidence}</p>}
@@ -540,15 +541,17 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
 
         <hr className="ct-divider" />
         <h3 className="ct-h2">任务 DAG</h3>
+        <p className="ct-scroll-hint">窄宽下隐藏了流程节点与前置列，完整链路见工单详情。</p>
         <div className="ct-scroll">
           <table className="ct-table ct-dag">
             <thead><tr><th>#</th><th>任务</th><th>岗位 / 负责人</th><th>流程节点 / skill</th><th>前置</th><th>状态</th></tr></thead>
             <tbody>{current.workItems.map((item, index) => <tr key={item.id}>
               <td className="ct-idx">{index + 1}</td>
-              <td><div className="ct-dag-title">{item.title}</div><div className="ct-dag-text">{item.objective}</div></td>
+              <td><div className="ct-dag-title">{item.title}</div><div className="ct-dag-text">{item.objective}</div>
+                <div className="ct-dag-role">岗位 · {item.roleName}</div></td>
               <td><div className="ct-dag-title">{item.roleName}</div><div className="ct-dag-text">{item.owner?.profileName && item.owner.profileName !== item.roleName ? item.owner.profileName : '项目经理指派'}</div></td>
               <td><div className="ct-dag-title">{item.flowNode ?? '—'}</div><div className="ct-dag-text">{item.flowSkill ?? (item.flowNode === 'release' ? '人签字' : '—')}</div></td>
-              <td className="ct-mono ct-dag-deps" style={{ fontSize: 11 }} title={item.dependsOn.join(', ')}>{item.dependsOn.length ? item.dependsOn.join(', ') : '—'}</td>
+              <td className="ct-mono ct-dag-deps" title={item.dependsOn.join(', ')}>{item.dependsOn.length ? item.dependsOn.join(', ') : '—'}</td>
               <td><Chip tone={toneOfItem(item.status)} label={itemState[item.status] ?? item.status} plain />
                 {item.status === 'blocked' && <Button size="sm" variant="outline"
                   disabled={busy} onClick={() => void reopen(current.id, item.id)}>重开</Button>}
@@ -1099,24 +1102,24 @@ function Capabilities({ data, remove, confirm, reload }: { data: GovernanceView;
       <div className="ct-split2">
         <div>
           <h3 className="ct-h2">{t('governance.skills')}</h3>
-          <table className="ct-table"><tbody>
+          <div className="ct-scroll"><table className="ct-table"><tbody>
             {data.capabilities.skills.map(skill => <tr key={skill.name}><th style={{ width: '45%' }}><code className="ct-mono">{skill.name}</code></th>
               <td className="ct-muted">{skill.owners.join(', ')}</td></tr>)}
-          </tbody></table>
+          </tbody></table></div>
         </div>
         <div>
           <h3 className="ct-h2">{t('governance.tools')}</h3>
-          <table className="ct-table"><tbody>
+          <div className="ct-scroll"><table className="ct-table"><tbody>
             {data.capabilities.tools.map(tool => <tr key={tool.name}><th style={{ width: '45%' }}><code className="ct-mono">{tool.name}</code></th>
               <td className="ct-muted">{tool.owners.length ? tool.owners.join(', ') : '—'}</td></tr>)}
-          </tbody></table>
+          </tbody></table></div>
         </div>
       </div>
       <h3 className="ct-h2">{t('governance.memory')}</h3>
-      {data.capabilities.memory.length === 0 ? <p className="ct-muted" style={{ margin: 0 }}>{t('governance.noData')}</p> : <table className="ct-table">
+      {data.capabilities.memory.length === 0 ? <p className="ct-muted" style={{ margin: 0 }}>{t('governance.noData')}</p> : <div className="ct-scroll"><table className="ct-table">
         <tbody>{data.capabilities.memory.map(item => <tr key={item.id}><th style={{ width: 180 }}>{item.name}<div className="ct-muted">{item.role}</div></th>
           <td>{item.memory}</td></tr>)}</tbody>
-      </table>}
+      </table></div>}
     </Block>
     <Block id="knowledge" title={t('governance.knowledge')} count={data.capabilities.knowledge.length}
       hint="候选条目先进候选区，确认后才参与检索；被引用的次数会显示出来。">
