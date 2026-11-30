@@ -340,6 +340,7 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   } },
   'GET workforce': { answer: () => ({ team: { available: false }, fallback: null, wakers: [], groups: [] }) },
   'GET governance': { answer: () => ({} as unknown as ApiResponse<'GET governance'>) },
+  'GET governance/live': { query: ['limit'], answer: () => ({ at: '2026-09-22T00:00:00Z', projects: [] }) },
   'POST governance/projects/staffing': { body: true, answer: ({ body }) => ({
     source: 'rules', rationale: `fixture fallback for ${body.requirement}`, roles: ['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release'] } as unknown as ApiResponse<'POST governance/projects/staffing'>) },
   'POST governance/projects': { body: true, answer: ({ body }) => ({ ...body, id: 'proj-1', title: body.title ?? '项目',
