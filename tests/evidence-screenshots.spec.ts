@@ -380,6 +380,75 @@ it('refuses a UI ready report when no diff could be captured, instead of deferri
   expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'diff')!.ok).toBe(false)
 })
 
+it('a failed diff capture after the tree moved drops the old patch instead of reusing it', async () => {
+  h = await startRuntime()
+  const trigger = feishu('9', '@bot 审批页按钮圆角')
+  h.runtime.receive(trigger)
+  await h.runtime.idle()
+  const result = await h.route({ kind: 'accept', trigger_id: trigger.id, title: '审批页按钮圆角', worktree_name: 'diff-timeout-after-tree',
+    acknowledgement: '收到，改审批页按钮。' })
+  await h.runtime.idle()
+  const ticket = h.runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
+  const directory = ticket.execution!.directory!
+  mkdirSync(join(directory, 'src/client'), { recursive: true })
+  writeFileSync(join(directory, 'src/client/governance.tsx'), 'export const rounded = true\n')
+  const baseSpawn = h.subprocess.spawn.getMockImplementation()!
+  const text = (value: string) => ({ readFrom: () => ({ text: value, nextOffset: value.length, lossy: false }) })
+  const done = Promise.resolve({ exitCode: 0, signal: null })
+  const bad = Promise.resolve({ exitCode: 1, signal: null })
+  const patch = 'diff --git a/src/client/governance.tsx b/src/client/governance.tsx\n--- a/src/client/governance.tsx\n+++ b/src/client/governance.tsx\n@@ -1 +1,2 @@\n export const rounded = true\n+// rounded\n'
+  let tree = 'def5678'
+  let diffFails = false
+  h.subprocess.spawn.mockImplementation(spec => {
+    const argv = [...spec.argv]
+    while (argv[0] === 'env' || /^[A-Z_]+=/.test(argv[0] ?? '')) argv.shift()
+    if (argv[0] !== 'git') return baseSpawn(spec)
+    const command = argv.slice(1).join(' ')
+    if (command === 'config --get dsh.base') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command.startsWith('merge-base ')) return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
+    if (command === 'rev-parse HEAD') return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
+    if (command === 'read-tree abc1234' || command === 'add -A') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command === 'write-tree') return { done, collected: { stdout: text(tree), stderr: text('') } }
+    if (command === 'status --porcelain') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command.includes('diff --numstat') || command.includes('diff --stat') || command.includes('diff --find-renames')) {
+      if (diffFails) return { done: bad, collected: { stdout: text(''), stderr: text('timed out') } }
+      if (command.includes('diff --numstat')) return { done, collected: { stdout: text('2\t0\tsrc/client/governance.tsx'), stderr: text('') } }
+      if (command.includes('diff --stat')) return { done, collected: { stdout: text(' src/client/governance.tsx | 2 ++'), stderr: text('') } }
+      return { done, collected: { stdout: text(patch), stderr: text('') } }
+    }
+    return baseSpawn(spec)
+  })
+  const shot = screenshot(h, ticket.id, 'settings-before-timeout.png')
+  await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页' }] })
+  expect(h.runtime.governance.attempt(ticket.id, ticket.assignments.at(-1)!.id)?.patch).toContain('rounded')
+  // The worktree moved (a new tree) and the diff capture now fails. Keeping the old patch would show the approver a
+  // small diff while merge commits the new tree; the attempt must be cleared and the hand-in refused.
+  tree = 'def9999'
+  diffFails = true
+  const requirement = await h.runtime.requiredScreenshot(ticket.id)
+  expect(requirement).toBeTruthy()
+  const attempt = h.runtime.governance.attempt(ticket.id, ticket.assignments.at(-1)!.id)!
+  expect(attempt.tree).toBe('def9999')
+  expect(attempt.patch).toBe('')
+  expect(attempt.files).toEqual([])
+})
+
+
+it('lets an Android-only UI ticket report ready without a diff when no device was declared', async () => {
+  h = await startRuntime()
+  const trigger = feishu('10', '@bot 安卓设置页图标换位置')
+  h.runtime.receive(trigger)
+  await h.runtime.idle()
+  const result = await h.route({ kind: 'accept', trigger_id: trigger.id, title: '安卓设置页图标换位置', worktree_name: 'android-no-device',
+    acknowledgement: '收到，改安卓设置页图标。' })
+  await h.runtime.idle()
+  const ticket = h.runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
+  // No captured diff and no declared device: Android cannot be rendered here, so ready must not be blocked by the
+  // desktop UI-only guard. The same wording with desktop work is rejected in the earlier test.
+  await expect(h.runtime.requiredScreenshot(ticket.id)).resolves.toBeUndefined()
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: '图标已换' })).resolves.toBeTruthy()
+})
+
 it('asks no interface screenshot of an Android app nobody declared a device for, but still asks it of desktop work', () => {
   const android = [{ path: 'app/src/main/java/com/loglens/ui/SettingsScreen.kt' }]
   const desktop = [{ path: 'src/client/settings.tsx' }]

@@ -23,7 +23,7 @@ import { SourceRegistry } from '../sources/registry.ts'
 import { Commands } from '../infra/commands.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, executionRoot, ticketEnvironment, type Variable } from './execution-environment.ts'
-import { MAX_SCREENSHOT_BYTES, describesUiWork, isScreenshotPath, screenshotImageOk, screenshotRequirement } from './evidence.ts'
+import { MAX_SCREENSHOT_BYTES, androidWork, describesUiWork, isScreenshotPath, screenshotImageOk, screenshotRequirement } from './evidence.ts'
 import { KNOWN_WORKER_TOOLS, governanceView, type DoctorCheck, type DoctorReport, type GovernanceView, type MergeCheck } from './views/governance.ts'
 import { listGroups, listWakers, profileOf } from './wakers.ts'
 import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjectTicket, blockProjectItem, cancelProject, decideProjectGate as decideProjectGateModel, finishProjectItem, getProject,
@@ -624,13 +624,18 @@ export class Runtime extends Service implements SourceHost {
       const tree = committed ? await this.workingTree(directory, committed) : ''
       const record = await captureChatReview((argv, cwd, signal) => runAsWorker(this.ctx.subprocess, argv, cwd, signal), directory,
         this.lifetime, new Date().toISOString(), previous?.base, tree || undefined).catch(() => undefined)
+      // A capture timeout or truncated diff leaves no record. If the worktree tree moved since the previous capture,
+      // keeping the old patch would let the approver see a small diff while the merge commits a different tree. Fail
+      // closed: drop the stale patch/files whenever the tree is new or could not be computed.
+      const treeIsSame = !!tree && tree === previous?.tree
+      const keepPrevious = !record && treeIsSame
       const evidence: AttemptEvidence = { ticket: ticketId, assignmentId,
         index: previous?.index ?? ticket.assignments.findIndex(item => item.id === assignmentId) + 1,
         at: new Date().toISOString(), ...((assignment.startedAt ?? previous?.startedAt) ? { startedAt: assignment.startedAt ?? previous?.startedAt } : {}),
         ...(assignment.endedAt ? { endedAt: assignment.endedAt } : {}), ...((record?.base ?? previous?.base) ? { base: (record?.base ?? previous?.base)! } : {}),
         ...(head ? { head } : {}), ...(tree ? { tree } : {}), dirtyAtStart: previous?.dirtyAtStart ?? false, untracked: previous?.untracked ?? [],
-        stat: record?.stat ?? previous?.stat ?? '', patch: record?.patch ?? previous?.patch ?? '',
-        files: record?.files ?? previous?.files ?? [], truncated: record?.truncated ?? previous?.truncated ?? false,
+        stat: record?.stat ?? (keepPrevious ? previous?.stat ?? '' : ''), patch: record?.patch ?? (keepPrevious ? previous?.patch ?? '' : ''),
+        files: record?.files ?? (keepPrevious ? previous?.files ?? [] : []), truncated: record?.truncated ?? (keepPrevious ? previous?.truncated ?? false : false),
         ...(assignment.report ? { reportState: assignment.report.state, reportSummary: assignment.report.summary } : {}) }
       this.governance.saveAttempt(evidence)
     } catch (error) {
@@ -704,7 +709,9 @@ export class Runtime extends Service implements SourceHost {
     const files = this.filesForReview(ticketId)
     // A UI ticket with no diff and no declared device cannot be merged; fail at hand-in instead of after the worker
     // can no longer submit. A declared test resource is different: its screenshot is the evidence of the run.
-    if (!files.length && !(ticket.execution?.testResources ?? []).length && describesUiWork(ticket)) {
+    const ticketText = `${ticket.title} ${ticket.execution?.assignment ?? ''}`
+    if (!files.length && !(ticket.execution?.testResources ?? []).length && describesUiWork(ticket)
+      && !androidWork(files, ticketText)) {
       return '还没有可审的代码改动：先把改动留在工单工作树，再交截图和 ready'
     }
     // The ready report must apply the same file list the merge gate sees, otherwise UI-only work whose diff lives in

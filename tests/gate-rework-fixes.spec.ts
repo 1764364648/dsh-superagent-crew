@@ -258,6 +258,22 @@ it('风险接受只放行缺陷/QA 阻塞，不放行等待发布门禁的无关
   expect(after.status).toBe('blocked')
 })
 
+it('风险接受不放行仅“等待安全验收”的 blocked 实现任务', () => {
+  const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
+  saveProject(store, project)
+  const implement = project.workItems.find(work => work.role === 'implementer')!
+  implement.status = 'blocked'
+  implement.detail = '等待安全验收：安全门尚未通过'
+  saveProject(store, project)
+  addProjectDefect(project, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major',
+    command: 'node invoice.test.mjs', checkKind: 'unit', evidence: 'FAIL' })
+  saveProject(store, project)
+  deferProjectDefect(store, project.id, (project.defects ?? [])[0]!.id, '已与需求方确认：本次只修金额边界，接受其余风险', 'Admin')
+  const after = getProject(store, project.id)!
+  expect(after.workItems.find(work => work.id === implement.id)!.status).toBe('blocked')
+  expect(after.status).toBe('blocked')
+})
+
 it('立项时新建座位是事务：写座位失败不会留下半套编制', () => {
   const beforeWakers = listWakers(store)
   const beforeProjects = listProjects(store).length

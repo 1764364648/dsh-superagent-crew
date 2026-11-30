@@ -2056,9 +2056,10 @@ export function deferProjectDefect(store: Store, projectId: string, defectId: st
       // Both quality caps and hand-in caps leave an item blocked; QA can also be blocked on the same defects. Only an
       // implementer whose own detail names the rework/cap, QA with defect verification, or an item that explicitly names
       // this defect may be released; a deploy item waiting on a security/release gate must not be marked done.
-      const reworkBound = /缺陷|返工|轮|质量|交接|根因|回归|复验|验收|QA/i.test(item.detail ?? '')
+      // `验收` alone is a gate wait, not a rework cap: a worker blocked on "等待安全验收" must stay blocked.
+      const reworkBound = /缺陷|返工|轮|质量|交接|根因|回归|复验|QA/i.test(item.detail ?? '')
       const waiting = (IMPLEMENT_ROLES.includes(item.role) && reworkBound)
-        || (item.role === 'qa' && /缺陷|验证|验收|复核|复验|返工|QA/i.test(item.detail ?? ''))
+        || (item.role === 'qa' && /缺陷|验证|复核|复验|返工|QA/i.test(item.detail ?? ''))
         || (item.detail ?? '').includes(defect.id)
       if (!waiting) continue
       item.status = 'done'
