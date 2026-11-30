@@ -70,6 +70,8 @@ export interface ScreenshotEvidence {
   ticket: string
   at: string
   assignmentId?: string
+  /** The exact attempt/head/patch these screens belong to; a new diff makes them stale even inside one assignment. */
+  binding?: string
   note?: string
   images: { path: string; caption?: string; bytes: number }[]
 }
@@ -671,13 +673,14 @@ export class Governance {
     const previous = this.screenshots(ticket)
     // Screenshots belong to the attempt that produced them: after a rework the old attempt's screen proves nothing
     // about the new code, so a different assignment starts a fresh set instead of merging the stale images in.
-    // Only the same, explicitly identified attempt may merge. A legacy record without an assignment id must not leak
-    // its old screen into a new attempt, and an absent id must not be treated as a wildcard.
-    const sameAttempt = !!assignmentId && !!previous?.assignmentId && previous.assignmentId === assignmentId
-    const merged = [...images, ...(sameAttempt ? previous?.images ?? [] : [])].filter((image, index, all) => image.path
+    // Only the same, explicitly identified attempt with the same diff may merge; a new diff starts a fresh set even
+    // inside one assignment, so an old screen cannot be replayed as evidence for changed code.
+    const sameEvidence = !!assignmentId && !!previous?.assignmentId && previous.assignmentId === assignmentId
+      && previous.binding === binding
+    const merged = [...images, ...(sameEvidence ? previous?.images ?? [] : [])].filter((image, index, all) => image.path
       && all.findIndex(other => other.path === image.path) === index).slice(0, 8)
     const record: ScreenshotEvidence = { ticket, at: now(), images: merged,
-      ...(assignmentId ? { assignmentId } : {}), ...(note ? { note: note.slice(0, 400) } : {}) }
+      ...(assignmentId ? { assignmentId } : {}), binding, ...(note ? { note: note.slice(0, 400) } : {}) }
     this.store.set(KV.governance.screenshots(ticket), record)
     // A checkpoint already waiting for this ticket gets the screenshots too, so the person reviewing it sees them without a reopen.
     for (const approval of this.approvals()) {

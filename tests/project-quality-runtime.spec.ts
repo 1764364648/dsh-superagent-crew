@@ -36,6 +36,23 @@ it('runProjectQuality closes a fixed defect only after the same command passes i
   expect(defect.verifiedBy).toBe('Admin')
 })
 
+it('honours the explicit check kind instead of reclassifying the command and mismatching the defect', async () => {
+  h = await startRuntime()
+  directory = mkdtempSync(join(tmpdir(), 'project-quality-kind-'))
+  let project = planProject(h.runtime.store, { requirement: '修复发票金额边界并补集成用例', type: 'bugfix', risk: 'low',
+    repository: directory }, 'Admin')
+  saveProject(h.runtime.store, project)
+  project = updateProjectVerification(h.runtime.store, project.id, { enforced: true, reviewPasses: 1, required: ['integration'] }, 'Admin')
+  recordReview(project, { verdict: 'passed', summary: '已复核', findings: [] }, '审查员', 1)
+  addProjectDefect(project, { title: '集成用例未通过：node --version', severity: 'major', command: 'node --version',
+    checkKind: 'integration', evidence: 'FAIL' })
+  markDefectsFixed(project, '实现工程师', '根因：集成入口未走新路径\n回归用例：node --version 作为集成入口')
+  saveProject(h.runtime.store, project)
+  const after = await h.runtime.runProjectQuality(project.id, { checks: [{ kind: 'integration', command: 'node --version' }] }, 'Admin')
+  expect(after.qualityRun?.status).toBe('passed')
+  expect((getProject(h.runtime.store, project.id)!.defects ?? [])[0]?.status).toBe('closed')
+})
+
 it('a red quality run requeues the item and opens a fresh in-progress defect, not only a green run', async () => {
   h = await startRuntime()
   directory = mkdtempSync(join(tmpdir(), 'project-quality-red-'))

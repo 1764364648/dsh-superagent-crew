@@ -196,7 +196,10 @@ it('多缺陷交接漏写会重开任务并计入轮次，连续三轮封顶', (
   const released = getProject(store, project.id)!
   expect(released.workItems.some(work => work.status === 'blocked')).toBe(false)
   expect(released.workItems.find(work => work.role === 'qa')?.status).toBe('done')
+  // The risk acceptance records why QA was blocked instead of overwriting it.
+  expect(released.workItems.find(work => work.role === 'qa')?.detail).toContain('验收未通过：金额边界回归还没复验')
   expect(released.status).not.toBe('blocked')
+  expect(released.gates.some(gate => gate.status === 'failed')).toBe(false)
 })
 
 it('风险接受只放行缺陷/QA 阻塞，不放行等待发布门禁的无关任务', () => {

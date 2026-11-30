@@ -151,6 +151,13 @@ it('demands a screenshot for a UI-only ticket even when the requester declared n
   const shot = screenshot(h, ticket.id, 'settings.png')
   await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页' }] })
   expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!.ok).toBe(true)
+  // A new diff inside the same assignment starts a fresh screenshot set: the old screen cannot cover changed code.
+  expect(h.runtime.governance.screenshots(ticket.id)?.binding).toBeTruthy()
+  h.runtime.store.set(KV.chat.review(ticket.id), { at: '2026-11-30T00:00:00Z', stat: ' src/client/settings.tsx | 4 +-',
+    patch: ['diff --git a/src/client/settings.tsx b/src/client/settings.tsx', '--- a/src/client/settings.tsx',
+      '+++ b/src/client/settings.tsx', '@@ -1 +1 @@', '<button />', '<button className="rounded-xl" />'].join('\n'),
+    files: [{ path: 'src/client/settings.tsx', additions: 2, deletions: 2 }], truncated: false })
+  expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!.ok).toBe(false)
 })
 
 it('does not count a legacy screenshot record without an assignment id as evidence for the current hand-in', async () => {

@@ -2,7 +2,8 @@
  *  a page refresh may open a hold nor a hold may be reported open while the merge action would refuse. */
 import { afterEach, expect, it } from 'vitest'
 import { KV } from '../src/kv.ts'
-import { planProject, saveProject, updateProjectVerification } from '../src/app/projects.ts'
+import { planProject, saveProject, updateProjectVerification, listProjects } from '../src/app/projects.ts'
+import { listWakers } from '../src/app/wakers.ts'
 import { feishu, startRuntime, type Host } from './fixtures/host.ts'
 
 let h: Host | undefined
@@ -75,4 +76,26 @@ it('shows the runtime merge gate, project check included, and raises nothing on 
   const snapshots = h.runtime.governance.snapshots().length
   h.runtime.createProject({ requirement: '新增审计导出功能', type: 'feature' }, 'Admin')
   expect(h.runtime.governance.snapshots().length).toBe(snapshots + 1)
+})
+
+it('a failed project save leaves the preflight snapshot but no half-built seats or project', async () => {
+  h = await startRuntime()
+  const beforeWakers = listWakers(h.runtime.store)
+  const beforeProjects = listProjects(h.runtime.store).length
+  const beforeSnapshots = h.runtime.governance.snapshots().length
+  const original = h.runtime.store.set.bind(h.runtime.store)
+  ;(h.runtime.store as unknown as { set: typeof h.runtime.store.set }).set = (key, value) => {
+    if (key.startsWith(KV.projects.project.prefix)) throw new Error('项目保存失败')
+    return original(key, value)
+  }
+  try {
+    expect(() => h!.runtime.createProject({ requirement: '新增审计导出功能', type: 'feature' }, 'Admin'))
+      .toThrow('项目保存失败')
+  } finally {
+    ;(h.runtime.store as unknown as { set: typeof h.runtime.store.set }).set = original
+  }
+  expect(listWakers(h.runtime.store)).toEqual(beforeWakers)
+  expect(listProjects(h.runtime.store)).toHaveLength(beforeProjects)
+  // The preflight snapshot is a restore point and stays even when the transaction rolls back.
+  expect(h.runtime.governance.snapshots().length).toBe(beforeSnapshots + 1)
 })

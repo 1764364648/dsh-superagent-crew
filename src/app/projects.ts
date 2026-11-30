@@ -2050,7 +2050,8 @@ export function deferProjectDefect(store: Store, projectId: string, defectId: st
         || (item.detail ?? '').includes(defect.id)
       if (!waiting) continue
       item.status = 'done'
-      item.detail = `风险接受后放行：${defect.id} 已转 deferred，${item.title} 不再返工`
+      // Keep the original blocker in the audit trail; accepting risk must not erase why the item was blocked.
+      item.detail = `${item.detail ? `${item.detail}\n` : ''}风险接受后放行：${defect.id} 已转 deferred，${item.title} 不再返工`
       project.events.push({ at, actor, action: 'rework-unblocked-after-risk',
         detail: `${item.title}：所有缺陷已关闭/接受风险，解除返工封顶的 blocked 状态` })
     }

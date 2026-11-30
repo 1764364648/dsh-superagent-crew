@@ -666,8 +666,9 @@ export class Runtime extends Service implements SourceHost {
     // Screenshots from an earlier assignment say nothing about the current hand-in: after a rework they are stale.
     const record = this.governance.screenshots(ticketId)
     const last = ticket.assignments.at(-1)?.id
-    // A record from before assignment ids cannot prove the current attempt: if a current assignment exists, it is stale.
-    const images = !record || (last && record.assignmentId !== last) ? [] : record.images
+    // A record from before assignment ids, or from an earlier diff in the same assignment, cannot prove this hand-in.
+    const images = !record || (last && record.assignmentId !== last)
+      || record.binding !== this.checkpointBinding(ticketId) ? [] : record.images
     return images.length > 0 ? undefined : requirement
   }
   /**
@@ -749,7 +750,7 @@ export class Runtime extends Service implements SourceHost {
     // review is not silently exempt.
     const needShots = screenshotRequirement(ticket, filesForReview)
     const shotRecord = this.governance.screenshots(ticketId)
-    const shots = !shotRecord || (last?.id && shotRecord.assignmentId !== last.id)
+    const shots = !shotRecord || (last?.id && shotRecord.assignmentId !== last.id) || shotRecord.binding !== binding
       ? [] : shotRecord.images
     // A merge checkpoint with no line-level diff is a card a person cannot judge ("0 个文件"): withdraw it here and
     // leave the gate shut, instead of parking an empty approval in the queue.
@@ -1371,8 +1372,11 @@ export class Runtime extends Service implements SourceHost {
       const command = entry.command.trim()
       if (!command) return []
       const prefixed = command.match(/^([a-z][a-z-]{2,20}):\s*(.+)$/i)
-      const kind = prefixed && (VERIFICATION_CHECK_KINDS as readonly string[]).includes(prefixed[1]!.toLowerCase())
-        ? prefixed[1]!.toLowerCase() as VerificationCheckKind : classifyCheckKind(command)
+      const explicit = (entry as { kind?: string }).kind
+      const supplied = explicit && (VERIFICATION_CHECK_KINDS as readonly string[]).includes(explicit)
+        ? explicit as VerificationCheckKind : undefined
+      const kind = supplied ?? (prefixed && (VERIFICATION_CHECK_KINDS as readonly string[]).includes(prefixed[1]!.toLowerCase())
+        ? prefixed[1]!.toLowerCase() as VerificationCheckKind : classifyCheckKind(command))
       return [{ kind, command: prefixed ? prefixed[2]!.trim() : command }]
     }).slice(0, 16)
     if (!clean.length) throw new Error('至少给一条质量检查命令（测试、lint、SAST、变异测试…）')

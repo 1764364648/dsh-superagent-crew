@@ -404,6 +404,12 @@ it('shuts the ticket merge gate when the owning project has red evidence or a de
   gate.decision = 'failed'
   gate.evidence = '盲审指出把鉴权逻辑删掉了'
   expect(projectMergeBlockers(project)).toContain(`${gate.label}已被否决：盲审指出把鉴权逻辑删掉了`)
+  // A failed gate whose decision is not failed is blocked by unfinished tasks, not rejected by a person.
+  gate.status = 'failed'
+  gate.decision = undefined
+  gate.evidence = '等待安全评审签字'
+  expect(projectMergeBlockers(project).some(item => item.includes(`${gate.label}被阻塞`))).toBe(true)
+  expect(projectMergeBlockers(project).some(item => item.includes('已被否决'))).toBe(false)
   gate.status = 'passed'
   gate.decision = 'passed'
   gate.evidence = '两遍盲审通过'
