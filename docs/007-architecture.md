@@ -557,7 +557,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 
 Buildability is judged at HEAD, the release artifact. The owner chose not to rewrite history, so the intermediate commit `e8e6af7` is kept as-is even though its tree does not build alone; `0479fa3` and later run `tsc --noEmit`, the test suite and the bundled build. Screenshots are PNG or JPEG only; WebP is not an accepted evidence format.
 
-A merge checkpoint is bound to one `attempt|head|patch` hash and one attempt id: a changed attempt or patch withdraws the pending card (or denies an approved one) before a new card is raised, and a newer screenshot is not attached to an older attempt's card. Project planning creates its seats and project inside one transaction, so a write failure leaves neither a half-built team nor a project record.
+A merge checkpoint is bound to one `attempt|tree|patch` hash and one attempt id: a changed attempt or patch withdraws the pending card (or denies an approved one) before a new card is raised, and a newer screenshot is not attached to an older attempt's card. Project planning creates its seats and project inside one transaction, so a write failure leaves neither a half-built team nor a project record.
 
 ## Persistence
 

@@ -721,7 +721,7 @@ export class Runtime extends Service implements SourceHost {
     if (last) await this.captureAttempt(ticketId, last.id, 'end')
     const record = this.governance.saveScreenshots(ticketId, saved, last?.id, note,
       this.checkpointBinding(ticketId))
-    const requirement = screenshotRequirement(ticket)
+    const requirement = screenshotRequirement(ticket, this.filesForReview(ticketId))
     return { saved: saved.length, total: record.images.length, paths: saved.map(item => item.path),
       ...(requirement ? { requirement } : {}) }
   }

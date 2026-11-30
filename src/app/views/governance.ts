@@ -185,7 +185,7 @@ export function governanceView(input: {
       const shotRecord = store.get(KV.governance.screenshots(ticket.id))
       // A screenshot is evidence for one attempt and one exact diff; an old screenshot must not make the current
       // attempt look covered. Use the same attempt/tree/patch binding as the runtime merge gate.
-      const shotBinding = latest ? createHash('sha256').update(`${latest.assignmentId}|${latest.tree ?? latest.head ?? ''}|${latest.patch || review?.patch || ''}`).digest('hex').slice(0, 20) : ''
+      const shotBinding = latest ? createHash('sha256').update(`${latest.assignmentId}|${latest.tree ?? latest.head ?? ''}|${latest.patch.trim() ? latest.patch : review?.patch ?? ''}`).digest('hex').slice(0, 20) : ''
       const shotCount = shotRecord && latest && shotRecord.assignmentId === latest.assignmentId
         && shotRecord.binding === shotBinding ? shotRecord.images.length : 0
       const checks: MergeCheck[] = [

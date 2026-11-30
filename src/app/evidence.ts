@@ -10,7 +10,7 @@ import type { Ticket } from '../core/index.ts'
 const UI_DIRECTORY = /(?:^|[\\/])(?:src[\\/]+client|client|web|ui|views|pages|components|public|static)[\\/]/i
 const UI_FILE = /\.(?:tsx|jsx|vue|svelte|css|scss|sass|less|html?|astro)$/i
 /** Words that say the ticket is interface work even before a diff exists; used to fail closed when no files were captured. */
-const UI_WORD = /界面|页面|前端|样式|布局|视觉|看板|面板|仪表盘|交互|截图|页|屏|\bui\b|\bux\b|front[- ]?end|dashboard/i
+const UI_WORD = /界面|页面|前端|样式|布局|视觉|看板|面板|仪表盘|交互|截图|页|屏|按钮|弹窗|对话框|导航|图标|字体|间距|圆角|主题|动画|\bui\b|\bux\b|front[- ]?end|dashboard/i
 /** Paths that belong to an Android app, and the words that name one in a ticket. */
 const ANDROID_PATH = /(?:^|[\\/])android[\\/]|AndroidManifest\.xml$|(?:^|[\\/])app[\\/]+src[\\/]+main[\\/]|\.(?:kt|kts|gradle)$/i
 const ANDROID_WORD = /android|安卓|apk|kotlin|jetpack|\badb\b|android studio|模拟器/i

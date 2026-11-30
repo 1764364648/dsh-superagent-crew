@@ -174,6 +174,88 @@ it('does not count a legacy screenshot record without an assignment id as eviden
   expect(check.ok).toBe(false)
 })
 
+it('uses the ticket review fallback when the attempt itself captured no files', async () => {
+  h = await startRuntime()
+  const trigger = feishu('5', '@bot 把提交控件改圆润')
+  h.runtime.receive(trigger)
+  await h.runtime.idle()
+  const result = await h.route({ kind: 'accept', trigger_id: trigger.id, title: '把提交控件改圆润', worktree_name: 'review-fallback',
+    acknowledgement: '收到，改提交控件。' })
+  await h.runtime.idle()
+  const ticket = h.runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
+  const last = ticket.assignments.at(-1)!
+  // The attempt starts from a valid-looking base that no longer resolves, so the attempt-level capture cannot get files.
+  h.runtime.governance.saveAttempt({ ticket: ticket.id, assignmentId: last.id, index: 1, at: '2026-11-30T00:00:00Z',
+    base: 'abc1234', head: 'abc1234', dirtyAtStart: false, untracked: [], stat: '', patch: '', files: [], truncated: false })
+  const baseSpawn = h.subprocess.spawn.getMockImplementation()!
+  const text = (value: string) => ({ readFrom: () => ({ text: value, nextOffset: value.length, lossy: false }) })
+  const ok = Promise.resolve({ exitCode: 0, signal: null })
+  const bad = Promise.resolve({ exitCode: 1, signal: null })
+  const patch = 'diff --git a/src/client/governance.tsx b/src/client/governance.tsx\nindex 1111111..2222222 100644\n--- a/src/client/governance.tsx\n+++ b/src/client/governance.tsx\n@@ -1 +1,2 @@\n export const rounded = true\n+// rounded control evidence\n'
+  h.subprocess.spawn.mockImplementation(spec => {
+    const argv = [...spec.argv]
+    while (argv[0] === 'env' || /^[A-Z_]+=/.test(argv[0] ?? '')) argv.shift()
+    if (argv[0] !== 'git') return baseSpawn(spec)
+    const command = argv.slice(1).join(' ')
+    if (command === 'config --get dsh.base') return { done: bad, collected: { stdout: text(''), stderr: text('no base') } }
+    if (command.startsWith('merge-base ')) return { done: bad, collected: { stdout: text(''), stderr: text('no merge base') } }
+    if (command === 'rev-parse HEAD') return { done: ok, collected: { stdout: text('abc1234'), stderr: text('') } }
+    if (command === 'rev-parse abc1234^{tree}') return { done: ok, collected: { stdout: text('def5678'), stderr: text('') } }
+    if (command === 'status --porcelain') return { done: ok, collected: { stdout: text(''), stderr: text('') } }
+    // The stale attempt base cannot describe the change, but the ticket review against HEAD can.
+    if (command.includes('diff') && command.includes('abc1234')) return { done: bad, collected: { stdout: text(''), stderr: text('bad revision') } }
+    if (command.includes('diff --numstat') && command.includes('HEAD')) return { done: ok, collected: { stdout: text('2\t0\tsrc/client/governance.tsx'), stderr: text('') } }
+    if (command.includes('diff --stat') && command.includes('HEAD')) return { done: ok, collected: { stdout: text(' src/client/governance.tsx | 2 ++'), stderr: text('') } }
+    if (command.includes('diff --find-renames') && command.includes('HEAD')) return { done: ok, collected: { stdout: text(patch), stderr: text('') } }
+    return baseSpawn(spec)
+  })
+  expect(h.runtime.store.get(KV.chat.review(ticket.id))).toBeUndefined()
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+    .rejects.toThrow(/Ready needs a screenshot/)
+  // The fallback review is the record the merge gate will read, and it carries the UI file.
+  expect(h.runtime.store.get(KV.chat.review(ticket.id))?.files).toEqual([{ path: 'src/client/governance.tsx', additions: 2, deletions: 0 }])
+})
+
+it('accepts a screenshot submitted before ready, with no edit in between', async () => {
+  h = await startRuntime()
+  const trigger = feishu('4', '@bot 把审批页按钮改成圆角')
+  h.runtime.receive(trigger)
+  await h.runtime.idle()
+  const result = await h.route({ kind: 'accept', trigger_id: trigger.id, title: '审批页按钮圆角', worktree_name: 'submit-before-ready',
+    acknowledgement: '收到，改审批页按钮。' })
+  await h.runtime.idle()
+  const ticket = h.runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
+  const directory = ticket.execution!.directory!
+  mkdirSync(join(directory, 'src/client'), { recursive: true })
+  writeFileSync(join(directory, 'src/client/governance.tsx'), 'export const rounded = true\n')
+  const baseSpawn = h.subprocess.spawn.getMockImplementation()!
+  const text = (value: string) => ({ readFrom: () => ({ text: value, nextOffset: value.length, lossy: false }) })
+  const done = Promise.resolve({ exitCode: 0, signal: null })
+  const patch = 'diff --git a/src/client/governance.tsx b/src/client/governance.tsx\nindex 1111111..2222222 100644\n--- a/src/client/governance.tsx\n+++ b/src/client/governance.tsx\n@@ -1 +1,2 @@\n export const rounded = true\n+// rounded button evidence\n'
+  h.subprocess.spawn.mockImplementation(spec => {
+    const argv = [...spec.argv]
+    while (argv[0] === 'env' || /^[A-Z_]+=/.test(argv[0] ?? '')) argv.shift()
+    if (argv[0] !== 'git') return baseSpawn(spec)
+    const command = argv.slice(1).join(' ')
+    if (command === 'config --get dsh.base') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command.startsWith('merge-base ')) return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
+    if (command === 'rev-parse HEAD') return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
+    if (command === 'rev-parse abc1234^{tree}') return { done, collected: { stdout: text('def5678'), stderr: text('') } }
+    if (command === 'status --porcelain') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command.includes('diff --numstat')) return { done, collected: { stdout: text('2\t0\tsrc/client/governance.tsx'), stderr: text('') } }
+    if (command.includes('diff --stat')) return { done, collected: { stdout: text(' src/client/governance.tsx | 2 ++'), stderr: text('') } }
+    if (command.includes('diff --find-renames')) return { done, collected: { stdout: text(patch), stderr: text('') } }
+    return baseSpawn(spec)
+  })
+  // Submit first, before any ready: this screenshot must be bound to the real diff by the submit path itself.
+  const shot = screenshot(h, ticket.id, 'settings-early.png')
+  await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页' }] })
+  // No edit after submit; ready and merge must accept it. Removing the submit freeze makes this fail.
+  expect(await h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' })).toMatchObject({ reported: true })
+  await h.runtime.idle()
+  expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!.ok).toBe(true)
+})
+
 it('keeps a screenshot valid through the real submit→ready→merge sequence for UI-only work', async () => {
   h = await startRuntime()
   const trigger = feishu('9', '@bot 把审批页按钮改成圆角')
