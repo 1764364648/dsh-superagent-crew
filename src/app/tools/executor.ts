@@ -14,6 +14,21 @@ import type { KnowledgeIndex } from '../knowledge.ts'
 import type { RoleProfile } from '../projects.ts'
 import { AcknowledgementSchema, readTool, tool, type Tool } from './tool.ts'
 
+/** What submitting screenshots returned: how many were stored, where they now live, and why this ticket needed them. */
+export interface ScreenshotSubmission {
+  saved: number
+  paths: string[]
+  /** The rule that made screenshots mandatory for this ticket, when one applies. */
+  requirement?: string
+}
+
+/** Records screenshots as evidence; it owns copying them somewhere the approval page can serve after a merge. */
+export interface ScreenshotHost {
+  submit(ticketId: string, images: { path: string; caption?: string }[], note?: string): Promise<ScreenshotSubmission>
+  /** Why this ticket still needs a screenshot before it may report ready, or undefined when nothing is required or it has one. */
+  required(ticketId: string): string | undefined
+}
+
 export interface ExecutorToolsHost {
   readonly engine: Pick<EngineForExecutor, 'report' | 'reply' | 'markUnrelated' | 'handback' | 'followForContext'>
   readonly store: Pick<Store, 'tickets' | 'replyStatus' | 'atomic'>
@@ -27,6 +42,8 @@ export interface ExecutorToolsHost {
   readonly memory: MemoryService
   readonly knowledge: KnowledgeIndex
   readonly profileFor: (ticketId: string) => RoleProfile | undefined
+  /** Copies real screenshots out of the worktree and records them as this ticket's approval evidence. */
+  readonly evidence: Pick<ScreenshotHost, 'submit' | 'required'>
   sendReplies(): Promise<void>
 }
 
@@ -41,6 +58,17 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
     })] : [],
     readTool('Read one page of a resource of this ticket that the resource parameter lists. Follow next_offset, and next_resource where a page names one.',
       true, (resource, offset, limit, signal) => readResource(host.resources, resource, offset, limit, ticketId, signal)),
+    tool({
+      name: 'orchestrator_evidence',
+      description: 'Submit real screenshots as approval evidence: the rendered UI after a UI change, or a run\'s screen on a declared device. A file list or diff is not a screenshot.',
+      schema: z.object({
+        screenshots: z.array(z.object({
+          path: z.string().trim().min(1).max(600).describe('Workspace screenshot: shots/home.png (PNG/JPEG/WebP).'),
+          caption: z.string().trim().max(160).optional().describe('What it proves, e.g. “审批页：改动”.'),
+        }).strict()).min(1).max(8).describe('Real screenshots, one per changed surface.'),
+      }).strict(),
+      execute: async ({ screenshots }) => host.evidence.submit(ticketId, screenshots),
+    }),
     tool({
       name: 'orchestrator_memory',
       description: 'Read, write or inspect this role\'s layered memory: working (short-lived task state), episodic (ticket history), semantic (durable facts and only with a knowledge source). The host enforces scope permissions, TTL and source rules; a refused write must not be bypassed or restated as if saved.',
@@ -147,6 +175,9 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
       execute: async (args, signal) => {
         const current = host.store.tickets.get(ticketId)
         if (!current || !liveTicket(current)) throw new Error('Ticket ended (PR was closed or work finished); do not resume it')
+        // A ticket that declared a test device owes a screenshot of the run; ready is refused until one is recorded.
+        const missingShot = args.state === 'ready' ? host.evidence.required(ticketId) : undefined
+        if (missingShot) throw new Error(`Ready needs a screenshot first: ${missingShot}. Capture the real screen, submit it with orchestrator_evidence, then report ready again`)
         const pull = args.pr_number != null ? await readPull(host.github, args.pr_number, signal) : undefined
         // A ready report needs a receipt that still matches this request and repository; the check runs again at commit.
         const verified = args.state === 'ready' ? await host.verification?.ready(ticketId, signal) : undefined

@@ -36,6 +36,8 @@ type FakeAgent = {
 /** A text message, as DSH's job tools and subagents send their notices. */
 const notice = (id: string, text: string) => ({ id, role: 'user', content: [{ type: 'text', text }], source: { kind: 'tool-jobs', form: 'notice' } }) as unknown as UserMessage
 type HttpHandler = (req: unknown, res: unknown) => Promise<void>
+/** A management route the fixture can drive: the API prefix, or the read-only screenshot route. */
+type RouteEntry = { kind?: string; path?: string; handler: HttpHandler }
 type Delivery = { sessionId: string; mode: 'queue' | 'steer'; id: string; text: string }
 
 /**
@@ -166,6 +168,7 @@ export async function startRuntime(seed?: (store: Store) => void) {
   const tools = new Map<string, Map<string, RegisteredTool>>()
   const deliveries = vi.fn<(request: Delivery) => void>()
   let http!: HttpHandler
+  let evidenceHttp: HttpHandler | undefined
   const resolveDefault = async (id: string) => agents.has(id) ? { agent: agents.get(id) } : { error: { code: 'session/not-found' } }
   const controller = {
     create: vi.fn(async ({ sessionId }: { sessionId: string }) => {
@@ -235,7 +238,10 @@ export async function startRuntime(seed?: (store: Store) => void) {
   }
   const reader = { read: async () => ({ events: [] }), [Symbol.asyncDispose]: async () => {} }
   const persistence = { flush: vi.fn(async () => {}), open: vi.fn(async () => reader) }
-  const webServer = { host: '127.0.0.1', port: 3082, register: (route: { handler: HttpHandler }) => { http = route.handler; return () => {} } }
+  const webServer = { host: '127.0.0.1', port: 3082, register: (route: RouteEntry) => {
+    if (route.path === '/orchestrator/evidence') evidenceHttp = route.handler
+    else http = route.handler
+    return () => {} } }
   const jobs = jobRegistry(id => agents.get(id))
   const subagents = subagentRuntime(agents)
   const services = { agents, llm: { resolveCallConfig: vi.fn(async (value: unknown) => value) }, sessionController: controller,
@@ -289,11 +295,21 @@ export async function startRuntime(seed?: (store: Store) => void) {
     return { status, body: JSON.parse(text) as Record<string, unknown> }
   }
   async function stop() { await runtime.stop(); vi.restoreAllMocks(); rmSync(directory, { recursive: true, force: true }) }
-  /** The Session's model takes its next step, which takes the messages steered in since its last. */
+  /** GET the screenshot route, as an `<img>` in the panel does, collecting the status, headers and bytes. */
+  async function evidence(path: string) {
+    if (!evidenceHttp) throw new Error('The screenshot route is not registered')
+    let status = 0
+    let headers: Record<string, string> = {}
+    const chunks: Buffer[] = []
+    const req = { method: 'GET', url: path, headers: { host: '127.0.0.1:3082' }, async *[Symbol.asyncIterator]() {} }
+    await evidenceHttp(req, { writeHead: (code: number, head?: Record<string, string>) => { status = code; headers = head ?? {} },
+      end: (data?: Buffer | string) => { if (data) chunks.push(Buffer.from(data)) } })
+    return { status, headers, body: Buffer.concat(chunks) }
+  }  /** The Session's model takes its next step, which takes the messages steered in since its last. */
   const step = (sessionId: string) => { steps.get(sessionId)!() }
   /** A step of the worker claims what waits for it, and is cut off before the Session took it. */
   const claim = (sessionId: string) => { claims.get(sessionId)!() }
-  return { runtime, ctx, directory, agents, tools, deliveries, relays, candidates, runTool, route, acceptedTicket, api, controller, subprocess, hooks, resolveDefault, stop,
+  return { runtime, ctx, directory, agents, tools, deliveries, relays, candidates, runTool, route, acceptedTicket, api, evidence, controller, subprocess, hooks, resolveDefault, stop,
     jobs, subagents, step, claim }
 }
 export type Host = Awaited<ReturnType<typeof startRuntime>>

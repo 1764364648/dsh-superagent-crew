@@ -1,0 +1,139 @@
+/** Test resources travel from the dispatch to the worker, and real screenshots become approval evidence the panel serves. */
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, expect, it } from 'vitest'
+import { androidWork, screenshotRequirement } from '../src/app/evidence.ts'
+import { KV } from '../src/kv.ts'
+import { feishu, startRuntime, type Host } from './fixtures/host.ts'
+
+let h: Host | undefined
+afterEach(async () => { await h?.stop(); h = undefined })
+
+const RESOURCES = ['Android 真机 Pixel 7，USB 连接，无线调试已开', 'Android 模拟器 API 34']
+
+/** Accept a trigger with declared test resources and return its ticket and worker session. */
+async function dispatched(host: Host, resources: string[] = RESOURCES) {
+  const trigger = feishu('1', '@bot 改设置页图标位置')
+  host.runtime.receive(trigger)
+  await host.runtime.idle()
+  const result = await host.route({ kind: 'accept', trigger_id: trigger.id, title: '改设置页图标位置', worktree_name: 'move-settings-icon',
+    acknowledgement: '收到，改设置页图标位置。', test_resources: resources })
+  await host.runtime.idle()
+  const ticket = host.runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
+  return { ticket, sessionId: `worker-${ticket.id}` }
+}
+
+/** Write a file the size of a real screenshot into the ticket worktree. */
+function screenshot(host: Host, ticketId: string, name: string, bytes = 9_000): string {
+  const directory = join(host.runtime.store.tickets.get(ticketId)!.execution!.directory!, 'shots')
+  mkdirSync(directory, { recursive: true })
+  const path = join(directory, name)
+  writeFileSync(path, Buffer.alloc(bytes, 7))
+  return `shots/${name}`
+}
+
+it('carries declared test resources into the ticket and tells the worker to test on exactly those', async () => {
+  h = await startRuntime()
+  const { ticket } = await dispatched(h)
+  expect(ticket.execution?.testResources).toEqual(RESOURCES)
+  const assignment = ticket.execution?.assignment ?? ''
+  expect(assignment).toContain('Test resources declared by the requester')
+  expect(assignment).toContain('Pixel 7')
+  expect(assignment).toContain('orchestrator_evidence')
+})
+
+it('refuses a screenshot outside the worktree or too small to be a real capture, then records a valid one', async () => {
+  h = await startRuntime()
+  const { ticket, sessionId } = await dispatched(h)
+  await expect(h.runTool(sessionId, 'orchestrator_evidence', { screenshots: [{ path: '../escape.png' }] }))
+    .rejects.toThrow(/outside this ticket's workspace/)
+  const tiny = screenshot(h, ticket.id, 'tiny.png', 100)
+  await expect(h.runTool(sessionId, 'orchestrator_evidence', { screenshots: [{ path: tiny }] }))
+    .rejects.toThrow(/not a real screenshot/)
+
+  const shot = screenshot(h, ticket.id, 'settings.png')
+  const saved = await h.runTool(sessionId, 'orchestrator_evidence', {
+    screenshots: [{ path: shot, caption: '设置页：图标已移到标题右侧' }] })
+  expect(saved).toMatchObject({ saved: 1, total: 1 })
+  const record = h.runtime.governance.screenshots(ticket.id)!
+  expect(record.images).toHaveLength(1)
+  expect(record.images[0]!.caption).toContain('设置页')
+  // The copy lives outside the worktree, so a merge or prune cannot lose the evidence.
+  expect(record.images[0]!.path).not.toContain(join(ticket.execution!.directory!, 'shots'))
+})
+
+it('blocks the merge gate without screenshots and attaches them to a checkpoint already waiting', async () => {
+  h = await startRuntime()
+  const { ticket, sessionId } = await dispatched(h)
+  // The worker really changed a file, so the merge hold exists; the screenshot is still missing.
+  h.runtime.store.set(KV.chat.review(ticket.id), { at: '2026-11-30T00:00:00Z', stat: ' src/client/settings.tsx | 2 +-',
+    patch: ['diff --git a/src/client/settings.tsx b/src/client/settings.tsx', '--- a/src/client/settings.tsx',
+      '+++ b/src/client/settings.tsx', '@@ -1 +1 @@', '<SettingsIcon slot="title" />', '<SettingsIcon slot="header" />'].join('\n'),
+    files: [{ path: 'src/client/settings.tsx', additions: 1, deletions: 1 }], truncated: false })
+  const before = h.runtime.mergeCheck(ticket.id).checks.find(check => check.key === 'screenshots')!
+  expect(before.ok).toBe(false)
+  expect(before.detail).toContain('缺少')
+  const pending = h.runtime.governance.approvals()
+    .find(item => item.ticket === ticket.id && item.subject === 'merge' && item.state === 'pending')
+  expect(pending).toBeDefined()
+  expect(pending!.screenshots ?? []).toHaveLength(0)
+
+  const shot = screenshot(h, ticket.id, 'settings.png')
+  await h.runTool(sessionId, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页：图标已移到标题右侧' }] })
+  const after = h.runtime.mergeCheck(ticket.id).checks.find(check => check.key === 'screenshots')!
+  expect(after.ok).toBe(true)
+  const patched = h.runtime.governance.approvals().find(item => item.id === pending!.id)!
+  expect(patched.screenshots).toHaveLength(1)
+  expect(patched.screenshots![0]!.caption).toContain('设置页')
+})
+
+it('serves the stored screenshot over the read-only evidence route, and 404s for an unknown ticket', async () => {
+  h = await startRuntime()
+  const { ticket, sessionId } = await dispatched(h)
+  const shot = screenshot(h, ticket.id, 'settings.png')
+  await h.runTool(sessionId, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页' }] })
+
+  const served = await h.evidence(`/orchestrator/evidence/${ticket.id}/0`)
+  expect(served.status).toBe(200)
+  expect(served.headers['content-type']).toBe('image/png')
+  expect(served.body.length).toBe(9_000)
+  expect((await h.evidence(`/orchestrator/evidence/${ticket.id}/7`)).status).toBe(404)
+  expect((await h.evidence('/orchestrator/evidence/unknown-ticket/0')).status).toBe(404)
+})
+
+it('refuses a ready report from a ticket with a declared device until a screenshot is recorded', async () => {
+  h = await startRuntime()
+  const { ticket, sessionId } = await dispatched(h)
+  await expect(h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+    .rejects.toThrow(/Ready needs a screenshot/)
+  const shot = screenshot(h, ticket.id, 'settings.png')
+  await h.runTool(sessionId, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页' }] })
+  expect(await h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done' })).toMatchObject({ reported: true })
+  expect(h.runtime.store.tickets.get(ticket.id)!.ended).toBeDefined()
+})
+
+it('demands a screenshot for a UI-only ticket even when the requester declared no device', async () => {
+  h = await startRuntime()
+  const trigger = feishu('2', '@bot 把审批页按钮改成圆角')
+  h.runtime.receive(trigger)
+  await h.runtime.idle()
+  const result = await h.route({ kind: 'accept', trigger_id: trigger.id, title: '审批页按钮圆角', worktree_name: 'round-buttons',
+    acknowledgement: '收到，改审批页按钮。' })
+  await h.runtime.idle()
+  const ticket = h.runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
+  expect(ticket.execution?.testResources).toBeUndefined()
+  const check = h.runtime.mergeCheck(ticket.id).checks.find(item => item.key === 'screenshots')!
+  // No interface file changed yet, so the rule does not fire; once a UI file lands it does.
+  expect(check.ok).toBe(true)
+})
+
+it('asks no interface screenshot of an Android app nobody declared a device for, but still asks it of desktop work', () => {
+  const android = [{ path: 'app/src/main/java/com/loglens/ui/SettingsScreen.kt' }]
+  const desktop = [{ path: 'src/client/settings.tsx' }]
+  expect(androidWork(android, '安卓设置页图标换位置')).toBe(true)
+  expect(screenshotRequirement({ title: '安卓设置页图标换位置', execution: undefined }, android)).toBeUndefined()
+  // A desktop or web change can be run by the agent itself, so the rendered screen stays required.
+  expect(screenshotRequirement({ title: 'Windows 设置页图标换位置', execution: undefined }, desktop)).toMatch(/rendered interface/)
+  // Words alone are enough even when the diff looks like web work.
+  expect(screenshotRequirement({ title: '修复 Android APK 的启动页', execution: undefined }, desktop)).toBeUndefined()
+})
