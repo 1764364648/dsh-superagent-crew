@@ -2,14 +2,14 @@
 // The overview.
 import { expect, it } from 'vitest'
 import { en, zh } from '../src/client/locales.ts'
-import { usePanel, mount, remount, all, find, tab, click, text } from './fixtures/panel.tsx'
+import { usePanel, mount, remount, all, find, tab, click, text, type } from './fixtures/panel.tsx'
 import { server, droppedReply, threadSummary } from './fixtures/panel-server.ts'
 
 usePanel()
 it('leads the overview with the pending Tickets, then problems, the last day and the Executor, each linking to its stage', async () => {
   await mount()
   expect(tab(zh['tab.overview']).getAttribute('aria-selected')).toBe('true')
-  expect(all('[role="tab"]').map(tab => tab.textContent)).toEqual(['概览', '来源', '触发', '评估', '执行', '治理中心', '设置'])
+  expect(all('[role="tab"]').map(tab => tab.textContent)).toEqual(['概览', '来源', '触发', '评估', '执行', '调度台', '设置'])
   expect(all('.dt-section-title').map(title => title.textContent)).toEqual(['待处理工单2', '系统问题2', '过去 24 小时详情 ›', '执行器详情 ›'])
   expect(all('.dt-cards .dt-ticket-stage').map(item => item.textContent)).toEqual(['待回答', '待处理失败'])
   expect(all('.dt-cards .dt-att-what').map(item => item.textContent)).toEqual(['飞书 来源异常', '评估未完成：这个文案好奇怪'])
@@ -156,4 +156,65 @@ it('says when no Source is on, an Eval is past its deadline or a message keeps f
   await click(tab(zh['tab.overview']))
   await click('评估超时未决定：#9 迟迟未决')
   expect(server.requests.some(request => request.path.startsWith('threads/github:9'))).toBe(true)
+})
+
+it('lets a Waker choose its own provider and model from the live catalog instead of typing a route', async () => {
+  await mount()
+  await click(tab(zh['tab.execution']))
+  await click(zh['executionNav.wakers'])
+  await click(zh.workforceNewWaker)
+  const provider = () => document.querySelector<HTMLSelectElement>('select[aria-label="模型厂商"]')!
+  const model = () => document.querySelector<HTMLSelectElement>('select[aria-label="模型"]')!
+  expect([...provider().options].map(option => option.value)).toEqual(['', 'worker-provider'])
+  expect(provider().options[1]!.textContent).toBe('Worker provider · worker-provider')
+  expect(model().disabled).toBe(true)
+  await type(provider(), 'worker-provider')
+  expect(model().disabled).toBe(false)
+  expect(model().value).toBe('worker-model')
+  expect([...model().options].map(option => option.value)).toEqual(['', 'worker-model'])
+})
+
+it('lists every installed skill with a full detail pane and writes a grouped tool scope', async () => {
+  await mount()
+  await click(tab(zh['tab.execution']))
+  await click(zh['executionNav.wakers'])
+  await click(zh.workforceNewWaker)
+
+  const browse = all('button').find(button => /打开技能库/.test(button.textContent ?? ''))!
+  await click(browse)
+
+  // No 12-item cap: every installed skill is in the library.
+  expect(all('.ct-skill-row').map(row => row.querySelector('.ct-skill-option-name')?.textContent))
+    .toEqual(['systematic-debugging', 'ui-craft', 'release-check'])
+  expect(all('.ct-skill-count')[0]?.textContent).toBe('显示 3 / 3 个')
+
+  const uiCraft = all('.ct-skill-row').find(row => row.textContent?.includes('ui-craft'))!
+  await click(uiCraft)
+  expect(all('.ct-skill-detail-text')[0]?.textContent)
+    .toBe('Anti-generic interface polish with hierarchy, spacing and type checks. Use when a page looks templated and needs a real visual pass.')
+  expect(all('.ct-skill-body')[0]?.textContent)
+    .toContain('# ui-craft')
+  expect(all('.ct-skill-badge').map(badge => badge.textContent)).toEqual(expect.arrayContaining(['reference.md']))
+
+  const release = all('.ct-skill-row').find(row => row.textContent?.includes('release-check'))!
+  await click(release)
+  expect(text()).toContain('模型不可自动加载')
+  expect(all('.ct-skill-badge').map(badge => badge.textContent)).toEqual(expect.arrayContaining(['Read', 'Write', 'Bash(npx *eas-cli@*)']))
+
+  const add = all('button').find(button => button.textContent?.trim() === '添加')!
+  await click(add)
+  expect(all('.ct-skill-chip-name').map(chip => chip.textContent)).toContain('release-check')
+
+  // Tool scope starts inherited; choosing a preset starts from a named default, not raw tool names.
+  const scoped = all('input[type=radio]')[1]!
+  await click(scoped)
+  expect(all('.ct-preset-card').length).toBeGreaterThanOrEqual(5)
+  expect(document.querySelector('.ct-preset-card[data-active] strong')?.textContent).toBe('标准实现')
+  expect(all('.ct-tool-count')[0]?.textContent).toBe('已授权 26 个工具')
+  await click(document.querySelector('.ct-tool-advanced summary')!)
+  expect(all('.ct-tool-group')).toHaveLength(7)
+  const shell = all('.ct-tool-group').find(group => group.textContent?.includes('执行命令'))!
+  await click(shell.querySelector('input')!)
+  expect(all('.ct-tool-count')[0]?.textContent).toBe('已授权 21 个工具')
+  expect(document.querySelector<HTMLInputElement>('.ct-tool-extra input')?.value).toBe('')
 })

@@ -61,10 +61,20 @@ export class Commands {
    * @param resolved - returns the resolved deployment setup, or throws while setup is still pending.
    * @param environment - variables overriding `process.env` for every command (such as isolated git settings).
    */
-  constructor(private readonly resolved: () => Deployment, private readonly environment: Record<string, string | undefined>, private readonly signal: AbortSignal) {}
+  constructor(private readonly resolved: () => Deployment, private readonly environment: Record<string, string | undefined>, private readonly signal: AbortSignal,
+    private readonly scope?: string) {}
   get deployment(): Deployment { return this.resolved() }
-  get repository(): string { return this.deployment.repository }
-  withSignal(signal?: AbortSignal): Commands { return signal ? new Commands(this.resolved, this.environment, AbortSignal.any([this.signal, signal])) : this }
+  /** Repository these API calls are scoped to: the explicit repository, else the deployment's default (which may be empty on an account-only setup). */
+  get repository(): string { return this.scope || this.deployment.repository }
+  withSignal(signal?: AbortSignal): Commands {
+    return signal ? new Commands(this.resolved, this.environment, AbortSignal.any([this.signal, signal]), this.scope) : this
+  }
+  /** Returns a view whose GitHub API paths point at `repository` (owner/name); the same repository reuses this instance so callers keep their spies and state. */
+  withRepository(repository: string): Commands {
+    const next = repository.trim()
+    if (!next || next.toLowerCase() === this.repository.toLowerCase()) return this
+    return new Commands(this.resolved, this.environment, this.signal, next)
+  }
   async run(program: string, args: string[], cwd?: string): Promise<string> {
     try {
       const { stdout } = await exec(program, args, { cwd, signal: this.signal, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024,
@@ -91,9 +101,28 @@ export class Commands {
     const pages = z.array(z.array(z.unknown())).parse(await this.gh(['api', this.path(path), '--paginate', '--slurp']))
     return validItems(item, pages.flat(), tally)
   }
+  /** Calls an account-level GitHub API path that is not under a repository (such as `notifications`). */
+  async apiAccount<T>(schema: z.ZodType<T>, path: string, ...flags: string[]): Promise<T>
+  async apiAccount(path: string, ...flags: string[]): Promise<string>
+  async apiAccount<T>(schema: z.ZodType<T> | string, ...rest: string[]): Promise<T | string> {
+    if (typeof schema === 'string') return this.run(this.deployment.github.cli, ['api', this.accountPath(schema), ...rest])
+    const [path = '', ...flags] = rest
+    return schema.parse(await this.gh(['api', this.accountPath(path), ...flags]))
+  }
+  /** Fetches all pages of an account-level GitHub API list, skipping items that fail schema validation. */
+  async pagesAccount<T>(item: z.ZodType<T>, path: string, tally?: Tally): Promise<T[]> {
+    const pages = z.array(z.array(z.unknown())).parse(await this.gh(['api', this.accountPath(path), '--paginate', '--slurp']))
+    return validItems(item, pages.flat(), tally)
+  }
+  private accountPath(path: string): string {
+    const outside = /^\/|^[a-z]+:|(^|\/)\.\.?(\/|\?|$)/i.test(path)
+    if (outside) throw new Error('GitHub account calls are restricted to account-level API paths')
+    return path
+  }
   private path(path: string): string {
     const outside = /^\/|^[a-z]+:|(^|\/)\.\.?(\/|\?|$)/i.test(path)
     if (outside) throw new Error('GitHub calls are restricted to the configured repository')
+    if (!this.repository) throw new Error('GitHub API call needs a repository; set the default repository or name one for this call')
     return path ? `repos/${this.repository}/${path}` : `repos/${this.repository}`
   }
   /**

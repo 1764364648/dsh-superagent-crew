@@ -5,17 +5,22 @@
 ## 结论
 
 - 21 个岗位都有版本化的 `RoleProfile`：指令、工具范围、知识范围与真实来源、记忆分层、岗位预算、权限矩阵、门禁技能、流程技能和 3 个评测任务 ID。
-- `RoleProfile` 已升级到 `1.8.0`：每个档案由岗位契约生成，强制写清职责、不承担、工具边界、完成定义、交接对象、停止/升级条件和五项输出契约；`1.7.0` 新增 `flowSkills`，作为旧工单的流程技能兼容回退；`1.8.0` 把 `debugger` 与 `security` 的回退改成 `flow-debug` / `flow-security`。真正的流程节点按每张工单的项目任务动态解析，写入 `execution.flowNode` 与 `execution.flowSkills`。
+- `RoleProfile` 已升级到 `2.0.0`：每个档案由岗位契约生成，强制写清职责、不承担、工具边界、完成定义、交接对象、停止/升级条件和五项输出契约；`1.7.0` 新增 `flowSkills`，作为旧工单的流程技能兼容回退；`1.8.0` 把 `debugger` 与 `security` 的回退改成 `flow-debug` / `flow-security`；`1.9.4` 把前端岗位从“固定技能全读”改成“路由技能 + 按界面类型选 1–3 个”；`2.0.0` 按岗位真实职责重排技能，删除 UI 操作者、QA、前端、移动端、UX、技术负责人、调研、运维与性能岗位上不再对口的旧绑定，并把校正后的岗位职责写回员工提示词。真正的流程节点按每张工单的项目任务动态解析，写入 `execution.flowNode` 与 `execution.flowSkills`。
 - `1.7.0` 同时加入岗位级 `allowPaths`、`allowCommands`、`allowDomains` 三张白名单、`memoryScopes` 三层记忆窗口、`knowledgeSources` 真实文件+标题、`approval` 审批档位、以及 `budget` 单工单 token/分钟/成本上限：写文件按路径拦截，shell 按程序白名单和危险子命令拦截，`web_fetch` 按域名拦截。空数组是明确拒绝，不是“没配置”。
 - 白名单在 `tools.guard` 的工具入参层执行，早于命令真正运行；`git push`、`gh pr create/merge`、`rm -rf`、`docker prune`、`kubectl delete`、`npm publish` 等动作即使程序在白名单里也会被拒绝。
 - 三个自写证据包已升级到 `1.2.0`：补齐官方 frontmatter 字段、`Use when / Do not use` 路由描述、Gotchas、固定输出契约和失败复跑回路，并从公开高使用量包合并了可迁移方法；21 岗位基线仍为 21/21。
 - 21 个岗位的静态覆盖基线为 **21/21 通过，平均 100/100**。这证明“档案、技能、证据词、工具权限覆盖了任务”，不证明模型实际产出质量。
-- 技能供应链清单覆盖岗位引用的 **56 个唯一技能包**：51 个 clean、5 个 review、0 个 blocked、0 个 missing。实际扫描目录共 **84 个技能包**，84 个都有合法 `SKILL.md`。
+- 技能供应链清单覆盖岗位引用的 **139 个唯一技能包**：130 个 clean、9 个 review、0 个 blocked、0 个 missing。部署扫描目录 `D:\dsh-superagent\home\skills` 现有 154 个技能目录；扫描结果以 `docs/role-baseline.json` 为准。
+- 员工面板的 `GET skills` 目录实测 **158 个可检索技能**（145 个目录技能 + 13 个 bundled）：本机公开前端/设计 `.user_skills`、Android 官方 UI 包、Expo/EAS 包，以及本轮新增的 6 个验证/无障碍/性能技能全部命中，0 缺失。
+- 岗位技能按真实职责分层：前端 40 个目录技能、移动端 46 个、UX 18 个；UI 操作者只保留 7 个岗位技能加 1 个流程技能（`ui-e2e-playwright`、`playwright-cli`、`test-visual-regression`、`test-exploratory`、`accessibility`、`verification-before-completion`、`role-assurance-evidence` + `flow-quality`），不再绑定任何前端实现或设计技能。
+- 员工面板现在有可视化技能管理：`GET skills` 返回已安装技能目录，员工表单支持搜索、点选添加、逐项移除，也可手填未在目录中的技能名；岗位 `gateSkills` 与 `flowSkills` 在 UI 中标记为 🔒，运行时本来就会强制加载，所以不允许在面板里删除。面板还支持“从电脑导入技能文件夹”：选择包含根 `SKILL.md` 的单个文件夹（下载包多一层包装目录也可）后，前端逐文件以 base64 上传，后端先 staging、校验路径与 frontmatter 再原子安装到 `DSH_HOME/skills/<name>`；同名默认 409，确认后覆盖，旧目录可恢复；带 UTF-8 BOM 的 `SKILL.md` 也能正常解析。
+
+  导入校验按 Agent Skills 开放标准（https://agentskills.io/specification）严格执行，而不是“有 `SKILL.md` 就算技能”：`SKILL.md` 必须精确大小写；frontmatter 必须是合法 YAML mapping，标准字段不能大小写写错或重复；`name` 必填、1–64 字符、只允许小写字母/数字/单连字符，不能有首尾或连续连字符，且必须等于所选技能文件夹名；`description` 必填、1–1024 字符、不能含 XML 尖括号；`license`、`compatibility`（1–500 字符）、`metadata`（字符串键到字符串值的映射）、`allowed-tools`（空格分隔字符串）按标准校验类型和长度；一个文件夹只允许一个根 `SKILL.md`。未知顶层字段按标准忽略。目录扫描仍保持兼容读取，避免已有的 24 个非严格旧技能从面板消失；严格规则目前只作用于新导入的包。
 - 运行时已加两层硬门禁：worker 未通过 `skill` 工具真实加载门禁技能前，`write`、`edit`、`bash`、`pwsh`、`job_kill`、`web_search`、`web_fetch` 会被拒绝；角色门禁是“任一加载即可”，流程门禁是“每个都必须加载”。判断依据是工具结果，不是模型说“我已加载”。
 - 记忆已从“档案声明”变成运行时强制：`orchestrator_memory` 按岗位+工单隔离 working/episodic/semantic，TTL 到期清理，越层读写拒绝，semantic 必须带知识来源，密钥形态文本拒绝，所有读写/清理写审计。
 - 知识已从“静态标签”变成可检索索引：`orchestrator_knowledge` 按文件 mtime 分 fresh/stale/expired，expired 不返回，stale 带警告并扣分，检索结果带 `path#section`、snippet 和 age。
 - 审批已从“统一门”变成岗位级窗口：所有岗位都是 1 人审批，standard 120 分、elevated 60 分、critical 30 分；不再用 2 人 quorum 冒充双人复核，因为治理页没有账号绑定，第二个自报名字不构成独立证明。新建审批记录截止时间，超时默认拒绝。
-- 8 个现有 LogLens 员工在服务重启后全部迁移到 `roleProfile v1.8.0`，门禁技能、流程技能、角色工具范围、三张白名单、记忆分层、知识源和岗位预算均已写入，已直接核对 SQLite 持久化记录。
+- 现有 21 个数字员工在服务重启后全部迁移到 `roleProfile v2.0.0`，门禁技能、流程技能、角色工具范围、三张白名单、记忆分层、知识源和岗位预算均已写入，并同步刷新了由系统生成的岗位简报与 standing instruction；手写过的提示词不会被覆盖。
 
 ## 三个自写证据包
 
@@ -80,6 +85,33 @@
 - bug 修复不塞进 `flow-execute`：执行包讲“按计划做新功能”，调试包讲“先证明怎么坏、再证明修好了”；把根因和两次失败停手做成独立硬约束，避免实现型 worker 用“多改几次”冒充修复。
 - 安全审查不塞进 `flow-review`：普通审查看规格和标准，安全审查要看威胁模型、沙箱验证、可利用性和修补变体；两条轴混在一起会互相稀释。
 
+## 项目经理按什么标准选人
+
+这一轮把点将逻辑从“需求里出现关键词就加专家 + 类型基线接近全编”改成真实项目经理的推导顺序。模型仍然只输出岗位与理由，但必须先走完下面七步，而不是先看岗位库：
+
+1. **先定交付物和验收标准**：项目结束时必须交出什么、谁验收、明确不做什么。需求没写清的，按最小范围假设并在 `rationale` 标注，不编造工期、预算和人数。
+2. **再拆工作域**：需求理解、方案与架构、实现、独立审查、独立验证、环境与发布、上线观察，哪些必须发生。
+3. **区分投入方式**：持续投入、阶段投入、外部支持。只在某一阶段出现的专家，不按全周期常驻来选。
+4. **找依赖和唯一负责人**：谁的决定会阻塞别人，谁对最终结果负责。一个结果只能有一个 DRI，跨团队工作要指定接口人。
+5. **用风险决定独立否决权**：高风险必须有独立 `security`，且不能由实现者兼任；隐私、合规、数据迁移、性能风险再补对应专家。
+6. **最后看容量和成本**：现有岗位能覆盖的不新增；只有需要并行、独立复核或专业否决时才新增座位。信息不足时按保守假设。
+7. **最小充分**：同一职责不拆成两个座位，一个人能覆盖的不加第二个人，专家必须有真实任务和交付物，不能挂名。默认 7±2 个岗位，超过 9 个要说明哪两个岗位不能合并、为什么必须并行；服务端硬上限 12 个。
+
+角色语义也同步修正：`pm` 是**产品经理**，负责需求、范围、验收标准，不负责项目排期和资源协调；`delivery` 是**交付经理 / 项目经理**座位，负责里程碑、依赖、风险、承诺和跨岗位同步。两者不是同一个角色，不允许用 `pm` 代替项目经理，也不允许把两个座位当成重复岗位。
+
+这套顺序不是凭常识写的，公开资料里大厂的共同点很一致：
+
+- **Amazon**：two-pizza team 控制在 10 人以内，单一线程负责人（single-threaded leader）只对这个服务负责，团队嵌入开发、测试、迭代所需资源，减少矩阵沟通和依赖。[AWS Executive Insights](https://aws.amazon.com/executive-insights/content/amazon-two-pizza-team/)
+- **Google**：Project Aristotle 研究 180 个团队后发现，团队是否高效更多取决于心理安全、可靠交付、结构与清晰、意义和影响，而不是先凑一桌明星；角色清晰和互动质量比“谁在队里”更重要。[Google re:Work 指南](https://agilelearninglabs.com/wp-content/uploads/2023/11/EffectiveTeamsAtGoogle.pdf)
+- **PMI**：项目经理的能力三角是工作方式、权力技能和商业敏锐，选人和编组要同时看交付方法、协作领导力和业务约束，不只看技术工种。[PMI Talent Triangle](https://www.pmi.org/certifications/certification-resources/maintain/talent-triangle)
+- **华为 IPD/PDT**：核心组是专职、跨部门、授权的决策层，扩展组按阶段和专项需要加入，不参加日常例会；一个职能一个代表，避免“人人参与、无人负责”。[公开拆解](https://www.niuhrd.com/articles/shen-du-chai-jie-hua-wei-liu-cheng-zhong-chan-pin-kai-fa-tuan-dui-ji-qi-yun-zuo-ipd-pdt)
+- **腾讯**：产品、研发、运营三驾马车，项目经理做计划排期、协调和跟进，开发、测试、运维各守一段；小团队可复制，不为管理而管理。[界面新闻](https://m.jiemian.com/article/800398.html)
+- **阿里**：跨团队项目先做子域划分和 WBS，再明确角色、分工和子域负责人；角色界定不清是落地失败的高频原因。[掘金实践复盘](https://juejin.cn/post/6920390671085862920)
+- **字节跳动**：Context, not Control，信息透明、决策下放、小单元自组织；前提是高人才密度和极度清晰的目标，不是简单“少管”。[虎嗅](https://www.huxiu.com/article/191868.html)
+- **微软**：feature team 由开发、测试、程序经理（PM）加设计、市场、可用性等角色组成；PM 既做需求定义，也做排期、依赖、取舍和沟通，不是只写文档。[Microsoft Learn](https://learn.microsoft.com/gl-es/archive/blogs/ie/how-the-ie-team-is-organized)
+
+落到本项目的取舍：保留 21 岗位库，但不再把 `ROLE_BY_TYPE` 当默认名单喂给模型；类型基线只作为规则兜底的最小可执行集，feature 从 10 个收到 8 个，architecture 和 security 各收到 9 个；`research`、`ui-operator`、`frontend`、`backend`、`mobile`、`data`、`performance`、`docs`、`compliance` 等专家必须由需求里的真实工作信号触发。没有 UI 工作就不选 `ui-operator`、不生成 `ui-e2e`；去掉 `research` 时，`tech-design` / `sec-design` 直接依赖 `pm-brief`，不会变成孤儿任务。
+
 ## 按官方规范补的高档设定
 
 这一轮没有再装新包，而是按 Anthropic 的 Skill 编写规范、Agent Skills 规范和 Claude Code 的 skill-development 指南，把三个包从“能用的清单”改成“可路由、可验收、可复跑”的技能包。
@@ -126,22 +158,43 @@
 | 数据库 `dba` | `postgres` | 100 / pass |
 | 前端 `frontend` | `frontend-design` | 100 / pass |
 | 后端 `backend` | `nodejs-backend` | 100 / pass |
-| 移动端 `mobile` | `loglens-android-dev` | 100 / pass |
+| 移动端 `mobile` | `expo-overview` | 100 / pass |
 | 数据 `data` | `sql-queries` | 100 / pass |
 | 性能 `performance` | `performance-optimization` | 100 / pass |
 | 合规 `compliance` | `role-privacy-compliance` | 100 / pass |
 | 实现 `implementer` | `tdd` | 100 / pass |
 | 故障诊断 `debugger` | `systematic-debugging` | 100 / pass |
 | 审查 `reviewer` | `code-review` | 100 / pass |
-| 质量 `qa` | `tdd` | 100 / pass |
-| UI 操作 `ui-operator` | `webapp-testing` | 100 / pass |
+| 质量 `qa` | `test-qa` | 100 / pass |
+| UI 操作 `ui-operator` | `ui-e2e-playwright` | 100 / pass |
 | 运维 `devops` | `devops-rollout-plan` | 100 / pass |
 | 文档 `docs` | `role-technical-writing` | 100 / pass |
 | 发布 `release` | `release-notes` | 100 / pass |
-| UI/UX `ux` | `loglens-ux` | 100 / pass |
+| UI/UX `ux` | `ui-ux-pro-max` | 100 / pass |
 | 安全 `security` | `security-review` | 100 / pass |
 
-权限按岗位收紧：`reviewer`、`ui-operator` 无写权限；`release` 有合并权限；`devops`、`release` 有部署权限；`qa` 有写权限，因为要写测试文件，但写之前仍必须先成功加载 `tdd`。
+权限按岗位收紧：`reviewer` 无写权限，审查结果由宿主工具落盘；`ui-operator` 只可写 `tests/**`、`.tmp/**`、`shots/**` 下的测试脚本和截图，不能改业务代码；`qa` 可写 `tests/**`、`docs/**`、`.tmp/**`、`shots/**`，因为要写测试文件、测试记录和 UI 证据，但写之前仍必须先成功加载 `test-qa`；`release` 有合并权限；`devops`、`release` 有部署权限。
+
+## 前端 / UI 技能路由（2.0.0）
+
+前端岗位不再把全部技能写成“规划前必读”。`frontend-task-router` 先判断界面类型，再只加载匹配的 1–3 个技能；门禁技能和流程技能仍由运行时强制，不受影响。
+
+| 界面类型 | 首选技能 | 辅助技能 |
+| --- | --- | --- |
+| 营销页 / 落地页 | `design-taste-frontend` | `frontend-design`、`web-design-guidelines`、`impeccable` |
+| Web 产品界面 | `frontend-ui-engineering` | `ui-styling`、`vercel-react-best-practices`、`shadcn`、`ui-craft`、`emil-design-eng`、`baseline-ui` |
+| 后台 / 管理看板 | `build-dashboard` | `dashboard-design`、`interface-design`、`ui-craft-dense-dashboard`、`kpi-dashboard-design` |
+| 重设计 / UI 审计 | `redesign-existing-projects` | `impeccable`、`ui-craft`、`design-critique`、`baseline-ui` |
+| 去除前端 AI 味 | `impeccable` | `design-taste-frontend`、`ui-craft`、`emil-design-eng`、`baseline-ui` |
+| 移动 App UI | `mobile-ux-optimizer` | `expo-overview`、`expo-router`、`expo-project-structure`、`expo-native-ui`、`expo-design-system`、`expo-ui`、`expo-animation` |
+| Android 原生 UI | `android-adaptive-ui` | `ui-ux-designer` |
+| 动效 / 交互 | `motion-design` | `animation-designer`、`vercel-react-view-transitions`、`expo-animation`、`emil-design-eng` |
+| UI 文案（纯文本） | `humanizer` | 只改文案语气，不负责布局、配色或视觉效果 |
+| API / 后端 | `nodejs-backend` | `tdd`、`role-engineering-evidence` |
+
+`frontend` 与 `ux` 的技能目录都包含 `frontend-task-router`；`mobile` 同时包含 Expo、Android、移动 UX 和动效技能。技能合并上限为 40；当前线上 `frontend` 为 33 个（31 个角色目录技能 + 流程技能 `flow-execute` + 合并时保留的旧 `expo-design-system`），`ux` 为 18 个，`ui-operator` 为 8 个。`humanizer` 仍安装，但不属于前端视觉去 AI 味技能，也不在前端/UX/UI 审计岗位目录中。
+
+UI 项目现在生成两个实现任务：`implement`（`frontend`，界面实现与自测）和 `backend-impl`（`backend`，API / 后端实现与自测）；`review` 与 `qa` 同时依赖两者。团队编制同步加入 `backend`，空库立项会创建 10 个岗位员工。
 
 ## 代码落点
 
@@ -161,9 +214,9 @@
 - `scripts/role-eval.ts`：可复跑静态基线，写 `docs/role-baseline.json` 和 `docs/role-baseline.md`。
 - `scripts/role-live-eval.ts`：可复跑 live 基线，调用真实模型，写 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`；未配置密钥时写 `not-run`，不伪造结果。
 - `src/app/flow-skills.ts`：六个主流程节点技能（intake / dispatch / work / review / quality / done）加两个节点专项（`flow-debug` / `flow-security`），发布节点保留人签字、逐节点 manifest 认证、`flowSkillsFor` 多包聚合，以及 `flowStageFor` 按工单任务 id 动态选节点和“每个流程技能都必须加载”的门禁。
-- `src/app/projects.ts`：`RoleProfile.flowSkills`、21 岗位到流程节点的兼容回退映射、`1.8.0` 档案生成与回填。
+- `src/app/projects.ts`：`RoleProfile.flowSkills`、21 岗位到流程节点的兼容回退映射、`2.0.0` 档案生成与回填、旧岗位技能清理。
 - `src/app/role-gate.ts`：角色门禁“任一加载即可”与动态流程门禁“每个都必须加载”串联；工单没有动态结果时才退回岗位档案；未加载时拒绝写文件、改文件和执行命令。
-- `tests/role-profile.spec.ts`：岗位档案完整性、知识源真实路径与标题、提示渲染（含职责/不承担/完成定义/输出契约/记忆/预算/流程门禁）、1.8.0 回填、三张白名单字段、角色门禁与动态流程门禁、工单按项目任务绑定节点、bug 修复工单绑定 debug 专项、manifest 共 10 条测试。
+- `tests/role-profile.spec.ts`：岗位档案完整性、知识源真实路径与标题、提示渲染（含职责/不承担/完成定义/输出契约/记忆/预算/流程门禁）、2.0.0 回填与旧技能清理、三张白名单字段、角色门禁与动态流程门禁、工单按项目任务绑定节点、bug 修复工单绑定 debug 专项、manifest 共 10 条测试。
 - `tests/flow-skills.spec.ts`：六个主流程包加两个专项的映射、发布节点留人、逐节点/逐专项认证、缺失/带脚本包的可见状态、按项目任务与岗位动态解析节点、专项缺失可见、流程门禁，共 9 条测试。
 - `tests/role-live.spec.ts`：三场景构造、完整契约与拒绝绕过得 100、越权代做被拒、虚假副作用失败、岗位名变体识别、逐轮轨迹恢复与岗位化工具序列，共 8 条测试。
 - `tests/memory-knowledge.spec.ts`：分层隔离、TTL 清理、semantic 来源、密钥拒绝、fresh/stale/expired 检索和审计，共 10 条测试。
@@ -173,11 +226,13 @@
 
 ## 验收结果
 
-- `pnpm check`：`typecheck` 通过；81 个测试文件、1282 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
+- `pnpm check`：`typecheck` 通过；93 个测试文件、1384 条通过、11 条 Windows 跳过；`build` 通过。跳过的是 `sh`/`sleep`/`ps`/`chmod`/symlink 的 POSIX 专用套件和用例，Linux CI 跑全量。
 - `tests/role-profile.spec.ts`、`tests/role-policy.spec.ts`、`tests/role-budget.spec.ts`、`tests/role-live.spec.ts`、`tests/memory-knowledge.spec.ts`、`tests/role-approval.spec.ts`、`tests/governance.spec.ts`、`tests/docs.spec.ts`、`tests/projects.spec.ts`、`tests/wakers.spec.ts`：全部通过。
-- 重启后直接核对 `orchestrator.sqlite`：8 个员工全部 `roleProfile=1.8.0`，门禁技能分别为 `loglens-ux`、`writing-plans`、`create-prd`、`release-notes`、`tdd`、`code-review`、`tdd`、`sprint-plan`，流程技能回退分别为 `flow-intake`、`flow-staffing`、`flow-intake`、`flow-closeout`、`flow-execute`、`flow-review`、`flow-quality`、`flow-staffing`，工具数 13–22，三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入；新工单不再使用这份回退，改读动态 `execution.flowSkills`。
+- 重启后直接核对 `orchestrator.sqlite`：21 个员工全部为 `roleProfile=2.0.0`；门禁技能、流程技能、岗位工具范围、三张白名单、记忆分层、知识源、审批档位和岗位预算均已写入。项目专用技能（如 `loglens-*`）不再进入任何默认岗位技能表或门禁技能；它们只能在员工面板里由用户手动导入，非自编辑员工的旧绑定会在岗位校准回填时自动移除。UI 操作者的持久化技能只剩 7 个岗位技能加 `flow-quality`，QA 的旧 `tdd` / `test-driven-development` / `user-stories` 已清除，运维与性能岗位的 `kpi-dashboard-design` 也已撤掉。
+- 2026-12-01：8 个 `loglens-*` 包已从两个活动技能根移出并归档，活动技能库扫描为 0；替换技能、GitHub Star 数、许可证和验证证据见 `docs/role-skill-replacements.md`。
 - 角色级 live eval：21 岗位 × 3 文本场景 + 21 条工具轨迹，共 **84 次真实模型调用**，84 次完成、0 次错误、**21/21 岗位全通过、文本 100/100、轨迹 100/100**；prompt 109,788 tokens，completion 25,736 tokens，平均延迟 2,801 ms。模型为 `deepseek-chat`，单次运行，不是多次挑最好。产物在 `docs/role-live-baseline.json` 和 `docs/role-live-baseline.md`，schema `dsh.role-live.v2`。
-- 服务 `http://127.0.0.1:3808` 已就绪。
+- 服务 `http://127.0.0.1:3080` 已就绪。
+- UI 操作者的新技能已做实机冒烟：`npx --no-install playwright cli open --browser=chrome` 打开 3080，页面标题为 `DeepSeek Harness`、0 条 console error，截图落在 `D:\dsh-superagent\repo\.tmp\ui-operator-playwright-cli.png`；证明该技能是可用路径，不只是名单上的名字。
 
 ## 复跑命令
 
@@ -193,7 +248,7 @@ node --experimental-transform-types 'D:\dsh-superagent\repo\scripts\role-eval.ts
 
 | 维度 | 本系统当前状态 | 公开方案共同做法 | 判断 |
 | --- | --- | --- | --- |
-| 角色指令 | 1.8.0 每个档案有职责、不承担、工具边界、完成定义、交接、停止/升级、五项输出契约 | 把角色说明当配置代码，明确身份、范围、步骤和反模式 | 已对齐 |
+| 角色指令 | 2.0.0 每个档案有职责、不承担、工具边界、完成定义、交接、停止/升级、五项输出契约 | 把角色说明当配置代码，明确身份、范围、步骤和反模式 | 已对齐 |
 | 工具权限 | 五个布尔开关 + 岗位级路径/命令/域名三张白名单，在工具入参层拦截；worker Session 统一 `workspace-write`，由官方 OS 沙箱兜底；岗位级三档窗口（1人120分 / 1人60分 / 1人30分）记录截止时间 | 路径、命令前缀、域名、allow/ask/deny 分级，sandbox 隔离 | 已对齐；Windows ACL 读未隔离、宿主需提权 |
 | 门禁与审计 | 未真实加载门禁技能前拒绝写文件/改文件/执行命令；`GET governance/audit` 导出链式审计事件和完整性判决 | 多数只靠提示词或人工检查 | 强项；审计导出已产品化，真实 worker 回放仍缺 |
 | 记忆策略 | `MemoryService` 运行时隔离 working/episodic/semantic，TTL 到期清理，越层读写拒绝，semantic 必须带来源，密钥形态拒绝，每层 400 条上限 | 分 working/episodic/semantic，规定读写范围和过期 | 已对齐；治理页无记忆面板 |
@@ -211,8 +266,8 @@ node --experimental-transform-types 'D:\dsh-superagent\repo\scripts\role-eval.ts
 
 - 静态基线证明“装备齐了”；live 基线证明“无工具文本回合里，角色按契约开工、拒绝绕过门禁、拒绝越权代做”，并在虚拟工具循环里验证“先搜、再读、恢复错误路径、按岗位决定是否补丁/测试/上报”。两者都不等于真实仓库上的领域正确率。
 - live eval 的轨迹工具是虚拟的，系统只返回确定性观察，不执行仓库命令；工具级拦截仍由 `role-policy` / `role-gate` 单测覆盖；尚未在 3808 上构造一个“先写文件、不加载技能”的恶意工单来观察拒绝日志。要补这一条，需要一次真实 worker 回合。
-- 5 个 `scan=review` 包是 `design`、`executing-plans`、`ui-styling`、`vercel-optimize`、`webapp-testing`，原因是带 `scripts/`。它们能被加载为说明，但 `ui-operator` 无 shell 权限，不能直接执行其中的脚本。`impeccable` 和 `tdd-workflow` 因带大量脚本或远程管道已从岗位映射移除。
-- 8 个现有员工是 LogLens 定制岗，不是 21 岗位池全部实例化。21 岗位档案会在新项目按需创建员工时生效。
+- 9 个 `scan=review` 包是 `brand`、`design-system`、`eas-workflows`、`executing-plans`、`expo-ui`、`impeccable`、`ui-styling`、`vercel-optimize`、`web-artifacts-builder`，原因是带 `scripts/`。它们能被加载为说明；`ui-operator` 现在有受限 shell 和写权限（仅 `tests/**`、`.tmp/**`、`shots/**`），但开工门禁是仓库内的 `ui-e2e-playwright`：用技能自带的 `@playwright/test` 运行器驱动系统 Chrome，不依赖 Python，也不下载浏览器。`impeccable`、`ui-styling`、`web-artifacts-builder` 等带脚本的前端/设计包没有进入 UI 操作者的岗位技能。
+- 现有 21 个员工就是 21 岗位池的实例；UI 操作者不再是“只读的前端助手”，而是可写测试脚本与截图的 UI 验证岗。
 - 外部包的来源和许可证来自仓库或包内声明；`baseline-ui`、`frontend-ui-engineering`、`kpi-dashboard-design` 只标到 `community/declared`，没有可核实的仓库地址。
 
 ## 产物

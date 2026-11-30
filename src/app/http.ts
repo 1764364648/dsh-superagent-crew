@@ -33,11 +33,14 @@ import { sourcesStatus, type SetupState } from './views/sources.ts'
 import { decisionList, search, threadDetail, threadList } from './views/threads.ts'
 import { executorLoad, ticketBoard, ticketDetail, ticketList } from './views/tickets.ts'
 import { workforce } from './views/workforce.ts'
-import { WakerError, deleteGroup, deleteWaker, saveGroup, saveWaker, setFallback } from './wakers.ts'
+import type { SkillCatalogView } from './views/skills.ts'
+import { WakerError, deleteGroup, deletePermissionPreset, deleteWaker, listPermissionPresets, saveGroup, savePermissionPreset, saveWaker, setFallback } from './wakers.ts'
 import type { Governance } from './governance.ts'
 import type { GovernanceView } from './views/governance.ts'
 import type { Project, ProjectPlanInput, ProjectRoleId, ProjectStaffing } from './projects.ts'
 import { PROJECT_ROLE_IDS, ensureProjectWorkforce } from './projects.ts'
+import { SkillImportError, installSkillPackage } from './skill-import.ts'
+import { skillDetail } from './installed-skills.ts'
 
 export interface HttpHost {
   readonly store: Store
@@ -64,8 +67,12 @@ export interface HttpHost {
   chatLink(ticketId: string): string | undefined
   followUpFromPanel(ticketId: string, text: string): Promise<{ ticket_id: string; attached: true; resumed: boolean }>
   checkSetup(): void
+  /** Repositories visible to the bound GitHub account, for the project form's picker. */
+  listGitHubRepositories(): Promise<{ nameWithOwner: string; private: boolean; defaultBranch: string }[]>
   requestPass(): void
   models(): Promise<ModelCatalog>
+  /** Installed skill catalogue for the workforce editor; read-only and does not load a skill. */
+  skillCatalog(): Promise<SkillCatalogView>
   /** Whether the official Agent Teams service is loaded; groups need it to spawn their members. */
   teamAvailable(): boolean
   /** Governance records and the projected governance page, including live startup diagnostics. */
@@ -78,10 +85,10 @@ export interface HttpHost {
   proposeStaffing(input: { requirement: string; title?: string; type?: 'feature' | 'bugfix' | 'architecture' | 'ui' | 'release' | 'security'
     risk?: 'low' | 'medium' | 'high'; pinnedWakerIds?: string[] }): Promise<ProjectStaffing>
   createProject(input: ProjectPlanInput, actor: string): Project
-  createProgram(input: { title: string; mode: 'sequential' | 'parallel'; targets: { repository: string; requirement: string; title?: string }[] }, actor: string): Project[]
+  createProgram(input: { title: string; mode: 'sequential' | 'parallel'; targets: { repository: string; requirement: string; title?: string }[] }, actor: string): Promise<Project[]>
   startProgram(id: string, actor: string): Promise<Project[]>
   createProjectFromGitHubIssue(url: string, actor: string): Promise<Project>
-  createProjectFromExternal(source: 'jira' | 'linear', payload: unknown, actor: string): Project
+  createProjectFromExternal(source: 'jira' | 'linear', payload: unknown, actor: string): Promise<Project>
   startProject(id: string, itemId: string | undefined, actor: string): Promise<Project>
   assignProjectRole(id: string, role: ProjectRoleId, kind: 'waker' | 'group', profileId: string, actor: string): Project
   reopenProjectItem(id: string, itemId: string, reason: string, actor: string): Promise<Project>
@@ -112,7 +119,7 @@ export interface HttpHost {
  * Represents a client-facing 400 or 404 error raised during management route parsing or lookup.
  * Route handlers throw it when request bodies are malformed or target records are missing, and registerHttp serializes its status and message in the HTTP response.
  */
-class RouteError extends Error { constructor(readonly status: 400 | 404, message: string) { super(message) } }
+class RouteError extends Error { constructor(readonly status: 400 | 404 | 409, message: string) { super(message) } }
 async function readBody(req: IncomingMessage, maxBytes = 128 * 1024): Promise<unknown> {
   let size = 0; const chunks: Buffer[] = []
   for await (const chunk of req) {
@@ -252,6 +259,28 @@ function routes(runtime: HttpHost): Routes {
     },
     'GET tickets/board': () => ticketBoard(views(runtime)),
     'GET workforce': () => workforce(store, runtime.teamAvailable()),
+    'GET skills': () => runtime.skillCatalog(),
+    'GET skills/:name': ({ params }) => {
+      const detail = skillDetail(params.name)
+      if (!detail) throw new RouteError(404, 'Skill not found')
+      return detail
+    },
+    'POST skills/import': async ({ actor, body }) => {
+      const request = z.object({
+        folder: z.string().trim().max(120).optional(),
+        files: z.array(z.object({ path: z.string().trim().min(1).max(240), content: z.string().max(12_000_000) })).min(1).max(400),
+        overwrite: z.boolean().optional(),
+      }).strict().parse(await body(36 * 1024 * 1024))
+      runtime.governance.snapshot(actor, `import skill ${request.folder ?? '(folder)'}`)
+      try {
+        const imported = installSkillPackage(request)
+        runtime.governance.audit({ kind: 'config', actor, action: 'import-skill', detail: imported.name })
+        return { imported, catalog: await runtime.skillCatalog() }
+      } catch (error) {
+        if (error instanceof SkillImportError) throw new RouteError(error.status, error.message)
+        throw error
+      }
+    },
     // Fill the employee library so every role in the catalog owns one seat. A missing role is instantiated from its
     // role definition (charter, skills, tools, profile); a seat that already occupies the role is reused, never copied.
     'POST workforce/roles': ({ actor }) => {
@@ -273,6 +302,7 @@ function routes(runtime: HttpHost): Routes {
       return { created: created.map(waker => waker.name), seats: workforce(store, runtime.teamAvailable()).wakers.length }
     },
     'GET governance': ({ actor }) => runtime.governanceView(actor),
+    'GET github/repositories': () => runtime.listGitHubRepositories(),
     'POST governance/projects/staffing': async ({ body }) => {
       const request = z.object({ requirement: z.string().trim().min(1).max(2000),
         title: z.string().trim().max(80).optional(), type: z.enum(['feature', 'bugfix', 'architecture', 'ui', 'release', 'security']).optional(),
@@ -288,9 +318,11 @@ function routes(runtime: HttpHost): Routes {
         staffing: z.object({ source: z.enum(['model', 'rules']),
           model: z.string().trim().max(120).nullish().transform(value => value ?? undefined),
           rationale: z.string().trim().max(800).nullish().transform(value => value ?? undefined),
-          roles: z.array(z.enum(PROJECT_ROLE_IDS)).min(1).max(32) })
-          .strict().optional(),
-        maxParallel: z.number().int().min(1).max(8).optional(), requiredApprovals: z.number().int().min(1).max(3).optional(),
+          roles: z.array(z.enum(PROJECT_ROLE_IDS)).min(1),
+          assignments: z.array(z.object({ role: z.enum(PROJECT_ROLE_IDS),
+            wakerId: z.string().trim().min(1).max(64) }).strict()).min(1) })
+          .strict(),
+        maxParallel: z.literal(1).optional(), requiredApprovals: z.number().int().min(1).max(3).optional(),
         // The panel sends the verification block whenever it creates a project. Accepting only the old subset made every
         // panel create fail with "Unrecognized key: verification", so the first screen could not create anything.
         verification: z.object({ enforced: z.boolean().optional(),
@@ -503,6 +535,20 @@ function routes(runtime: HttpHost): Routes {
       deleteWaker(store, params.id)
       runtime.governance.audit({ kind: 'config', actor, action: 'delete-waker', detail: params.id })
       return workforce(store, runtime.teamAvailable())
+    },
+    'POST workforce/permissions': async ({ actor, body }) => {
+      const request = z.object({ id: z.string().trim().min(1).optional(), draft: z.unknown() }).strict().parse(await body())
+      runtime.governance.snapshot(actor, `save permission preset ${request.id ?? '(new)'}`)
+      const saved = savePermissionPreset(store, request.draft as never, request.id)
+      runtime.governance.audit({ kind: 'config', actor, action: 'save-permission-preset',
+        detail: `${saved.id} ${saved.name} / ${saved.tools.length} tools` })
+      return { preset: saved, presets: listPermissionPresets(store) }
+    },
+    'DELETE workforce/permissions/:id': ({ actor, params }) => {
+      runtime.governance.snapshot(actor, `delete permission preset ${params.id}`)
+      deletePermissionPreset(store, params.id)
+      runtime.governance.audit({ kind: 'config', actor, action: 'delete-permission-preset', detail: params.id })
+      return { deleted: params.id, presets: listPermissionPresets(store) }
     },
     'POST workforce/groups': async ({ actor, body }) => {
       const request = z.object({ id: z.string().trim().min(1).optional(), draft: z.unknown() }).strict().parse(await body())

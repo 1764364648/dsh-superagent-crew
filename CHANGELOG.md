@@ -4,6 +4,29 @@ All notable changes are recorded here. Versions follow semantic versioning for t
 bundle; the role profile version is tracked separately because a role contract can change
 without changing the bundle's tool surface.
 
+## 0.4.0 — 2026-12-01
+
+### Changed
+
+- **Project staffing is now fully decided by the project-manager model**
+  (`src/app/staffing.ts`, `src/app/projects.ts`, `src/app/http.ts`, `src/app/runtime.ts`):
+  the model returns both the roles and the named Wakers for each project. The fixed role
+  catalogue by project type, UI-keyword auto-add, mandatory core roles, 12-role cap, scoring
+  fallback and rule-based roster fallback are removed. Server-side validation now only checks
+  that names are real and enabled, roles do not repeat and one Waker cannot hold two roles.
+- **The staffing prompt derives headcount from the work, not a template**: restore the real
+  delivery outcome, list the work that must happen, decide whether each area runs throughout,
+  appears at a stage or can be merged, then weigh volume, parallel branches, dependencies,
+  risk and acceptance strength. Small or tightly coupled work can be one person; larger,
+  riskier and more parallel work can need more. No default team size and no fixed role set.
+- **Project DAGs follow the named team**: specialist and security work is added only when the
+  model actually named that role, and gates that have no corresponding task are waived instead
+  of blocking the project. Two release/high-risk dependency cycles were fixed.
+- **Panel copy describes model staffing** instead of the old scoring/fallback behaviour, and
+  the project detail page shows the model's headcount rationale next to the named team.
+- `README.md` now explains every product surface with a success-state screenshot captured
+  from the real panel.
+
 ## 0.3.3 — 2026-11-29
 
 ### Changed
@@ -127,7 +150,7 @@ without changing the bundle's tool surface.
 
 - `RolePermissions` now carries three required arrays in addition to the five booleans.
   Profiles without them keep their previous behavior until migrated.
-- Eight existing LogLens workers were migrated to `roleProfile=1.3.0` and verified in
+- Eight existing project-specific workers were migrated to `roleProfile=1.3.0` and verified in
   SQLite: all have a gate skill, a role tool scope, the three allowlists, layered memory
   scopes, grounded knowledge sources and a per-ticket budget.
 - `README.md` rewritten for external readers: quick start, reproducible baseline,

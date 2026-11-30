@@ -324,6 +324,8 @@ export interface ExecutorBinding {
 export interface Execution {
   name: string
   directory: string
+  /** Repository this ticket's worktree is cut from; overrides the deployment's single executor repository for projects that name a GitHub repository. */
+  repository?: string
   assignment: string
   /** The assignment as accepted, before any executor-profile instructions were appended; rebinding rebuilds `assignment` from it. */
   assignmentBase?: string

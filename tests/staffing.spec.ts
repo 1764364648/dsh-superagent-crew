@@ -1,17 +1,32 @@
-/** Project-manager staffing tests: model proposal, one repair round, and explicit rule fallback. */
+/** Project-manager staffing tests: full model naming, repair, and no rule fallback. */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { Store } from '../src/app/store.ts'
-import { proposeStaffing } from '../src/app/staffing.ts'
+import { KV } from '../src/kv.ts'
+import { proposeStaffing, STAFFING_SYSTEM_PROMPT } from '../src/app/staffing.ts'
 
 let directory: string
 let store: Store
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'orchestrator-staffing-'))
   store = new Store(join(directory, 'orchestrator.sqlite'))
+  const at = '2026-12-01T00:00:00Z'
+  const waker = (id: string, name: string, role: string) => ({
+    id, name, role, brief: role, instruction: '', directory: '', skills: [], tools: [], memory: '', match: [],
+    enabled: true, createdAt: at, updatedAt: at })
+  for (const [id, name, role] of [
+    ['w-pm', '产品经理', '示例项目 产品经理 / 产品负责人'],
+    ['w-tl', '技术负责人', '示例项目 技术负责人'],
+    ['w-dev', '安卓实现工程师', '示例项目 安卓实现工程师'],
+    ['w-review', '代码审查员', '示例项目 代码审查员'],
+    ['w-qa', '质量与构建工程师', '示例项目 质量与构建工程师'],
+    ['w-devops', '运维工程师', '示例项目 运维 / 发布工程师'],
+    ['w-release', '发布与文档工程师', '示例项目 发布与文档工程师'],
+    ['w-security', '安全与合规工程师', '示例项目 安全与合规工程师'],
+  ] as const) store.set(KV.workers.waker(id), waker(id, name, role))
 })
 afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
 
@@ -31,48 +46,77 @@ const contextWith = (answers: string[]): Context => {
   } as unknown as Context
 }
 
-const validRoster = JSON.stringify({
-  roles: [
-    { id: 'pm', reason: '需求需要先定验收标准' },
-    { id: 'tech-lead', reason: '改导出链路需要技术方案' },
-    { id: 'implementer', reason: '需要有人写实现' },
-    { id: 'reviewer', reason: '实现后必须独立审查' },
-    { id: 'qa', reason: '导出必须回归验证' },
-    { id: 'devops', reason: '需要核对构建与回滚' },
-    { id: 'release', reason: '需要发布检查' },
-  ],
-  rationale: '这次是单点导出开关，不需要交付和调研岗。',
+const answer = (team: { role: string; wakerId: string }[], rationale = '按需求点名'): string =>
+  JSON.stringify({ team: team.map(entry => ({ ...entry, reason: '职责匹配' })), rationale })
+
+const validTeam = [
+  { role: 'pm', wakerId: 'w-pm' },
+  { role: 'tech-lead', wakerId: 'w-tl' },
+  { role: 'implementer', wakerId: 'w-dev' },
+  { role: 'reviewer', wakerId: 'w-review' },
+  { role: 'qa', wakerId: 'w-qa' },
+  { role: 'devops', wakerId: 'w-devops' },
+  { role: 'release', wakerId: 'w-release' },
+]
+
+it('states that the project manager alone decides the head-count and the names, with no fixed roster', () => {
+  expect(STAFFING_SYSTEM_PROMPT).toContain('你自己判断这个项目需要几个岗位')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('没有默认团队规模')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('没有必须包含的岗位')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('由这些事实推导人数')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('项目范围越大')
+  expect(STAFFING_SYSTEM_PROMPT).not.toContain('7±2')
+  expect(STAFFING_SYSTEM_PROMPT).not.toContain('必须有')
 })
 
-it('accepts a valid model roster and records the model that proposed it', async () => {
-  const staffing = await proposeStaffing(contextWith([validRoster]), store,
+it('accepts a model answer that names every employee, and records the ids', async () => {
+  const staffing = await proposeStaffing(contextWith([answer(validTeam, '单点导出开关，七个人各管一段')]), store,
     { requirement: '给导出功能加一个开关，别影响现有导出' })
   expect(staffing.source).toBe('model')
   expect(staffing.model).toBe('deepseek-official/deepseek-v4-pro')
   expect(staffing.roles).toEqual(['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release'])
-  expect(staffing.rationale).toContain('单点导出开关')
+  expect(staffing.assignments).toEqual(validTeam)
+  expect(staffing.rationale).toContain('七个人各管一段')
 })
 
-it('sends a rejected roster back once for repair and accepts the corrected answer', async () => {
-  const staffing = await proposeStaffing(contextWith([JSON.stringify({ roles: [{ id: 'pm' }], rationale: '漏了执行岗' }), validRoster]),
-    store, { requirement: '给导出功能加一个开关，别影响现有导出' })
-  expect(staffing.source).toBe('model')
-  expect(staffing.roles).toContain('qa')
-  expect(staffing.rationale).toContain('单点导出开关')
+it('accepts a one-person team when the project manager decides one person is enough', async () => {
+  const staffing = await proposeStaffing(contextWith([answer([{ role: 'implementer', wakerId: 'w-dev' }], '一个小改动，一个人做完')]),
+    store, { requirement: '给导出功能加一个开关' })
+  expect(staffing.roles).toEqual(['implementer'])
+  expect(staffing.assignments).toEqual([{ role: 'implementer', wakerId: 'w-dev' }])
 })
 
-it('falls back to the rule roster when both model answers fail validation', async () => {
-  const staffing = await proposeStaffing(contextWith([JSON.stringify({ roles: [], rationale: '空名册' })]), store,
-    { requirement: '给导出功能加一个开关，别影响现有导出' })
-  expect(staffing.source).toBe('rules')
-  expect(staffing.roles).toEqual(expect.arrayContaining(['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release']))
-  expect(staffing.rationale).toContain('缺少核心工序')
+it('sends a malformed answer back once for repair and accepts the corrected team', async () => {
+  const staffing = await proposeStaffing(contextWith([
+    JSON.stringify({ roles: ['pm', 'implementer'], rationale: '只列了岗位，没有点名' }),
+    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'implementer', wakerId: 'w-dev' }], '修正后点名两个人'),
+  ]), store, { requirement: '给导出功能加一个开关' })
+  expect(staffing.roles).toEqual(['pm', 'implementer'])
+  expect(staffing.assignments?.map(entry => entry.wakerId)).toEqual(['w-pm', 'w-dev'])
 })
 
-it('falls back without calling a model when no provider is registered', async () => {
+it('has no rule roster fallback when both model answers fail', async () => {
+  await expect(proposeStaffing(contextWith([answer([]), answer([])]), store,
+    { requirement: '给导出功能加一个开关' })).rejects.toThrow('两次都没有给出可用的点名')
+})
+
+it('does not invent a rule roster when no model provider is registered', async () => {
   const ctx = { llm: { listProviders: () => [], listModels: async () => [], stream: () => (async function* () {})() } } as unknown as Context
-  const staffing = await proposeStaffing(ctx, store, { requirement: '修复导出崩溃', type: 'bugfix', risk: 'low' })
-  expect(staffing.source).toBe('rules')
-  expect(staffing.roles).toEqual(['debugger', 'implementer', 'reviewer', 'qa', 'devops', 'release'])
-  expect(staffing.rationale).toContain('没有可用的模型提供商')
+  await expect(proposeStaffing(ctx, store, { requirement: '修复导出崩溃', type: 'bugfix', risk: 'low' }))
+    .rejects.toThrow('没有可用的模型提供商')
+})
+
+it('rejects an answer that drops a user-pinned employee', async () => {
+  await expect(proposeStaffing(contextWith([
+    answer([{ role: 'pm', wakerId: 'w-pm' }], '漏掉了指定的人'),
+    answer([{ role: 'pm', wakerId: 'w-pm' }], '还是没有'),
+  ]), store, { requirement: '给导出功能加一个开关', pinnedWakerIds: ['w-dev'] }))
+    .rejects.toThrow('用户指定上场的员工没有被点名')
+})
+
+it('rejects one employee being named into two seats', async () => {
+  await expect(proposeStaffing(contextWith([
+    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'implementer', wakerId: 'w-pm' }]),
+    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'implementer', wakerId: 'w-pm' }]),
+  ]), store, { requirement: '给导出功能加一个开关' })).rejects.toThrow('同一个数字员工被派进两个岗位')
 })

@@ -10,6 +10,9 @@ import type { SourceStatusView } from './views/sources.ts'
 import type { DecisionListView, SearchView, ThreadDetailView, ThreadListView } from './views/threads.ts'
 import type { TicketBoardView, TicketListView } from './views/tickets.ts'
 import type { WorkforceView } from './views/workforce.ts'
+import type { PermissionPreset } from './wakers.ts'
+import type { ImportedSkill, SkillImportRequest } from './skill-import.ts'
+import type { SkillCatalogView, SkillDetailView } from './views/skills.ts'
 import type { GovernanceView } from './views/governance.ts'
 import type { Approval, AuditExport, EvalCase } from './governance.ts'
 import type { Project, ProjectPlanInput, ProjectRoleId, ProjectStaffing } from './projects.ts'
@@ -38,8 +41,12 @@ export interface Api {
   'GET tickets': { query?: Paged & { state?: TicketFilter }; response: TicketListView }
   'GET tickets/board': { response: TicketBoardView }
   'GET workforce': { response: WorkforceView }
+  'GET skills': { response: SkillCatalogView }
+  'GET skills/:name': { response: SkillDetailView }
+  'POST skills/import': { body: SkillImportRequest; response: { imported: ImportedSkill; catalog: SkillCatalogView } }
   'POST workforce/roles': { body: Record<string, never>; response: { created: string[]; seats: number } }
   'GET governance': { response: GovernanceView }
+  'GET github/repositories': { response: { nameWithOwner: string; private: boolean; defaultBranch: string }[] }
   'POST governance/projects/staffing': { body: Pick<ProjectPlanInput, 'requirement' | 'title' | 'type' | 'risk' | 'pinnedWakerIds'>;
     response: ProjectStaffing }
   'POST governance/projects': { body: ProjectPlanInput; response: Project }
@@ -102,6 +109,8 @@ export interface Api {
   'DELETE governance/eval/:id': { response: { deleted: string } }
   'POST workforce/wakers': { body: { id?: string; draft: unknown }; response: WorkforceView }
   'DELETE workforce/wakers/:id': { response: WorkforceView }
+  'POST workforce/permissions': { body: { id?: string; draft: unknown }; response: { preset: PermissionPreset; presets: PermissionPreset[] } }
+  'DELETE workforce/permissions/:id': { response: { deleted: string; presets: PermissionPreset[] } }
   'POST workforce/groups': { body: { id?: string; draft: unknown }; response: WorkforceView }
   'DELETE workforce/groups/:id': { response: WorkforceView }
   'POST workforce/fallback': { body: { kind?: 'waker' | 'group'; id?: string }; response: WorkforceView }

@@ -48,10 +48,10 @@ it('holds a sensitive command for one approval, then consumes it so a second run
 })
 
 it('searches knowledge by title, body, and tag, and refuses to overwrite a missing id', () => {
-  const first = governance.saveKnowledge({ title: 'RAW lines', body: 'Do not filter stack continuations', tags: ['loglens'] })
+  const first = governance.saveKnowledge({ title: 'RAW lines', body: 'Do not filter stack continuations', tags: ['sample'] })
   const second = governance.saveKnowledge({ title: 'Release', body: 'Freeze before tagging', tags: ['release'] })
   expect(governance.searchKnowledge('continuations').map(item => item.id)).toEqual([first.id])
-  expect(governance.searchKnowledge('loglens').map(item => item.id)).toEqual([first.id])
+  expect(governance.searchKnowledge('sample').map(item => item.id)).toEqual([first.id])
   expect(governance.searchKnowledge('').map(item => item.id).sort()).toEqual([first.id, second.id].sort())
   expect(() => governance.saveKnowledge({ id: 'missing', title: 'x', body: 'y' })).toThrow('not found')
 })

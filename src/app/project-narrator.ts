@@ -45,11 +45,9 @@ function stepOf(project: Project, item: ProjectWorkItem | undefined): string {
   return `${project.workItems.indexOf(item) + 1}/${project.workItems.length}`
 }
 
-function nextAfter(project: Project, item: ProjectWorkItem | undefined): ProjectWorkItem | undefined {
-  if (!item) return nextReadyItems(project)[0]
-  const index = project.workItems.indexOf(item)
-  const following = project.workItems[index + 1]
-  if (following) return following
+function nextAfter(project: Project): ProjectWorkItem | undefined {
+  // The relay is strictly serial: the baton goes to the one item that is actually ready now, never to the next row in
+  // the array when that row is still blocked by a dependency or a gate.
   return nextReadyItems(project)[0]
 }
 
@@ -60,10 +58,13 @@ function kickoff(project: Project): string {
   const current = project.workItems.find(item => item.id === project.currentItemId)
     ?? project.workItems.find(item => item.status === 'active')
     ?? project.workItems.find(item => item.status === 'pending')
-  const names = project.team.map(member => member.roleName).join('、')
-  return `🧭 项目经理已立项「${project.title}」：${team} 个岗位、${total} 道工序。`
-    + `\n岗位：${names}。`
-    + (current ? `\n当前：第 ${stepOf(project, current)} 步「${current.title}」（${current.roleName}），${stageText(current)}。` : '')
+  const roster = project.team.map(member => member.missing
+    ? `${member.roleName}（空缺）`
+    : `${member.roleName} · ${member.profileName ?? member.roleName}`).join('、')
+  return `🧭 项目经理已进场，接手「${project.title}」并完成点将：${team} 个岗位、${total} 道工序。`
+    + `\n点名进场：${roster}。`
+    + (current ? `\n下一棒：第 ${stepOf(project, current)} 棒「${current.title}」（${current.roleName}），${stageText(current)}。` : '')
+    + `\n执行方式：严格串行接力，一个岗位完成后才交给下一个岗位。`
     + `\n门禁：${project.gates.map(gate => `${gate.label} ${GATE_STATE[gate.status] ?? gate.status}`).join(' · ')}。`
 }
 
@@ -77,17 +78,21 @@ export function narrateEvent(project: Project, event: ProjectEvent): string | un
     }
     case 'start-item': {
       const title = event.detail.split(' → ')[0] ?? event.detail
+      const owner = event.detail.split(' → ')[1]
       const item = itemOf(project, title)
-      return `▶ 工作流 ${stepOf(project, item)}「${title}」进场`
-        + (item ? `：${item.roleName} · ${stageText(item)}。` : '。')
+      return `▶ 第 ${stepOf(project, item)} 棒「${title}」交棒`
+        + (item ? `：${owner ? `${owner}（${item.roleName}）` : item.roleName}接手 · ${stageText(item)}。` : '。')
         + (item ? `\n目标：${item.objective}` : '')
     }
     case 'finish-item': {
       const title = event.detail.split('：')[0] ?? event.detail
       const item = itemOf(project, title)
-      const next = nextAfter(project, item)
-      return `✅ 工作流 ${stepOf(project, item)}「${title}」完成：${event.detail.replace(/^[^：]*：/, '')}`
-        + (next ? `\n下一棒：工作流 ${stepOf(project, next)}「${next.title}」（${next.roleName}），${stageText(next)}。` : '')
+      const next = nextAfter(project)
+      return `✅ 第 ${stepOf(project, item)} 棒「${title}」完成：${event.detail.replace(/^[^：]*：/, '')}`
+        + (next ? `\n🔁 下一棒交给：第 ${stepOf(project, next)} 棒「${next.title}」（${next.roleName}），${stageText(next)}。`
+          : project.status === 'awaiting-review' || project.status === 'awaiting-owner'
+            ? '\n⏸ 下一棒暂缓：先等门禁判定，判定通过后再由项目经理交棒。'
+            : '\n⏸ 下一棒暂缓：当前没有满足前置条件的任务。')
     }
     case 'block-item':
       return `⛔ 工作流受阻：${event.detail}。等待处理后再继续。`

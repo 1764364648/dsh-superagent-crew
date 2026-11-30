@@ -8,7 +8,7 @@ import type { ExecutorBinding, Ticket } from '../core/index.ts'
 import type { RoleModel } from '../policy.ts'
 import { KV } from '../kv.ts'
 import type { Store } from './store.ts'
-import { FLOW_SKILL_NAMES, type FlowStage } from './flow-skills.ts'
+import type { FlowStage } from './flow-skills.ts'
 import type { RolePermissions, RoleProfile } from './projects.ts'
 
 /** A bad Waker or group request that the management API reports with its own status. */
@@ -29,6 +29,8 @@ export interface Waker {
   instruction: string
   directory: string
   skills: string[]
+  /** True once a person edited this skill list; role backfills must not silently add defaults again. */
+  skillsCustom?: boolean
   /** Global tools this employee may use; empty means the executor's full work-tool set. */
   tools: string[]
   memory: string
@@ -52,6 +54,15 @@ export interface WakerGroup {
   directory: string
   match: string[]
   enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+/** A reusable, named tool scope a person can create once and assign to any Waker. */
+export interface PermissionPreset {
+  id: string
+  name: string
+  description: string
+  tools: string[]
   createdAt: string
   updatedAt: string
 }
@@ -111,7 +122,8 @@ export const WakerDraftSchema = z.object({
   brief: Text(160),
   instruction: Text(4000),
   directory: Path,
-  skills: z.array(z.string().trim().min(1).max(80)).max(24).default([]),
+  skills: z.array(z.string().trim().min(1).max(80)).max(80).default([]),
+  skillsCustom: z.boolean().optional(),
   tools: z.array(z.string().trim().min(1).max(64)).max(32).default([]),
   memory: Text(4000),
   roleProfile: RoleProfileSchema.optional(),
@@ -129,8 +141,14 @@ export const GroupDraftSchema = z.object({
   match: Keywords,
   enabled: z.boolean().default(true),
 }).strict()
+export const PermissionPresetDraftSchema = z.object({
+  name: Name,
+  description: Text(160),
+  tools: z.array(z.string().trim().min(1).max(64)).min(1).max(32),
+}).strict()
 export type WakerDraft = z.infer<typeof WakerDraftSchema>
 export type GroupDraft = z.infer<typeof GroupDraftSchema>
+export type PermissionPresetDraft = z.infer<typeof PermissionPresetDraftSchema>
 
 /** A stored profile resolved with its member Wakers, which is what execution and the board use. */
 export interface Profile {
@@ -185,6 +203,41 @@ export function listGroups(store: Pick<Store, 'keys' | 'get'>): WakerGroup[] {
     return isGroup(value) ? [value] : []
   }).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
+const isPermissionPreset = (value: unknown): value is PermissionPreset => {
+  if (!value || typeof value !== 'object') return false
+  const record = value as Partial<PermissionPreset>
+  return typeof record.id === 'string' && typeof record.name === 'string' && typeof record.description === 'string'
+    && Array.isArray(record.tools) && record.tools.every(item => typeof item === 'string')
+    && typeof record.createdAt === 'string' && typeof record.updatedAt === 'string'
+}
+/** All saved permission presets, newest first. */
+export function listPermissionPresets(store: Pick<Store, 'keys' | 'get'>): PermissionPreset[] {
+  return store.keys(KV.workers.permission.prefix).flatMap(key => {
+    const value = store.get<unknown>(key as never)
+    return isPermissionPreset(value) ? [value] : []
+  }).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+/** Create or replace a permission preset; two presets may not share a name. */
+export function savePermissionPreset(store: Store, draft: PermissionPresetDraft, id?: string): PermissionPreset {
+  const parsed = PermissionPresetDraftSchema.parse(draft)
+  const found = id === undefined ? undefined : store.get<unknown>(KV.workers.permission(id))
+  const existing = isPermissionPreset(found) ? found : undefined
+  if (id !== undefined && !existing) throw new WakerError(404, 'Permission preset not found')
+  const at = now()
+  const preset: PermissionPreset = { id: existing?.id ?? `pm-${randomUUID().slice(0, 12)}`, name: cleanText(parsed.name),
+    description: parsed.description, tools: [...new Set(parsed.tools)], createdAt: existing?.createdAt ?? at, updatedAt: at }
+  if (listPermissionPresets(store).some(item => item.id !== preset.id
+    && item.name.toLocaleLowerCase() === preset.name.toLocaleLowerCase())) {
+    throw new WakerError(409, `A permission preset named ${preset.name} already exists`)
+  }
+  store.set(KV.workers.permission(preset.id), preset)
+  return preset
+}
+/** Delete a saved permission preset; employees already using its tools are not changed. */
+export function deletePermissionPreset(store: Store, id: string): void {
+  if (!isPermissionPreset(store.get<unknown>(KV.workers.permission(id)))) throw new WakerError(404, 'Permission preset not found')
+  store.delete(KV.workers.permission(id))
+}
 /** Create or update a Waker; an omitted `id` creates one. */
 export function saveWaker(store: Store, draft: WakerDraft, id?: string): Waker {
   const parsed = WakerDraftSchema.parse(draft)
@@ -193,7 +246,8 @@ export function saveWaker(store: Store, draft: WakerDraft, id?: string): Waker {
   if (id !== undefined && !existing) throw new WakerError(404, 'Waker not found')
   const at = now()
   const waker: Waker = { id: existing?.id ?? `w-${randomUUID().slice(0, 12)}`, ...parsed, name: cleanText(parsed.name),
-    role: cleanText(parsed.role), createdAt: existing?.createdAt ?? at, updatedAt: at }
+    role: cleanText(parsed.role), skillsCustom: parsed.skillsCustom ?? existing?.skillsCustom ?? false,
+    createdAt: existing?.createdAt ?? at, updatedAt: at }
   if (listWakers(store).some(item => item.id !== waker.id && item.name.toLocaleLowerCase() === waker.name.toLocaleLowerCase())) {
     throw new WakerError(409, `A Waker named ${waker.name} already exists`)
   }
@@ -299,9 +353,11 @@ export function chooseProfile(store: Pick<Store, 'keys' | 'get'>, text: string):
  */
 export function profilePrompt(profile: Profile, flow?: FlowStage): string {
   const roleProfile = profile.roleProfile
-  const skillNames = flow
-    ? [...new Set([...profile.skills.filter(name => !FLOW_SKILL_NAMES.includes(name)), ...flow.skills])]
-    : profile.skills
+  const requiredSkills = roleProfile
+    ? [...new Set([...roleProfile.gateSkills, ...(flow ? flow.skills : roleProfile.flowSkills)])]
+    : []
+  const skillNames = profile.skills
+  const optionalSkills = roleProfile ? skillNames.filter(name => !requiredSkills.includes(name)) : skillNames
   const scope = profile.kind === 'group' ? profile.members[0]?.tools ?? [] : profile.tools
   const shared = [profile.instruction.trim() && `Standing instructions:\n${profile.instruction.trim()}`,
     roleProfile && `Role profile v${roleProfile.version}. Permission envelope: write=${roleProfile.permissions.write ? 'yes' : 'no'}, shell=${roleProfile.permissions.shell ? 'yes' : 'no'}, network=${roleProfile.permissions.network ? 'yes' : 'no'}, deploy=${roleProfile.permissions.deploy ? 'yes' : 'no'}, merge=${roleProfile.permissions.merge ? 'yes' : 'no'}.`,
@@ -315,7 +371,8 @@ export function profilePrompt(profile: Profile, flow?: FlowStage): string {
     roleProfile && `Memory scopes: working ${roleProfile.memoryScopes.working.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.working.write ? 'write' : 'no-write'} ${roleProfile.memoryScopes.working.ttlHours ?? 0}h; episodic ${roleProfile.memoryScopes.episodic.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.episodic.write ? 'write' : 'no-write'} ${roleProfile.memoryScopes.episodic.ttlDays ?? 0}d; semantic ${roleProfile.memoryScopes.semantic.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.semantic.write ? 'write' : 'no-write'}${roleProfile.memoryScopes.semantic.requiresSource ? ' with a cited source' : ''}. Never turn a temporary inference into long-term memory.`,
     roleProfile && `Ticket budget: ${roleProfile.budget.maxTokens} tokens, ${roleProfile.budget.maxMinutes} minutes, ¥${roleProfile.budget.maxCostCny}. Close out before the limit and hand over unfinished work.`,
     roleProfile?.evals.length && `Certification evals for this role: ${roleProfile.evals.join(', ')}.`,
-    skillNames.length && `Skills this role must load before planning: ${skillNames.join(', ')}. Call the skill tool for each one, use its workflow, and say which skills you actually loaded; never claim a skill you did not load.`,
+    !roleProfile && skillNames.length && `Skills this role must load before planning: ${skillNames.join(', ')}. Call the skill tool for each one, use its workflow, and say which skills you actually loaded; never claim a skill you did not load.`,
+    roleProfile && optionalSkills.length && `Skill catalogue for this role: ${optionalSkills.join(', ')}. After reading the ticket and the repository, classify the surface (web landing, web app, admin/back-office dashboard, mobile app UI, Android/iOS native UI, redesign/UI audit, or API/backend). Then load only the 1-3 catalogue skills whose triggers match; do not load the whole catalogue. Use frontend-task-router first when the surface is mixed or unclear, and state the surface plus the skills loaded and why.`,
     scope.length && `${profile.kind === 'group' ? 'Lead tool scope' : 'Tool scope'}: ${scope.join(', ')}.`,
     profile.kind === 'group' && 'Each teammate is narrowed by the host to its own tool scope; do not ask it to use a tool outside that scope.',
     profile.memory.trim() && `Working notes:\n${profile.memory.trim()}`].filter(Boolean).join('\n')

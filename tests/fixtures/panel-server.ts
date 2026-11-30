@@ -295,6 +295,13 @@ const ticketOf = (id: string) =>
   [...server.tickets.open, ...server.person, ...server.tickets.ended].find(ticket => ticket.id === id) ?? server.ticketDetails[id]
 const SourceSave = z.object({ enabled: z.boolean(), config: z.unknown() })
 
+const skills: ApiResponse<'GET skills'>['skills'] = [
+  { name: 'systematic-debugging', description: 'Reproduce, isolate and verify a defect', source: 'test', modelInvocable: true, userInvocable: true },
+  { name: 'ui-craft', description: 'Anti-generic interface polish with hierarchy, spacing and type checks. Use when a page looks templated and needs a real visual pass.', source: 'project-dsh', modelInvocable: true, userInvocable: true },
+  { name: 'release-check', description: 'Roll out a release safely', source: 'user-agents', modelInvocable: false, userInvocable: true,
+    tools: ['Read', 'Write', 'Bash(npx *eas-cli@*)'] },
+]
+
 const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET state': { answer: stateView },
   'GET overview': { answer: overviewView },
@@ -338,8 +345,20 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
       idle: count('idle'), ended: items.filter(ticket => ticket.state === 'ended').length },
       person: server.person, items, executors: [] }
   } },
-  'GET workforce': { answer: () => ({ team: { available: false }, fallback: null, wakers: [], groups: [] }) },
+  'GET workforce': { answer: () => ({ team: { available: false }, permissionPresets: [], fallback: null, wakers: [], groups: [] }) },
+  'GET skills': { answer: () => ({ skills }) },
+  'GET skills/:name': { answer: ({ params }) => {
+    const skill = skills.find(item => item.name === params.name)
+    if (!skill) return refuse(404, 'Skill not found')
+    return { ...skill, body: `# ${skill.name}\n\n${skill.description}\n\n## Rules\n\n- Read the input first.`,
+      files: ['SKILL.md', 'reference.md'] }
+  } },
+  'POST skills/import': { body: true, answer: ({ body }) => ({ imported: { name: body.folder || 'imported-skill',
+    description: 'Fixture import', files: body.files.length, bytes: 0, overwritten: !!body.overwrite },
+    catalog: { skills: [{ name: 'systematic-debugging', description: 'Reproduce, isolate and verify a defect',
+      source: 'test', modelInvocable: true, userInvocable: true }] } }) },
   'GET governance': { answer: () => ({} as unknown as ApiResponse<'GET governance'>) },
+  'GET github/repositories': { answer: () => [{ nameWithOwner: 'agent/widgets', private: true, defaultBranch: 'main' }] },
   'POST governance/projects/staffing': { body: true, answer: ({ body }) => ({
     source: 'rules', rationale: `fixture fallback for ${body.requirement}`, roles: ['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release'] } as unknown as ApiResponse<'POST governance/projects/staffing'>) },
   'POST governance/projects': { body: true, answer: ({ body }) => ({ ...body, id: 'proj-1', title: body.title ?? '项目',
@@ -409,12 +428,15 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'POST governance/eval/:id/run': { answer: ({ params }) => ({ caseId: params.id, ticketId: 't-eval' }) },
   'POST governance/eval/:id/promote': { answer: () => ({} as unknown as ApiResponse<'POST governance/eval/:id/promote'>) },
   'DELETE governance/eval/:id': { answer: ({ params }) => ({ deleted: params.id }) },
-  'POST workforce/wakers': { body: true, answer: () => ({ team: { available: false }, fallback: null, wakers: [], groups: [] }) },
+  'POST workforce/wakers': { body: true, answer: () => ({ team: { available: false }, permissionPresets: [], fallback: null, wakers: [], groups: [] }) },
   'POST workforce/roles': { body: true, answer: () => ({ created: ['发布工程师'], seats: 1 }) },
-  'DELETE workforce/wakers/:id': { answer: () => ({ team: { available: false }, fallback: null, wakers: [], groups: [] }) },
-  'POST workforce/groups': { body: true, answer: () => ({ team: { available: false }, fallback: null, wakers: [], groups: [] }) },
-  'DELETE workforce/groups/:id': { answer: () => ({ team: { available: false }, fallback: null, wakers: [], groups: [] }) },
-  'POST workforce/fallback': { body: true, answer: () => ({ team: { available: false }, fallback: null, wakers: [], groups: [] }) },
+  'DELETE workforce/wakers/:id': { answer: () => ({ team: { available: false }, permissionPresets: [], fallback: null, wakers: [], groups: [] }) },
+  'POST workforce/groups': { body: true, answer: () => ({ team: { available: false }, permissionPresets: [], fallback: null, wakers: [], groups: [] }) },
+  'DELETE workforce/groups/:id': { answer: () => ({ team: { available: false }, permissionPresets: [], fallback: null, wakers: [], groups: [] }) },
+  'POST workforce/fallback': { body: true, answer: () => ({ team: { available: false }, permissionPresets: [], fallback: null, wakers: [], groups: [] }) },
+  'POST workforce/permissions': { body: true, answer: () => ({ preset: { id: 'pm-test', name: '测试方案', description: '',
+    tools: ['read'], createdAt: '2026-09-22T00:00:00Z', updatedAt: '2026-09-22T00:00:00Z' }, presets: [] }) },
+  'DELETE workforce/permissions/:id': { answer: ({ params }) => ({ deleted: params.id, presets: [] }) },
   'GET tickets/:id': { answer: ({ params }) => server.ticketDetails[params.id] ?? refuse(404, 'Ticket not found') },  'GET tickets/:id/review': { answer: () => ({ at: '2026-09-22T00:05:00Z', base: 'abcdef1234567890',
     stat: ' app.ts | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)', patch: 'diff --git a/app.ts b/app.ts\n-old\n+new\n',
     files: [{ path: 'app.ts', additions: 1, deletions: 1 }], truncated: false }) },

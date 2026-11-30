@@ -1,3 +1,4 @@
+import { planWithModel } from './fixtures/model-staffing.ts'
 /** Single-model project verification: policy defaults, deterministic evidence, bounded blind review, and gate blockers. */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -5,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
-import { acceptProjectRisk, planProject, projectItemRequest, saveProject, updateProjectVerification, type Project } from '../src/app/projects.ts'
+import { acceptProjectRisk, decideProjectGate, planProject, PROJECT_ROLE_IDS, projectItemRequest, reopenProjectItem, ROLE_LIBRARY, saveProject, syncProjectGates, updateProjectVerification, type Project } from '../src/app/projects.ts'
 import { buildReviewPacket, checkBlockers, chunkDiff, classifyCheckKind, computeReviewMetrics, dedupeFindings,
   effectiveVerificationMode, gateBlockers, globMatches, matchingIgnoreRule, multiModelBlockers, normalizeIgnoreRules,
   normalizeRules, normalizeVerificationPolicy, parseMutationScore, projectMergeBlockers, recordReview, reviewBlockers, triageReviewFinding,
@@ -22,6 +23,7 @@ beforeEach(() => {
     skills: [], tools: [], memory: '', match: [role], enabled: true, createdAt: at, updatedAt: at })
   for (const [id, name, role] of [['w-pm', '产品经理', '产品经理'], ['w-tl', '技术负责人', '技术负责人'],
     ['w-dev', '实现工程师', '实现工程师'], ['w-review', '代码审查员', '代码审查员'], ['w-qa', '质量工程师', '质量工程师'],
+    ['w-ui', 'UI 操作者', 'UI 操作者'],
     ['w-release', '发布工程师', '发布工程师'], ['w-security', '安全工程师', '安全工程师']] as const) {
     store.set(KV.workers.waker(id), waker(id, name, role))
   }
@@ -29,9 +31,54 @@ beforeEach(() => {
 afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
 
 const projectWith = (risk: 'low' | 'medium' | 'high' = 'high', type: 'feature' | 'security' = 'feature'): Project =>
-  planProject(store, { requirement: '给导出功能加权限校验并补安全回归', risk, type,
+  planWithModel(store, { requirement: '给导出功能加权限校验并补安全回归', risk, type,
     verification: { enforced: true, reviewPasses: risk === 'high' ? 2 : 1, required: ['typecheck', 'build', 'unit', 'sast',
       'secret', 'dependency', 'integration', 'mutation'], mutationThreshold: 60 } }, 'Admin')
+
+it('every project type and risk produces an executable DAG with no missing gate tickets', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orchestrator-project-dag-'))
+  const all = new Store(join(dir, 'orchestrator.sqlite'))
+  const at = '2026-10-28T00:00:00Z'
+  for (const role of PROJECT_ROLE_IDS) {
+    const name = ROLE_LIBRARY[role].name
+    all.set(KV.workers.waker(`w-${role}`), { id: `w-${role}`, name, role: name, brief: name, instruction: '',
+      directory: '', skills: [], tools: [], memory: '', match: [name], enabled: true, createdAt: at, updatedAt: at })
+  }
+  const types = ['feature', 'bugfix', 'architecture', 'ui', 'release', 'security'] as const
+  const risks = ['low', 'medium', 'high'] as const
+  try {
+    for (const type of types) for (const risk of risks) {
+      const project = planWithModel(all, { requirement: '实现一个可验收的导出功能', type, risk,
+        verification: { enforced: true, reviewPasses: risk === 'high' ? 2 : 1 } }, 'Admin')
+      const byId = new Map(project.workItems.map(item => [item.id, item]))
+      for (const item of project.workItems) for (const dep of item.dependsOn) {
+        expect(byId.has(dep), `${type}/${risk}: ${item.id} depends on missing ${dep}`).toBe(true)
+      }
+      const visiting = new Set<string>(), visited = new Set<string>()
+      const visit = (id: string): void => {
+        if (visiting.has(id)) throw new Error(`cycle in ${type}/${risk} at ${id}`)
+        if (visited.has(id)) return
+        visiting.add(id)
+        for (const dep of byId.get(id)?.dependsOn ?? []) visit(dep)
+        visiting.delete(id)
+        visited.add(id)
+      }
+      for (const id of byId.keys()) visit(id)
+      for (const gate of project.gates.filter(candidate => candidate.required)) {
+        expect(gate.itemIds.length, `${type}/${risk}: required gate ${gate.id} has no ticket`).toBeGreaterThan(0)
+        for (const id of gate.itemIds) expect(byId.has(id), `${type}/${risk}: gate ${gate.id} points at missing ${id}`).toBe(true)
+      }
+      if (risk === 'high') {
+        expect(byId.has('review-2'), `${type}/${risk}: second blind pass is missing`).toBe(true)
+        expect(byId.get('deploy')?.dependsOn, `${type}/${risk}: deploy can run before the second blind pass`)
+          .toContain('review-2')
+      }
+    }
+  } finally {
+    all.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 const check = (kind: VerificationCheckKind, ok: boolean, mutationScore?: number): VerificationCheck => ({ kind,
   command: `${kind} command`, ok, output: 'ok', at: '2026-11-28T10:00:00Z', ...(mutationScore !== undefined ? { mutationScore } : {}) })
@@ -96,7 +143,41 @@ it('gives the reviewer only the packet and result path, not upstream worktrees',
   expect(request).toContain('C:/tmp/review.json')
   expect(request).not.toContain('上游产物')
   expect(request).not.toContain('项目集成分支')
+  expect(request).toContain('orchestrator_review_submit')
   expect(request).toContain('不能替人批准门禁')
+})
+
+it('does not tell a role without shell to run git, and keeps UI verification inside its write scope', () => {
+  const project = projectWith('low')
+  project.workItems[0]!.status = 'done'
+  project.integration = { directory: 'C:/integration', branch: 'codex/integration', base: 'main', repository: 'C:/repo' }
+  project.workItems.push({ id: 'ux-check', title: '设计核对', role: 'ux', roleName: 'UI/UX 设计师', objective: '核对设计',
+    acceptance: '有结论', dependsOn: ['pm-brief'], status: 'pending' })
+  const request = projectItemRequest(store, project, project.workItems.find(item => item.id === 'ux-check')!)
+  expect(request).not.toContain('git -C')
+  expect(request).not.toContain('git merge')
+  expect(request).toContain('没有 shell 权限')
+  expect(request).toContain('read / grep / read_image')
+
+  const uiProject = planWithModel(store, { requirement: '给网页登录页做界面验收', type: 'ui', risk: 'low' }, 'Admin')
+  const ui = projectItemRequest(store, uiProject, uiProject.workItems.find(item => item.id === 'ui-e2e')!)
+  expect(ui).toContain('tests/**')
+  expect(ui).toContain('截图（保存在本工单工作树）')
+})
+
+it('never asks any no-shell role to run git in its ticket prompt', () => {
+  const project = projectWith('low')
+  project.workItems[0]!.status = 'done'
+  project.integration = { directory: 'C:/integration', branch: 'codex/integration', base: 'main', repository: 'C:/repo' }
+  for (const role of PROJECT_ROLE_IDS) {
+    if (ROLE_LIBRARY[role].profile.permissions.shell) continue
+    project.workItems.push({ id: `probe-${role}`, title: `${role} probe`, role, roleName: 'probe', objective: 'probe',
+      acceptance: 'probe', dependsOn: ['pm-brief'], status: 'pending' })
+    const request = projectItemRequest(store, project, project.workItems.find(item => item.id === `probe-${role}`)!)
+    expect(request, role).not.toContain('git -C')
+    expect(request, role).not.toContain('git merge')
+    expect(request, role).toContain('没有 shell 权限')
+  }
 })
 
 it('blocks the code-review gate until two independent checklists pass, then lets it go', () => {
@@ -126,6 +207,21 @@ it('deterministic evidence must be present, green, and meet the mutation floor',
   expect(checkBlockers(project)).toContain('变异分数 40% 低于 60%')
   project.verification!.checks.push(check('mutation', true, 75))
   expect(checkBlockers(project)).toEqual([])
+})
+
+it('a denied gate blocks the project immediately instead of letting downstream work continue', () => {
+  const project = projectWith('low')
+  project.workItems.find(item => item.id === 'tech-design')!.status = 'done'
+  syncProjectGates(project)
+  saveProject(store, project)
+  const denied = decideProjectGate(store, project.id, 'design', 'denied', 'Admin', '方案边界不清，先重做')
+  expect(denied.gates.find(gate => gate.id === 'design')?.status).toBe('failed')
+  expect(denied.status).toBe('blocked')
+  expect(denied.workItems.find(item => item.id === 'tech-design')?.status).toBe('blocked')
+  const reopened = reopenProjectItem(store, project.id, 'tech-design', '按拒绝理由重做方案', 'Admin')
+  expect(reopened.workItems.find(item => item.id === 'tech-design')?.status).toBe('pending')
+  expect(reopened.gates.find(gate => gate.id === 'design')?.decision).toBeUndefined()
+  expect(reopened.status).toBe('active')
 })
 
 it('a high-risk release waits for the independent security gate', () => {
@@ -163,6 +259,34 @@ it('auto mode turns multi-model only when the staffed team carries two different
   expect(request).toContain('other/reviewer')
   expect(request).not.toContain('cheap/coder')
   expect(request).toContain('不靠你在结果里自报')
+})
+
+it('multi-model compares the reviewer against the UI frontend author, not the release seat', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orchestrator-project-author-'))
+  const all = new Store(join(dir, 'orchestrator.sqlite'))
+  const at = '2026-10-28T00:00:00Z'
+  for (const role of PROJECT_ROLE_IDS) {
+    const name = ROLE_LIBRARY[role].name
+    all.set(KV.workers.waker(`w-${role}`), { id: `w-${role}`, name, role: name, brief: name, instruction: '',
+      directory: '', skills: [], tools: [], memory: '', match: [name], enabled: true, createdAt: at, updatedAt: at })
+  }
+  try {
+    const project = planWithModel(all, { requirement: '给看板加一个筛选交互', type: 'ui', risk: 'low' }, 'Admin')
+    project.verification!.policy.enforced = true
+    project.verification!.policy.mode = 'multi-model'
+    project.verification!.policy.reviewPasses = 1
+    project.verification!.policy.minReviewerModels = 1
+    project.team.find(member => member.role === 'frontend')!.model = { provider: 'cheap', model: 'coder' }
+    project.team.find(member => member.role === 'release')!.model = { provider: 'release', model: 'prod' }
+    project.team.find(member => member.role === 'reviewer')!.model = { provider: 'other', model: 'reviewer' }
+    project.team.find(member => member.role === 'reviewer')!.modelSource = 'explicit'
+    recordReview(project, { verdict: 'passed', summary: 'self review', findings: [],
+      model: { provider: 'cheap', model: 'coder' } }, 'Reviewer', 1)
+    expect(multiModelBlockers(project)).toContain('第 1 遍盲审用的是实现模型 cheap/coder，不是独立模型')
+  } finally {
+    all.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 it('multi-model blocks the author model, a missing fingerprint, and too few distinct reviewers', () => {

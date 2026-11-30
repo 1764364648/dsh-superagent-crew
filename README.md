@@ -10,11 +10,141 @@ directory, and answers in the original conversation, for example with a pull req
 > engineering. Read the security model before exposing it to a repository you care about.
 > It is not an official DeepSeek product.
 
+## 功能一览（截图均为成功状态）
+
+这个项目不是“一个会写代码的聊天框”，而是一套**有岗位、有派单、有任务图、有门禁、有审计的软件交付运行时**：需求从 GitHub、飞书或本地目录进入，先被评估是否接单，再由项目经理模型决定这一单需要几个岗位、具体点哪几个数字员工，随后按任务 DAG 执行、评审、验收和发布。
+
+下面每张截图都来自本地真实运行的面板，展示功能正常工作时的状态；没有放失败工单详情或错误页。
+
+### 1. 来源接入：把需求从哪里收进来
+
+GitHub、本地收件箱和飞书是三类入口。面板实时显示每个入口是否在运行、最近一次收到内容的时间；GitHub 侧可以接收 Issue、PR、评论和默认分支 CI，本地侧按扩展名收文件并把处理完的文件移入 `done/`。
+
+![来源接入与运行状态](./shots/features/desktop-01-source.png)
+
+### 2. 触发：把外部事件变成可追踪的线程
+
+Issue、PR、评论、CI 或本地文件到达后，系统先建立触发线程，记录它属于哪个项目、被路由给谁、是直接派单还是扇出给多个岗位。线程是后续接单、执行和回复的上下文，不在“消息一来就直接改代码”。
+
+![触发线程](./shots/features/desktop-02-trigger.png)
+
+### 3. 接单评估：先判断该不该做
+
+每个触发会进入评估队列。系统按来源、权限、风险和项目状态给出“接单 / 停止 / 忽略”的判定；人可以干预，但每次干预都会留下决策记录。这样避免一个无关评论或危险命令被直接执行。
+
+![接单与决策](./shots/features/desktop-03-eval.png)
+
+### 4. 执行看板：所有工单干到哪一步
+
+任务看板集中展示每个工单的执行者、触发方式、最近更新和最终结果。可以按“全部 / 进行中 / 需要操作 / 已结束”切换，并搜索具体任务；点开一条工单能看到工作记录、待处理事项和交付结果。
+
+![执行看板中的已完成工单](./shots/features/desktop-04-execution-completed.png)
+
+### 5. 数字员工：每个岗位是一个可管理的员工
+
+一个 Waker 对应一个稳定岗位，有自己的职责、常驻指令、Skills、工具权限、匹配词、工作笔记和工作目录。面板里能直接看到它绑了哪些技能、能调用哪些工具、当前跑了几张工单，也可以新建、编辑、设默认或停用。
+
+![数字员工列表](./shots/features/desktop-05-wakers.png)
+
+### 6. 员工群组：把互补岗位组成长期团队
+
+群组复用官方 Agent Teams：一位 Leader 建共享任务、派给成员并等待结果，适合“移动端 + QA + 安全 + 发布”这类需要长期协作的固定组合。群组可以设置 Leader、成员、匹配词和工作目录。
+
+![一个真实创建的交付群组](./shots/features/desktop-06-groups.png)
+
+### 7. 项目立项：提需求，不手工排岗位
+
+在调度台提交需求、项目名和仓库（可选），项目经理模型先给出编制：需要哪些岗位、每个岗位点谁、为什么这样点。面板写明了人数和岗位都由模型按项目实际工作需要推导，服务端不用固定编组兜底。
+
+![项目立项表单](./shots/features/desktop-07-dispatch-intake.png)
+
+### 8. 项目经理模型点名：人数由工作推导，不套模板
+
+这是本项目的核心机制：**没有默认团队规模、没有按项目类型强制核心岗位、没有 UI 关键词自动加岗、没有 12 人上限、没有规则名册兜底**。
+
+模型先还原真正的交付结果，再列出必须发生的工作（澄清范围、设计、实现、验证、审查、发布、运营），判断每块工作是全程持续、阶段出现还是可以合并；然后看工作量、可并行分支、依赖关系、风险高低和验收强度，由这些事实推导人数。范围越大、交付物越多、可并行独立工作越多、风险或验收要求越高，通常需要更多岗位；范围小、工作强依赖、一个人能连续完成时，就少点人甚至只点一个人。最后模型只能从现有、已启用的数字员工里点名，服务端只校验姓名真实、岗位不重复、同一员工不占两岗。
+
+同一个模型在两次真实请求里给出了不同答案：改一个 README 错别字只点 **1 人**（文档工程师）；给 Android 崩溃日志页加时间筛选、导出、兼容 Android 8–15、单测、真机验证和发布说明，则点了 **5 人**（技术负责人、移动端、QA、安全、发布）。截图里展示的就是后者的编制理由。
+
+![项目经理模型点名 5 人及理由](./shots/features/desktop-08-dispatch-model-team.png)
+
+### 9. 任务 DAG：谁先做、谁等谁、卡在哪
+
+编制确认后，需求被拆成带岗位、流程节点、前置依赖和状态的任务图。实现、评审、QA、安全和发布按依赖推进；模型只点了一个人时，任务链也会相应收敛，不会为了“流程完整”硬塞岗位。
+
+![任务 DAG](./shots/features/desktop-09-dispatch-dag.png)
+
+### 10. 启动自检：上线前先证明环境可用
+
+启动自检逐项检查模型路由、凭据是否已加载、21 个 Waker 的工具是否都在已知工具集、群组成员能否解析、执行根目录是否可写、状态锁是否由当前进程持有、Git 仓库路径、任务级 workspace 和待审批命令。当前 9/9 通过。
+
+![启动自检 9/9 通过](./shots/features/desktop-13-doctor.png)
+
+### 11. 模型容量与成本
+
+调度台按模型统计调用量、token 消耗和预算，成本按设置里的“每百万 token 人民币单价”计算，不做美元换算。它回答的是“这周花了多少、花在哪个模型上、还剩多少预算”。
+
+![模型容量与成本](./shots/features/desktop-14-capacity.png)
+
+### 12. 配置版本与一键回滚
+
+每次改配置都会生成一个版本快照，记录谁在什么时候改了什么。面板可以回滚到任意历史版本；回滚只恢复配置，不影响正在途中的工单。
+
+![配置版本与回滚](./shots/features/desktop-12-config.png)
+
+### 13. 策略与刹车：让 Agent 不能无限跑
+
+策略以代码形式管理：工具白名单、路径与命令限制、审批阈值、预算上限、模型 fallback 和全局刹车。触发刹车后，新的执行会被挡住，正在跑的任务按策略收尾，而不是靠人盯着。
+
+![策略与全局刹车](./shots/features/desktop-15-policy.png)
+
+### 14. Agent 注册表与生命周期
+
+注册表记录每个执行器的身份、角色、状态和最近活动；可以扫描、退休或清理失联 Agent。它解决的是“谁还在跑、这个 Agent 该不该继续存在”，而不是只看一张任务列表。
+
+![Agent 注册表](./shots/features/desktop-16-registry.png)
+
+### 15. 绩效与返工率
+
+按岗位统计完成量、返工率、耗时和成本，用来判断问题出在派单、岗位能力还是门禁太松。数字来自工单和证据记录，不是模型自评。
+
+![岗位绩效](./shots/features/desktop-17-performance.png)
+
+### 16. 审计日志：每个动作都可回查
+
+配置变更、派单、审批、工具调用和失败都被写入链式审计，带序号、时间、类别、动作、详情和哈希；可以校验链是否完整、导出审计、重新封印。它回答“这件事是谁、在什么时候、基于什么权限做的”。
+
+![链式审计日志](./shots/features/desktop-18-audit.png)
+
+### 17. 能力与知识：Agent 会什么、依据在哪
+
+能力中心列出已安装的 Skills、工具和知识条目；知识带来源路径、标题、新鲜度与过期状态。过期知识会被排除，避免 Agent 拿一份过时规范当依据。
+
+![能力与知识](./shots/features/desktop-19-capabilities.png)
+
+### 18. 可视化流程
+
+流程页把需求、设计、实现、评审、QA、安全和发布串成可读的节点图，并标出每个节点使用的 skill。它是“这一单按什么工序走”的说明，不是装饰图。
+
+![流程节点](./shots/features/desktop-20-flows.png)
+
+### 19. 设置：六个面都能单独调
+
+设置分为来源、评估、执行、主对话、提示词、部署六组。来源管 GitHub 与本地收件箱；评估管接单规则；执行管工作目录、命令与超时；主对话管主 Session 的工具与行为；提示词可以逐段编辑并预览；部署管服务与凭据。
+
+![设置-来源](./shots/features/desktop-10-settings-source.png)
+
+![设置-提示词](./shots/features/desktop-10-settings-prompts.png)
+
+![设置-部署](./shots/features/desktop-10-settings-deployment.png)
+
 ## What is actually implemented
 
 The repository is also a **staffed software-company mode**: one requirement becomes a
-project, the project is classified, a team is selected from enabled Wakers, and a task
-DAG runs with independent review and QA branches.
+project, the project is classified by scope and risk, the project-manager model decides
+how many roles this project needs and names each Waker from the enabled roster, and a
+task DAG runs with independent review and QA branches. There is no fixed team size, no
+mandatory role set and no rule-based roster fallback.
 
 - **21 role profiles** in `src/app/projects.ts`, each with responsibilities, non-goals,
   tool boundaries, definition of done, handoff, stop/escalation rules, five output
@@ -114,8 +244,8 @@ node --experimental-transform-types scripts/role-eval.ts
 Expected result: `21/21` roles, average `100/100`. The generated files are
 [docs/role-baseline.md](docs/role-baseline.md) and
 [docs/role-baseline.json](docs/role-baseline.json). `DSH_HOME/skills` must contain the
-role skills; the repository ships three evidence skills under `skills/`, while the
-LogLens-specific and community skills are external inputs.
+role skills; the repository ships three evidence skills under `skills/`, while
+project-specific and community skills are external inputs.
 
 ### Reproduce the live role baseline
 
@@ -141,7 +271,7 @@ writes `status: not-run` and exits non-zero; it does not invent a pass.
 ### Test locally
 
 ```powershell
-pnpm check   # typecheck, 1282 tests, build
+pnpm check   # typecheck, 1392 tests, build
 ```
 
 On Windows the runner skips 11 cases and four suites that start POSIX `sh`/`sleep`/`ps`,

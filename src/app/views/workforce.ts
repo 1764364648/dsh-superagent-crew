@@ -2,12 +2,15 @@
 import type { Ticket } from '../../core/index.ts'
 import type { Store } from '../store.ts'
 import type { ExecutorBinding } from '../../core/index.ts'
-import { bindingOf, executorUse, fallbackBinding, listGroups, listWakers, profileOf } from '../wakers.ts'
+import { bindingOf, executorUse, fallbackBinding, listGroups, listPermissionPresets, listWakers, profileOf } from '../wakers.ts'
 import type { RoleProfile } from '../projects.ts'
+import type { PermissionPreset } from '../wakers.ts'
 
 export interface WorkforceView {
   /** Whether the official Agent Teams service is loaded, which groups need to spawn teammates. */
   team: { available: boolean }
+  /** Reusable tool scopes a person saved for assigning to employees. */
+  permissionPresets: PermissionPreset[]
   fallback: (ExecutorBinding & { kind: 'waker' | 'group' }) | null
   wakers: {
     id: string
@@ -79,5 +82,6 @@ export function workforce(store: Store, teamAvailable: boolean): WorkforceView {
       fallback: fallback?.kind === 'group' && fallback.id === group.id, executable: profile !== undefined }
   })
   const selected = fallback ? profileOf(store, fallback.kind, fallback.id) : undefined
-  return { team: { available: teamAvailable }, fallback: selected ? bindingOf(selected) : null, wakers, groups }
+  return { team: { available: teamAvailable }, permissionPresets: listPermissionPresets(store),
+    fallback: selected ? bindingOf(selected) : null, wakers, groups }
 }

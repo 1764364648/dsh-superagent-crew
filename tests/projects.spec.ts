@@ -5,7 +5,10 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
-import { attachProjectPullRequest, backfillProjectApprovals, backfillRoleSkills, checkedStaffingRoles, decideProjectGate, getProject, nextReadyItems, planProject, projectItemThreadKey, reopenProjectItem, saveProject, syncProjectGates, syncProjectStatus, PROJECT_ROLE_IDS, ROLE_LIBRARY, type ProjectRoleId } from '../src/app/projects.ts'
+import { attachProjectPullRequest, backfillProjectApprovals, backfillRoleProfiles, backfillRoleSkills, bestRoleFor,
+  checkedStaffingRoles, classifyRequirement, decideProjectGate, ensureProjectWorkforce, getProject, nextReadyItems, planProject,
+  projectItemThreadKey, reopenProjectItem, saveProject, syncProjectGates, syncProjectStatus, PROJECT_ROLE_IDS, ROLE_LIBRARY,
+  type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectType } from '../src/app/projects.ts'
 import { listWakers } from '../src/app/wakers.ts'
 
 let directory: string
@@ -17,46 +20,103 @@ beforeEach(() => {
   const waker = (id: string, name: string, role: string, match: string[]) => ({
     id, name, role, brief: role, instruction: '', directory: '', skills: [], tools: [], memory: '', match,
     enabled: true, createdAt: at, updatedAt: at })
-  store.set(KV.workers.waker('w-pm'), waker('w-pm', '产品经理', 'LogLens 产品经理 / 产品负责人', ['需求', '产品']))
-  store.set(KV.workers.waker('w-tl'), waker('w-tl', '技术负责人', 'LogLens 技术负责人', ['架构', '技术方案']))
-  store.set(KV.workers.waker('w-dev'), waker('w-dev', '安卓实现工程师', 'LogLens 安卓实现工程师', ['安卓', 'Kotlin']))
-  store.set(KV.workers.waker('w-ux'), waker('w-ux', 'UI/UX 设计师', 'LogLens UI/UX 设计师', ['UI', 'UX', '交互']))
-  store.set(KV.workers.waker('w-review'), waker('w-review', '代码审查员', 'LogLens 代码审查员', ['审查', 'review']))
-  store.set(KV.workers.waker('w-qa'), waker('w-qa', '质量与构建工程师', 'LogLens 质量与构建工程师', ['质量', '测试']))
-  store.set(KV.workers.waker('w-security'), waker('w-security', '安全与合规工程师', 'LogLens 安全与合规工程师', ['安全', '合规']))
-  store.set(KV.workers.waker('w-release'), waker('w-release', '发布与文档工程师', 'LogLens 发布与文档工程师', ['发布', '发版']))
+  store.set(KV.workers.waker('w-pm'), waker('w-pm', '产品经理', '示例项目 产品经理 / 产品负责人', ['需求', '产品']))
+  store.set(KV.workers.waker('w-tl'), waker('w-tl', '技术负责人', '示例项目 技术负责人', ['架构', '技术方案']))
+  store.set(KV.workers.waker('w-dev'), waker('w-dev', '安卓实现工程师', '示例项目 安卓实现工程师', ['安卓', 'Kotlin']))
+  store.set(KV.workers.waker('w-ux'), waker('w-ux', 'UI/UX 设计师', '示例项目 UI/UX 设计师', ['UI', 'UX', '交互']))
+  store.set(KV.workers.waker('w-review'), waker('w-review', '代码审查员', '示例项目 代码审查员', ['审查', 'review']))
+  store.set(KV.workers.waker('w-qa'), waker('w-qa', '质量与构建工程师', '示例项目 质量与构建工程师', ['质量', '测试']))
+  store.set(KV.workers.waker('w-security'), waker('w-security', '安全与合规工程师', '示例项目 安全与合规工程师', ['安全', '合规']))
+  store.set(KV.workers.waker('w-release'), waker('w-release', '发布与文档工程师', '示例项目 发布与文档工程师', ['发布', '发版']))
+  ensureProjectWorkforce(store, PROJECT_ROLE_IDS)
 })
 afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
+
+// Test fixture only: supply a model-shaped named team. The production planner has no role baseline anymore.
+const FIXTURE_ROLES: Record<ProjectType, ProjectRoleId[]> = {
+  feature: ['pm', 'delivery', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release'],
+  bugfix: ['debugger', 'implementer', 'reviewer', 'qa', 'devops', 'release'],
+  architecture: ['pm', 'delivery', 'tech-lead', 'dba', 'implementer', 'reviewer', 'qa', 'devops', 'release'],
+  ui: ['pm', 'delivery', 'ux', 'frontend', 'backend', 'reviewer', 'qa', 'ui-operator', 'devops', 'release'],
+  release: ['reviewer', 'qa', 'devops', 'release'],
+  security: ['pm', 'delivery', 'tech-lead', 'security', 'implementer', 'reviewer', 'qa', 'devops', 'release'],
+}
+const FIXTURE_SPECIALISTS: { role: ProjectRoleId; terms: string[] }[] = [
+  { role: 'ui-operator', terms: ['页面', '网页', '登录页', '交互', '样式', '视觉', 'ui', 'ux'] },
+  { role: 'frontend', terms: ['前端', '页面', '网页', '界面', '组件', '交互', '样式', 'react', 'vue', 'web'] },
+  { role: 'backend', terms: ['后端', '接口', 'api', '服务端', '微服务', '网关', '数据库'] },
+  { role: 'mobile', terms: ['android', '安卓', 'ios', '移动端', '客户端', 'app'] },
+  { role: 'data', terms: ['数据', '报表', '统计', '埋点', '指标', '数据分析', '数据迁移'] },
+  { role: 'performance', terms: ['性能', '卡顿', '延迟', '耗时', '内存', '启动速度', '帧率', '压测'] },
+  { role: 'docs', terms: ['文档', 'readme', '使用说明', '接口文档', '教程', 'changelog', '发布说明'] },
+  { role: 'compliance', terms: ['隐私', '合规', '脱敏', 'gdpr', '等保', '数据保护', '个人信息'] },
+]
+const fixtureRoles = (input: ProjectPlanInput, storeForPins: Store): ProjectRoleId[] => {
+  const type = input.type ?? classifyRequirement(`${input.title ?? ''} ${input.requirement}`).type
+  const risk = input.risk ?? 'low'
+  const roles = [...FIXTURE_ROLES[type]]
+  if (risk === 'high' && !roles.includes('security')) {
+    const before = roles.indexOf('implementer')
+    roles.splice(before >= 0 ? before : roles.length, 0, 'security')
+  }
+  const text = `${input.title ?? ''} ${input.requirement}`.toLocaleLowerCase()
+  for (const rule of FIXTURE_SPECIALISTS) {
+    if (!rule.terms.some(term => text.includes(term)) || roles.includes(rule.role)) continue
+    const before = roles.indexOf('implementer')
+    roles.splice(before >= 0 ? before : roles.length, 0, rule.role)
+  }
+  for (const id of input.pinnedWakerIds ?? []) {
+    const pin = listWakers(storeForPins).find(candidate => candidate.id === id)
+    const role = pin ? bestRoleFor(pin) : undefined
+    if (role && !roles.includes(role)) roles.push(role)
+  }
+  return roles
+}
+const namedStaffing = (roles: ProjectRoleId[], pinnedWakerIds: string[] = []): ProjectStaffing => {
+  const roster = listWakers(store)
+  const used = new Set<string>()
+  const assignments = roles.map(role => {
+    const pin = roster.find(candidate => pinnedWakerIds.includes(candidate.id) && !used.has(candidate.id)
+      && bestRoleFor(candidate) === role)
+    const exact = pin ?? roster.find(candidate => !used.has(candidate.id) && bestRoleFor(candidate) === role)
+      ?? roster.find(candidate => !used.has(candidate.id))
+    if (!exact) throw new Error(`test fixture has no employee for ${role}`)
+    used.add(exact.id)
+    return { role, wakerId: exact.id }
+  })
+  return { source: 'model', model: 'test/project-manager', rationale: '测试替身：项目经理模型点名', roles, assignments }
+}
+const plan = (storeForPlan: Store, input: ProjectPlanInput, actor = 'Admin') => {
+  const staffing = input.staffing
+    ? { ...input.staffing, assignments: input.staffing.assignments ?? namedStaffing(input.staffing.roles, input.pinnedWakerIds).assignments }
+    : namedStaffing(fixtureRoles(input, storeForPlan), input.pinnedWakerIds)
+  return planProject(storeForPlan, { ...input, staffing }, actor)
+}
 const signGate = (project: ReturnType<typeof planProject>, gateId: 'design' | 'security' | 'code-review' | 'qa' | 'release', evidence = '已核对产物') => {
   const gate = project.gates.find(candidate => candidate.id === gateId)!
   gate.decision = 'passed'
   gate.evidence = evidence
 }
 
-it('creates only the experts the project manager selected, without a pre-seeded company', () => {
+it('refuses to plan when there is no employee for the project manager model to name', () => {
   const empty = new Store(join(directory, 'empty.sqlite'))
   try {
-    const project = planProject(empty, { requirement: '调整设置页布局，优化交互和无障碍' }, 'Admin')
-    expect(project.type).toBe('ui')
-    expect(project.team.map(member => member.role)).toEqual(['pm', 'delivery', 'ux', 'frontend', 'reviewer', 'qa', 'ui-operator', 'devops', 'release'])
-    expect(project.team.every(member => !member.missing)).toBe(true)
-    expect(project.blockers).toHaveLength(0)
-    expect(project.status).toBe('planned')
-    expect(empty.keys(KV.workers.waker.prefix)).toHaveLength(9)
+    expect(() => planProject(empty, { requirement: '调整设置页布局，优化交互和无障碍' }, 'Admin'))
+      .toThrow('没有项目经理模型的点名结果，不能立项')
+    expect(empty.keys(KV.workers.waker.prefix)).toHaveLength(0)
   } finally { empty.close() }
 })
-it('binds a non-empty skill pack to every role and writes it into the created employees', () => {
+it('binds a non-empty skill pack to every role when the workforce is instantiated explicitly', () => {
   for (const role of PROJECT_ROLE_IDS) {
     expect(ROLE_LIBRARY[role].skills.length).toBeGreaterThan(0)
     expect(new Set(ROLE_LIBRARY[role].skills).size).toBe(ROLE_LIBRARY[role].skills.length)
   }
   const empty = new Store(join(directory, 'skills.sqlite'))
   try {
-    const project = planProject(empty, { requirement: '调整设置页布局，优化交互和无障碍' }, 'Admin')
-    const seats = listWakers(empty)
-    expect(seats).toHaveLength(project.team.length)
-    expect(seats.every(seat => seat.skills.length > 0)).toBe(true)
-    expect(seats.find(seat => seat.role === ROLE_LIBRARY.frontend.name)?.skills).toEqual(ROLE_LIBRARY.frontend.skills)
+    const seats = ensureProjectWorkforce(empty, PROJECT_ROLE_IDS)
+    expect(seats).toHaveLength(PROJECT_ROLE_IDS.length)
+    expect(listWakers(empty).every(seat => seat.skills.length > 0)).toBe(true)
+    expect(listWakers(empty).find(seat => seat.role === ROLE_LIBRARY.frontend.name)?.skills).toEqual(ROLE_LIBRARY.frontend.skills)
   } finally { empty.close() }
 })
 it('merges missing role skills while preserving a custom skill', () => {
@@ -71,19 +131,39 @@ it('merges missing role skills while preserving a custom skill', () => {
     expect(listWakers(empty).find(seat => seat.id === 'custom')?.skills).toEqual(['my-custom-skill', ...ROLE_LIBRARY.qa.skills])
   } finally { empty.close() }
 })
+it('removes project-specific skill packs from inherited seats but keeps hand-edited lists', () => {
+  const empty = new Store(join(directory, 'generic-skills.sqlite'))
+  try {
+    const at = '2026-10-28T00:00:00Z'
+    const base = { brief: '', instruction: '', directory: '', tools: [], memory: '', match: [], enabled: true, createdAt: at, updatedAt: at }
+    const inherited = { ...base, id: 'inherited', name: '设计员工', role: ROLE_LIBRARY.ux.name, skills: ['loglens-ux'],
+      roleProfile: { ...ROLE_LIBRARY.ux.profile, gateSkills: ['loglens-ux'] } }
+    const edited = { ...base, id: 'edited', name: '设计员工二号', role: ROLE_LIBRARY.ux.name, skills: ['loglens-ux'],
+      skillsCustom: true, roleProfile: { ...ROLE_LIBRARY.ux.profile, gateSkills: ['loglens-ux'] } }
+    empty.set(KV.workers.waker('inherited'), inherited)
+    empty.set(KV.workers.waker('edited'), edited)
+    expect(backfillRoleProfiles(empty)).toBe(2)
+    const after = listWakers(empty)
+    expect(after.find(seat => seat.id === 'inherited')?.skills).toEqual(ROLE_LIBRARY.ux.skills)
+    expect(after.find(seat => seat.id === 'inherited')?.roleProfile?.gateSkills).toEqual(['ui-ux-pro-max'])
+    // A hand-edited skill list belongs to the person; only the profile gate follows the generic role definition.
+    expect(after.find(seat => seat.id === 'edited')?.skills).toEqual(['loglens-ux'])
+    expect(after.find(seat => seat.id === 'edited')?.roleProfile?.gateSkills).toEqual(['ui-ux-pro-max'])
+  } finally { empty.close() }
+})
 it('classifies a feature, staffs the core plus specialist seats, and names the tech lead as DRI', () => {
-  const project = planProject(store, { requirement: '给 LogLens 增加崩溃日志一键导出，导出前脱敏，安卓 8 以上可用' }, 'Admin')
+  const project = plan(store, { requirement: '给 示例项目 增加崩溃日志一键导出，导出前脱敏，安卓 8 以上可用' }, 'Admin')
   expect(project.type).toBe('feature')
   expect(project.risk).toBe('low')
-  expect(project.team).toHaveLength(12)
-  expect(new Set(project.team.map(member => member.profileId)).size).toBe(12)
+  expect(project.team).toHaveLength(10)
+  expect(new Set(project.team.map(member => member.profileId)).size).toBe(10)
   expect(project.team.every(member => !member.missing)).toBe(true)
-  expect(project.team.map(member => member.role)).toEqual(['pm', 'delivery', 'research', 'tech-lead', 'mobile', 'compliance',
-    'implementer', 'reviewer', 'qa', 'ui-operator', 'devops', 'release'])
+  expect(project.team.map(member => member.role)).toEqual(['pm', 'delivery', 'tech-lead', 'mobile', 'compliance',
+    'implementer', 'reviewer', 'qa', 'devops', 'release'])
   expect(project.dri).toBe('技术负责人')
-  expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'delivery-plan', 'research', 'tech-design', 'implement',
-    'mobile-impl', 'compliance-check', 'review', 'qa', 'ui-e2e', 'deploy', 'delivery-check', 'release'])
-  expect(project.workItems.find(item => item.id === 'tech-design')?.dependsOn).toEqual(['research'])
+  expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'delivery-plan', 'tech-design', 'implement',
+    'mobile-impl', 'compliance-check', 'review', 'qa', 'deploy', 'delivery-check', 'release'])
+  expect(project.workItems.find(item => item.id === 'tech-design')?.dependsOn).toEqual(['pm-brief'])
   expect(project.workItems.find(item => item.id === 'review')?.dependsOn).toEqual(['implement', 'mobile-impl', 'compliance-check'])
   expect(project.workItems.find(item => item.id === 'review')).toMatchObject({ flowNode: 'review', flowSkill: 'flow-review' })
   expect(project.workItems.find(item => item.id === 'implement')).toMatchObject({ flowNode: 'work', flowSkill: 'flow-execute' })
@@ -92,55 +172,61 @@ it('classifies a feature, staffs the core plus specialist seats, and names the t
   expect(project.workItems.find(item => item.id === 'release')?.flowSkill).toBeUndefined()
 })
 it('adds only the specialists named by the requirement and gives each a real task', () => {
-  const project = planProject(store, { requirement: '给网页加登录页，接后端 API，记录埋点，优化启动性能，补使用文档，处理脱敏，支持 Android 客户端', type: 'feature' }, 'Admin')
+  const project = plan(store, { requirement: '给网页加登录页，接后端 API，记录埋点，优化启动性能，补使用文档，处理脱敏，支持 Android 客户端', type: 'feature' }, 'Admin')
   expect(project.type).toBe('feature')
   expect(project.team.map(member => member.role)).toEqual(expect.arrayContaining(
     ['frontend', 'backend', 'mobile', 'data', 'performance', 'docs', 'compliance']))
-  expect(project.team).toHaveLength(17)
+  expect(project.team).toHaveLength(16)
   expect(project.team.every(member => !member.missing)).toBe(true)
   expect(project.blockers).toHaveLength(0)
-  expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'delivery-plan', 'research', 'tech-design', 'implement',
-    'frontend-impl', 'backend-impl', 'mobile-impl', 'data-work', 'compliance-check', 'perf-check', 'review', 'qa', 'ui-e2e',
+  expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'delivery-plan', 'tech-design', 'implement',
+    'backend-impl', 'frontend-impl', 'mobile-impl', 'data-work', 'compliance-check', 'perf-check', 'review', 'qa', 'ui-e2e',
     'docs', 'deploy', 'delivery-check', 'release'])
+  expect(project.workItems.find(item => item.id === 'frontend-impl')?.dependsOn).toContain('backend-impl')
+  expect(project.workItems.findIndex(item => item.id === 'backend-impl'))
+    .toBeLessThan(project.workItems.findIndex(item => item.id === 'frontend-impl'))
   expect(project.workItems.find(item => item.id === 'review')?.dependsOn).toEqual(
     ['implement', 'frontend-impl', 'backend-impl', 'mobile-impl', 'data-work', 'compliance-check', 'perf-check'])
   expect(project.workItems.find(item => item.id === 'release')?.dependsOn).toEqual(['deploy', 'docs', 'delivery-check'])
-  expect(planProject(store, { requirement: '给导出功能加一个开关', type: 'feature' }, 'Admin').team).toHaveLength(10)
+  expect(plan(store, { requirement: '给导出功能加一个开关', type: 'feature' }, 'Admin').team).toHaveLength(8)
 })
 it('uses a user-pinned employee for its best-fitting seat while the PM fills the rest', () => {
-  const project = planProject(store, { requirement: '给 LogLens 增加崩溃日志一键导出，导出前脱敏', pinnedWakerIds: ['w-release'] }, 'Admin')
+  const project = plan(store, { requirement: '给 示例项目 增加崩溃日志一键导出，导出前脱敏', pinnedWakerIds: ['w-release'] }, 'Admin')
   const release = project.team.find(member => member.role === 'release')!
   expect(release.profileName).toBe('发布与文档工程师')
   expect(project.pinnedWakerIds).toEqual(['w-release'])
   expect(project.team.every(member => !member.missing)).toBe(true)
   expect(project.events[0]!.detail).toContain('指定上场：发布与文档工程师')
-  expect(() => planProject(store, { requirement: '加一个开关', pinnedWakerIds: ['w-missing'] }, 'Admin'))
+  expect(() => plan(store, { requirement: '加一个开关', pinnedWakerIds: ['w-missing'] }, 'Admin'))
     .toThrow('指定的数字员工不存在或未启用')
 })
 it('gives a pinned employee real work even when its role is outside the base DAG', () => {
-  const project = planProject(store, { requirement: '给 LogLens 增加崩溃日志一键导出，导出前脱敏', pinnedWakerIds: ['w-ux'] }, 'Admin')
+  const project = plan(store, { requirement: '给 示例项目 增加崩溃日志一键导出，导出前脱敏', pinnedWakerIds: ['w-ux'] }, 'Admin')
   expect(project.team.find(member => member.role === 'ux')).toMatchObject({ profileName: 'UI/UX 设计师', missing: false })
   expect(project.workItems.find(item => item.id === 'role-ux')).toMatchObject({ role: 'ux', dependsOn: ['tech-design'] })
 })
-it('refuses two pinned employees that would compete for the same seat', () => {
+it('requires the model to keep every pinned employee on the team', () => {
   store.set(KV.workers.waker('w-release2'), { id: 'w-release2', name: '备用发布工程师', role: '发布工程师',
     brief: '', instruction: '', directory: '', skills: [], tools: [], memory: '', match: ['发布'], enabled: true,
     createdAt: '2026-10-28T00:00:00Z', updatedAt: '2026-10-28T00:00:00Z' })
-  expect(() => planProject(store, { requirement: '给 LogLens 增加崩溃日志一键导出', pinnedWakerIds: ['w-release', 'w-release2'] }, 'Admin'))
-    .toThrow('同一岗位只能坐一个人')
+  // Two pinned employees are allowed when the model gives them two different seats. Dropping one is not allowed.
+  expect(() => plan(store, { requirement: '给 示例项目 增加崩溃日志一键导出', pinnedWakerIds: ['w-release', 'w-release2'] }, 'Admin'))
+    .toThrow('没有被项目经理模型排进这个项目')
 })
-it('fills a selected security role on demand instead of blocking the project', () => {
+it('lets the model place an existing employee in security instead of auto-creating a seat', () => {
   store.delete(KV.workers.waker('w-security'))
-  const project = planProject(store, { requirement: '修复支付权限漏洞，防止越权读取账单', type: 'security', risk: 'high' }, 'Admin')
+  const before = listWakers(store).length
+  const project = plan(store, { requirement: '修复支付权限漏洞，防止越权读取账单', type: 'security', risk: 'high' }, 'Admin')
   expect(project.type).toBe('security')
   expect(project.risk).toBe('high')
-  expect(project.team.find(member => member.role === 'security')).toMatchObject({ profileName: '安全工程师', missing: false })
+  expect(project.team.find(member => member.role === 'security')).toMatchObject({ missing: false })
+  expect(listWakers(store)).toHaveLength(before)
   expect(project.blockers).toHaveLength(0)
   expect(project.status).toBe('planned')
 })
 it('adds a security role, a security-review task, and an independent security gate to high-risk work', () => {
-  const project = planProject(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin')
-  expect(project.maxParallel).toBe(3)
+  const project = plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin')
+  expect(project.maxParallel).toBe(1)
   expect(project.team.find(member => member.role === 'security')).toMatchObject({ profileName: '安全与合规工程师', missing: false })
   const securityItem = project.workItems.find(item => item.id === 'security-review')
   expect(securityItem?.dependsOn).toEqual(['tech-design'])
@@ -151,7 +237,7 @@ it('adds a security role, a security-review task, and an independent security ga
 })
 
 it('passes internal gates only after the matching item is done, and leaves high-risk release for the owner', () => {
-  const project = saveProject(store, planProject(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
+  const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
   for (const item of project.workItems) item.status = item.id === 'release' ? 'pending' : 'done'
   syncProjectGates(project)
   syncProjectStatus(project)
@@ -183,7 +269,7 @@ it('passes internal gates only after the matching item is done, and leaves high-
   expect(approved.status).toBe('completed')
 })
 it('reopens a blocked review item, clears its old ticket, and returns the gate to pending', () => {
-  const project = saveProject(store, planProject(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
+  const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
   const review = project.workItems.find(item => item.id === 'review')!
   review.status = 'blocked'
   review.ticketId = 'ticket-old'
@@ -200,8 +286,17 @@ it('reopens a blocked review item, clears its old ticket, and returns the gate t
   expect(reopened.gates.find(gate => gate.id === 'code-review')?.status).toBe('pending')
   expect(reopened.status).toBe('active')
 })
+it('plans a UI project with both frontend and API implementation tasks', () => {
+  const project = plan(store, { requirement: '改造设置页，并补保存偏好接口', type: 'ui', risk: 'low' }, 'Admin')
+  expect(project.team.map(member => member.role)).toEqual(expect.arrayContaining(['frontend', 'backend']))
+  expect(project.workItems.find(item => item.id === 'implement')).toMatchObject({ role: 'frontend' })
+  expect(project.workItems.find(item => item.id === 'backend-impl')).toMatchObject({ role: 'backend' })
+  expect(project.workItems.find(item => item.id === 'implement')?.dependsOn).toContain('backend-impl')
+  expect(project.workItems.findIndex(item => item.id === 'backend-impl'))
+    .toBeLessThan(project.workItems.findIndex(item => item.id === 'implement'))
+})
 it('does not make a low-risk project wait for the owner at the release gate', () => {
-  const project = planProject(store, { requirement: '给设置页加一个清空缓存按钮', type: 'ui', risk: 'low' }, 'Admin')
+  const project = plan(store, { requirement: '给设置页加一个清空缓存按钮', type: 'ui', risk: 'low' }, 'Admin')
   for (const item of project.workItems) item.status = 'done'
   signGate(project, 'design')
   signGate(project, 'code-review')
@@ -218,13 +313,13 @@ it('does not make a low-risk project wait for the owner at the release gate', ()
   expect(project.status).toBe('completed')
 })
 it('gives every project task its own thread, so the next dispatch cannot land in the previous ticket', () => {
-  const project = planProject(store, { requirement: '给 LogLens 增加导出功能' }, 'Admin')
+  const project = plan(store, { requirement: '给 示例项目 增加导出功能' }, 'Admin')
   const keys = project.workItems.map(item => projectItemThreadKey(project, item))
   expect(new Set(keys).size).toBe(project.workItems.length)
   expect(keys.every(key => key.startsWith(KV.projects.project(project.id)))).toBe(true)
 })
 it('gates a high-risk release on the real GitHub PR check rollup', () => {
-  const project = saveProject(store, planProject(store, { requirement: '接入真实 PR 门禁', type: 'feature', risk: 'high' }, 'Admin'))
+  const project = saveProject(store, plan(store, { requirement: '接入真实 PR 门禁', type: 'feature', risk: 'high' }, 'Admin'))
   for (const item of project.workItems) item.status = 'done'
   signGate(project, 'security')
   syncProjectGates(project)
@@ -256,31 +351,30 @@ it('gates a high-risk release on the real GitHub PR check rollup', () => {
   expect(approved.status).toBe('completed')
 })
 
-it('runs ready DAG branches in parallel and forks review and QA after implementation', () => {
-  const project = planProject(store, { requirement: '给 LogLens 增加崩溃日志一键导出，导出前脱敏', maxParallel: 2 }, 'Admin')
-  expect(project.maxParallel).toBe(2)
+it('keeps ready DAG branches strictly serial and forks review and QA after implementation', () => {
+  const project = plan(store, { requirement: '给 示例项目 增加崩溃日志一键导出，导出前脱敏' }, 'Admin')
+  expect(project.maxParallel).toBe(1)
   const review = project.workItems.find(item => item.id === 'review')!
   const qa = project.workItems.find(item => item.id === 'qa')!
-  const uiE2e = project.workItems.find(item => item.id === 'ui-e2e')!
   const deploy = project.workItems.find(item => item.id === 'deploy')!
   const release = project.workItems.find(item => item.id === 'release')!
   expect(review.dependsOn).toEqual(['implement', 'compliance-check'])
   expect(qa.dependsOn).toEqual(['implement', 'compliance-check'])
-  expect(uiE2e.dependsOn).toEqual(['implement'])
-  expect(deploy.dependsOn).toEqual(['review', 'qa', 'ui-e2e'])
+  expect(deploy.dependsOn).toEqual(['review', 'qa'])
   expect(release.dependsOn).toEqual(['deploy', 'delivery-check'])
   project.workItems.find(item => item.id === 'pm-brief')!.status = 'done'
   project.workItems.find(item => item.id === 'delivery-plan')!.status = 'done'
-  project.workItems.find(item => item.id === 'research')!.status = 'done'
   project.workItems.find(item => item.id === 'tech-design')!.status = 'done'
   project.workItems.find(item => item.id === 'compliance-check')!.status = 'done'
   expect(nextReadyItems(project).map(item => item.id)).toEqual(['implement'])
+  project.workItems.find(item => item.id === 'implement')!.status = 'active'
+  expect(nextReadyItems(project)).toEqual([])
   project.workItems.find(item => item.id === 'implement')!.status = 'done'
-  expect(nextReadyItems(project).map(item => item.id)).toEqual(['review', 'qa'])
+  expect(nextReadyItems(project).map(item => item.id)).toEqual(['review'])
   expect(nextReadyItems(project, 1).map(item => item.id)).toEqual(['review'])
 })
 it('allows a gate approval without a note, requires a reason to reject, and keeps a pending PR gate unpassable', () => {
-  const project = saveProject(store, planProject(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
+  const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
   for (const item of project.workItems) item.status = 'done'
   syncProjectGates(project)
   expect(project.gates.find(gate => gate.id === 'design')?.status).toBe('awaiting-review')
@@ -297,9 +391,9 @@ it('allows a gate approval without a note, requires a reason to reject, and keep
 })
 
 it('keeps multi-repository program membership on each planned project', () => {
-  const first = planProject(store, { requirement: '支付服务加退款回调', repository: 'D:\\work\\pay-api',
+  const first = plan(store, { requirement: '支付服务加退款回调', repository: 'D:\\work\\pay-api',
     program: { id: 'prog-1', title: '支付链路升级', mode: 'sequential', order: 1 } }, 'Admin')
-  const second = planProject(store, { requirement: '支付页展示退款进度', repository: 'D:\\work\\pay-web',
+  const second = plan(store, { requirement: '支付页展示退款进度', repository: 'D:\\work\\pay-web',
     program: { id: 'prog-1', title: '支付链路升级', mode: 'sequential', order: 2 } }, 'Admin')
   saveProject(store, first); saveProject(store, second)
   expect(first.program).toMatchObject({ id: 'prog-1', mode: 'sequential', order: 1 })
@@ -309,7 +403,7 @@ it('keeps multi-repository program membership on each planned project', () => {
 })
 
 it('normalizes a stored two-signer project release threshold to one signer', () => {
-  const project = saveProject(store, planProject(store, { requirement: '旧项目高风险发布门', type: 'feature', risk: 'high' }, 'Admin'))
+  const project = saveProject(store, plan(store, { requirement: '旧项目高风险发布门', type: 'feature', risk: 'high' }, 'Admin'))
   project.requiredApprovals = 2
   const release = project.gates.find(gate => gate.id === 'release')!
   release.requiredApprovals = 2
@@ -322,7 +416,7 @@ it('normalizes a stored two-signer project release threshold to one signer', () 
 })
 
 it('passes a high-risk release with one named approver and refuses a second signature', () => {
-  const project = saveProject(store, planProject(store, { requirement: '给登录加生物识别', type: 'security', risk: 'high', requiredApprovals: 2 }, 'Admin'))
+  const project = saveProject(store, plan(store, { requirement: '给登录加生物识别', type: 'security', risk: 'high', requiredApprovals: 2 }, 'Admin'))
   expect(project.requiredApprovals).toBe(1)
   for (const item of project.workItems) item.status = 'done'
   saveProject(store, project)
@@ -344,25 +438,25 @@ it('accepts a model-selected lean roster and removes tasks for seats the model d
     source: 'model' as const, model: 'deepseek-official/deepseek-v4-pro', rationale: '这次只改导出，不需要交付和调研岗。',
     roles: ['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release'] as const,
   }
-  const project = planProject(store, { requirement: '给导出功能加一个开关', staffing: { ...staffing, roles: [...staffing.roles] } }, 'Admin')
+  const project = plan(store, { requirement: '给导出功能加一个开关', staffing: { ...staffing, roles: [...staffing.roles] } }, 'Admin')
   expect(project.staffing).toMatchObject({ source: 'model', model: 'deepseek-official/deepseek-v4-pro' })
   expect(project.team.map(member => member.role)).toEqual(['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release'])
   expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'tech-design', 'implement', 'review', 'qa', 'deploy', 'release'])
   expect(project.workItems.find(item => item.id === 'release')?.dependsOn).toEqual(['deploy'])
   expect(project.workItems.some(item => item.id === 'delivery-plan' || item.id === 'research' || item.id === 'ui-e2e')).toBe(false)
 })
-it('rejects a model roster with unknown, duplicated or missing core seats', () => {
-  expect(() => checkedStaffingRoles(['pm', 'pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release'] as ProjectRoleId[], 'feature', 'low'))
-    .toThrow('重复岗位')
-  expect(() => checkedStaffingRoles(['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release', 'cto' as never], 'feature', 'low'))
-    .toThrow('未知岗位')
-  expect(() => checkedStaffingRoles(['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops'] as ProjectRoleId[], 'feature', 'low'))
-    .toThrow('缺少核心工序')
-  expect(() => checkedStaffingRoles(['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release'] as ProjectRoleId[], 'feature', 'high'))
-    .toThrow('缺少核心工序')
+it('checks only structural validity, not core seats, head-count or UI keywords', () => {
+  expect(() => checkedStaffingRoles(['pm', 'pm', 'tech-lead'] as ProjectRoleId[])).toThrow('重复岗位')
+  expect(() => checkedStaffingRoles(['pm', 'cto' as never])).toThrow('未知岗位')
+  expect(() => checkedStaffingRoles([])).toThrow('没有点名任何岗位')
+  // The project manager may omit every gate seat, choose more than a dozen roles, or skip UI verification.
+  expect(checkedStaffingRoles(['implementer'] as ProjectRoleId[])).toEqual(['implementer'])
+  expect(checkedStaffingRoles(['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops'] as ProjectRoleId[])).toHaveLength(6)
+  expect(checkedStaffingRoles([...PROJECT_ROLE_IDS.slice(0, 14)] as ProjectRoleId[])).toHaveLength(14)
+  expect(checkedStaffingRoles(['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release'] as ProjectRoleId[])).toHaveLength(7)
 })
 it('does not put an orphan task into the DAG when a high-risk roster omits an optional specialist', () => {
-  const project = planProject(store, { requirement: '给登录加生物识别', type: 'security', risk: 'high', staffing: {
+  const project = plan(store, { requirement: '给登录加生物识别', type: 'security', risk: 'high', staffing: {
     source: 'model', roles: ['pm', 'tech-lead', 'security', 'implementer', 'reviewer', 'qa', 'devops', 'release'] } }, 'Admin')
   expect(project.team.map(member => member.role)).toEqual(['pm', 'tech-lead', 'security', 'implementer', 'reviewer', 'qa', 'devops', 'release'])
   expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'sec-design', 'threat-model', 'implement', 'review', 'qa', 'deploy', 'release'])

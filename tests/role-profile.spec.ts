@@ -1,4 +1,4 @@
-﻿/** Role profiles, the skill-load gate and the skill manifest contract. */
+/** Role profiles, the skill-load gate and the skill manifest contract. */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -65,7 +65,14 @@ it('gives every role a complete versioned profile with a real gate skill', () =>
   expect(ROLE_LIBRARY.reviewer.profile.tools).not.toContain('write')
   expect(ROLE_LIBRARY.release.profile.permissions.deploy).toBe(true)
   expect(ROLE_LIBRARY.release.profile.permissions.merge).toBe(true)
-  expect(ROLE_LIBRARY['ui-operator'].profile.tools).not.toContain('bash')
+  expect(ROLE_LIBRARY['ui-operator'].profile.tools).toContain('bash')
+  expect(ROLE_LIBRARY['ui-operator'].profile.tools).toContain('write')
+  expect(ROLE_LIBRARY['ui-operator'].profile.permissions.write).toBe(true)
+  expect(ROLE_LIBRARY['ui-operator'].profile.permissions.shell).toBe(true)
+  expect(ROLE_LIBRARY['ui-operator'].skills).toContain('ui-e2e-playwright')
+  expect(ROLE_LIBRARY['ui-operator'].skills).not.toContain('webapp-testing')
+  expect(ROLE_LIBRARY.qa.skills).toContain('ui-e2e-playwright')
+  expect(ROLE_LIBRARY.qa.skills).not.toContain('webapp-testing')
 })
 
 it('grounds every knowledge label in a file and heading that actually exists', () => {
@@ -83,8 +90,9 @@ it('writes the profile into a new employee and renders its permissions and gate 
   const seat = waker('前端', ROLE_LIBRARY.frontend.name, { skills: ROLE_LIBRARY.frontend.skills,
     tools: ROLE_LIBRARY.frontend.profile.tools, roleProfile: ROLE_LIBRARY.frontend.profile })
   const profile = profileOf(store, 'waker', seat.id)!
-  expect(profile.roleProfile?.version).toBe('1.9.0')
-  expect(profilePrompt(profile)).toContain('Role profile v1.9.0')
+  const version = ROLE_LIBRARY.frontend.profile.version
+  expect(profile.roleProfile?.version).toBe(version)
+  expect(profilePrompt(profile)).toContain(`Role profile v${version}`)
   expect(profilePrompt(profile)).toContain('Hard gate: before write/edit')
   expect(profilePrompt(profile)).toContain('Flow gate: also load every process-node skill')
   expect(profilePrompt(profile)).toContain('frontend-design')
@@ -93,6 +101,10 @@ it('writes the profile into a new employee and renders its permissions and gate 
   expect(profilePrompt(profile)).toContain('Grounded sources:')
   expect(profilePrompt(profile)).toContain('Memory scopes: working')
   expect(profilePrompt(profile)).toContain('Ticket budget:')
+  expect(profilePrompt(profile)).toContain('Skill catalogue for this role:')
+  expect(profilePrompt(profile)).toContain('load only the 1-3 catalogue skills')
+  expect(profilePrompt(profile)).toContain('frontend-task-router')
+  expect(profilePrompt(profile)).not.toContain('Skills this role must load before planning')
 })
 
 it('backfills missing profiles and tools without touching custom tools', () => {
@@ -102,9 +114,9 @@ it('backfills missing profiles and tools without touching custom tools', () => {
   store.set(KV.workers.waker('custom'), { ...base, id: 'custom', name: '审查员工', role: ROLE_LIBRARY.reviewer.name, tools: ['read', 'grep'] })
   const changed = backfillRoleProfiles(store)
   expect(changed).toBe(2)
-  expect(listWakers(store).find(seat => seat.id === 'old')?.roleProfile?.version).toBe('1.9.0')
+  expect(listWakers(store).find(seat => seat.id === 'old')?.roleProfile?.version).toBe(ROLE_LIBRARY.frontend.profile.version)
   expect(listWakers(store).find(seat => seat.id === 'old')?.tools).toEqual(ROLE_LIBRARY.frontend.profile.tools)
-  expect(listWakers(store).find(seat => seat.id === 'custom')?.tools).toEqual(['read', 'grep'])
+  expect(listWakers(store).find(seat => seat.id === 'custom')?.tools).toEqual(['read', 'grep', 'orchestrator_review_submit'])
 })
 
 it('converts a legacy USD budget from a 1.3.0 profile to CNY', () => {
@@ -201,4 +213,3 @@ it('certifies a skill with provenance, hash and scan, and blocks a missing or sc
   expect(health.ready).toBe(false)
   expect(health.missing).toEqual(['missing-pack'])
 })
-

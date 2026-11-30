@@ -1,11 +1,13 @@
+import { planWithModel } from './fixtures/model-staffing.ts'
 /** End-to-end: the real runtime quality runner, not a helper call, must rerun a defect's command before closing it. */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { addProjectDefect, getProject, IMPLEMENT_ROLES, markDefectsFixed, planProject, saveProject, updateProjectVerification } from '../src/app/projects.ts'
+import { addProjectDefect, attachProjectTicket, getProject, IMPLEMENT_ROLES, markDefectsFixed, planProject, saveProject, updateProjectVerification } from '../src/app/projects.ts'
 import { KV } from '../src/kv.ts'
-import { recordReview } from '../src/app/verification.ts'
+import { recordReview, reviewFilePath } from '../src/app/verification.ts'
+import { executorTools, type ExecutorToolsHost } from '../src/app/tools/executor.ts'
 import { startRuntime, type Host } from './fixtures/host.ts'
 
 let h: Host | undefined
@@ -18,7 +20,7 @@ afterEach(async () => {
 it('runProjectQuality closes a fixed defect only after the same command passes in the real quality run', async () => {
   h = await startRuntime()
   directory = mkdtempSync(join(tmpdir(), 'project-quality-runtime-'))
-  let project = planProject(h.runtime.store, { requirement: '修复发票金额边界并补单测', type: 'bugfix', risk: 'low',
+  let project = planWithModel(h.runtime.store, { requirement: '修复发票金额边界并补单测', type: 'bugfix', risk: 'low',
     repository: directory }, 'Admin')
   saveProject(h.runtime.store, project)
   project = updateProjectVerification(h.runtime.store, project.id, { enforced: true, reviewPasses: 1, required: ['unit'] }, 'Admin')
@@ -40,7 +42,7 @@ it('runProjectQuality closes a fixed defect only after the same command passes i
 it('honours the explicit check kind instead of reclassifying the command and mismatching the defect', async () => {
   h = await startRuntime()
   directory = mkdtempSync(join(tmpdir(), 'project-quality-kind-'))
-  let project = planProject(h.runtime.store, { requirement: '修复发票金额边界并补集成用例', type: 'bugfix', risk: 'low',
+  let project = planWithModel(h.runtime.store, { requirement: '修复发票金额边界并补集成用例', type: 'bugfix', risk: 'low',
     repository: directory }, 'Admin')
   saveProject(h.runtime.store, project)
   project = updateProjectVerification(h.runtime.store, project.id, { enforced: true, reviewPasses: 1, required: ['integration'] }, 'Admin')
@@ -57,7 +59,7 @@ it('honours the explicit check kind instead of reclassifying the command and mis
 it('a red run clears recovery evidence even when no implementation item is done', async () => {
   h = await startRuntime()
   directory = mkdtempSync(join(tmpdir(), 'project-quality-red-empty-'))
-  let project = planProject(h.runtime.store, { requirement: '修复发票金额边界并补单测', type: 'bugfix', risk: 'low',
+  let project = planWithModel(h.runtime.store, { requirement: '修复发票金额边界并补单测', type: 'bugfix', risk: 'low',
     repository: directory }, 'Admin')
   saveProject(h.runtime.store, project)
   project = updateProjectVerification(h.runtime.store, project.id, { enforced: true, reviewPasses: 1, required: ['unit'] }, 'Admin')
@@ -84,7 +86,7 @@ it('a red run clears recovery evidence even when no implementation item is done'
 it('a red quality run requeues the item and opens a fresh in-progress defect, not only a green run', async () => {
   h = await startRuntime()
   directory = mkdtempSync(join(tmpdir(), 'project-quality-red-'))
-  let project = planProject(h.runtime.store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low',
+  let project = planWithModel(h.runtime.store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low',
     repository: directory }, 'Admin')
   saveProject(h.runtime.store, project)
   project = updateProjectVerification(h.runtime.store, project.id, { enforced: true, reviewPasses: 1, required: ['unit'] }, 'Admin')
@@ -124,4 +126,39 @@ it('a red quality run requeues the item and opens a fresh in-progress defect, no
   expect(old.regressionCase).toBeUndefined()
   // A red run invalidates the screenshots of the project's tickets, not just the project record.
   expect(h.runtime.store.get(KV.governance.screenshots(ticketId))).toBeUndefined()
+})
+
+it('lets a reviewer with write=false submit its blind result through the host, and rejects a mismatched checklist', async () => {
+  h = await startRuntime()
+  directory = mkdtempSync(join(tmpdir(), 'project-review-submit-'))
+  let project = planWithModel(h.runtime.store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low',
+    repository: directory }, 'Admin')
+  saveProject(h.runtime.store, project)
+  project = updateProjectVerification(h.runtime.store, project.id, { enforced: true, reviewPasses: 1, required: ['unit'] }, 'Admin')
+  const reviewer = project.workItems.find(item => item.id === 'review')!
+  reviewer.status = 'active'
+  project.verification!.pendingReview = { at: '2026-11-30T00:00:00Z', digest: 'abc123', diffLines: 4, chunks: 1,
+    files: ['src/invoice.mjs'], truncated: false }
+  saveProject(h.runtime.store, project)
+  const ticketId = 'review-submit-ticket'
+  h.runtime.store.tickets.save({ id: ticketId, execution: { waker: { name: '代码审查员' } } } as never)
+  project = attachProjectTicket(h.runtime.store, project.id, reviewer.id, ticketId)
+  expect(() => h!.runtime.submitProjectReview(ticketId, { checklist: 'spec', verdict: 'passed', summary: 'wrong pass' }))
+    .toThrow(/correctness/)
+  const saved = h.runtime.submitProjectReview(ticketId, { verdict: 'passed', summary: '边界与测试已覆盖', findings: [] })
+  expect(saved).toMatchObject({ saved: true, pass: 1, checklist: 'correctness' })
+  expect(saved.path).toBe(reviewFilePath(project.id, reviewer.id))
+  expect(existsSync(saved.path)).toBe(true)
+  expect(JSON.parse(readFileSync(saved.path, 'utf8'))).toMatchObject({ verdict: 'passed', checklist: 'correctness' })
+  expect(getProject(h.runtime.store, project.id)?.verification?.pendingReview?.digest).toBe('abc123')
+})
+
+it('registers the review submit tool only on a review ticket', () => {
+  const ticket = { id: 't-review' } as never
+  const names = (review: boolean) => executorTools({ isReviewTicket: () => review,
+    github: { deployment: { github: { login: 'bot' } } },
+    review: { submit: () => ({ saved: true as const, path: '', pass: 1 as const, checklist: 'correctness' as const }) } } as unknown as ExecutorToolsHost,
+  ticket).map(tool => tool.name)
+  expect(names(true)).toContain('orchestrator_review_submit')
+  expect(names(false)).not.toContain('orchestrator_review_submit')
 })

@@ -575,11 +575,22 @@ export function parseModelFingerprint(value: unknown): ModelFingerprint | undefi
 export const modelFamily = (model: ModelFingerprint | undefined): string | undefined =>
   model ? `${(model.family || model.provider).trim().toLowerCase()}` : undefined
 
-/** The first author model used by the change; release-only projects fall back to release or tech lead. */
+/** Roles that actually author the change; a UI project's `implement` seat is `frontend`, not `implementer`. */
+const CHANGE_AUTHOR_ROLES = ['implementer', 'frontend', 'backend', 'mobile', 'debugger', 'data'] as const
+
+/** All model fingerprints that authored the change; release-only projects fall back to release or tech lead. */
+function authorMembers(project: Project): Project['team'] {
+  const authors = project.team.filter(member => CHANGE_AUTHOR_ROLES.some(role => role === member.role))
+  if (authors.length) return authors
+  const fallback = project.team.find(member => member.role === 'release')
+    ?? project.team.find(member => member.role === 'tech-lead')
+  return fallback ? [fallback] : []
+}
+
+/** The first author model used by the change, preferring the literal implementer when both exist. */
 function authorModelOf(project: Project): ModelFingerprint | undefined {
-  const roles = project.workItems.some(item => item.role === 'implementer') ? ['implementer']
-    : project.workItems.some(item => item.role === 'release') ? ['release'] : ['tech-lead']
-  return project.team.find(member => roles.includes(member.role))?.model
+  const byRole = (role: typeof CHANGE_AUTHOR_ROLES[number]) => project.team.find(member => member.role === role)
+  return CHANGE_AUTHOR_ROLES.map(role => byRole(role)).find(Boolean)?.model
 }
 
 const findingKey = (finding: ReviewFinding): string =>
@@ -684,12 +695,10 @@ export function effectiveVerificationMode(project: Project): 'single-model' | 'm
   return models.size > 1 ? 'multi-model' : 'single-model'
 }
 
-/** The model that authored the change this review is checking; release-only projects use the release engineer. */
+/** The models that authored the change this review is checking; release-only projects use the release engineer. */
 function authorModelKeys(project: Project): string[] {
-  const roles = project.workItems.some(item => item.role === 'implementer') ? ['implementer']
-    : project.workItems.some(item => item.role === 'release') ? ['release'] : ['tech-lead']
-  return [...new Set(project.team.filter(member => roles.includes(member.role))
-    .map(member => modelKey(member.model)).filter((key): key is string => Boolean(key)))]
+  return [...new Set(authorMembers(project).map(member => modelKey(member.model))
+    .filter((key): key is string => Boolean(key)))]
 }
 
 /**

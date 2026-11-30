@@ -1,12 +1,12 @@
 {
-  "generatedAt": "2026-11-29T07:18:35.516Z",
+  "generatedAt": "2026-11-30T18:41:25.138Z",
   "mode": "static-coverage",
   "liveEval": false,
   "dshHome": "D:\\dsh-superagent\\home",
-  "skillCount": 56,
+  "skillCount": 135,
   "scanCounts": {
-    "clean": 51,
-    "review": 5,
+    "clean": 125,
+    "review": 10,
     "blocked": 0
   },
   "roleCount": 21,
@@ -17,7 +17,7 @@
     {
       "role": "pm",
       "name": "产品经理",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -35,7 +35,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -75,7 +75,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -115,7 +115,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -146,8 +146,8 @@
     },
     {
       "role": "delivery",
-      "name": "交付经理",
-      "version": "1.8.0",
+      "name": "交付经理 / 项目经理",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -165,7 +165,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -205,14 +205,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "sprint-plan, loglens-delivery-lead"
+              "detail": "sprint-plan, writing-plans"
             },
             {
               "id": "evidence",
@@ -245,14 +245,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "writing-plans, loglens-delivery-lead"
+              "detail": "writing-plans, role-technical-writing"
             },
             {
               "id": "evidence",
@@ -277,7 +277,7 @@
     {
       "role": "research",
       "name": "调研员",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -295,7 +295,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -335,7 +335,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -375,7 +375,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -407,7 +407,7 @@
     {
       "role": "tech-lead",
       "name": "技术负责人 / 架构师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -425,14 +425,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "loglens-tech-lead, writing-plans"
+              "detail": "writing-plans, devops-rollout-plan"
             },
             {
               "id": "evidence",
@@ -465,7 +465,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -505,14 +505,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "loglens-tech-lead, executing-plans"
+              "detail": "devops-rollout-plan, executing-plans"
             },
             {
               "id": "evidence",
@@ -537,7 +537,7 @@
     {
       "role": "dba",
       "name": "数据库工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -555,7 +555,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -595,7 +595,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -635,7 +635,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -667,7 +667,7 @@
     {
       "role": "frontend",
       "name": "前端工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -685,7 +685,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -725,7 +725,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -765,7 +765,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -797,7 +797,7 @@
     {
       "role": "backend",
       "name": "后端工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -815,7 +815,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -855,7 +855,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -895,7 +895,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -927,7 +927,7 @@
     {
       "role": "mobile",
       "name": "移动端工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -945,14 +945,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "loglens-android-dev, implement"
+              "detail": "expo-overview, implement"
             },
             {
               "id": "evidence",
@@ -985,14 +985,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "systematic-debugging, loglens-android-dev"
+              "detail": "diagnosing-bugs, systematic-debugging, expo-overview"
             },
             {
               "id": "evidence",
@@ -1025,14 +1025,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "loglens-android-dev, tdd"
+              "detail": "expo-data-fetching, tdd"
             },
             {
               "id": "evidence",
@@ -1057,7 +1057,7 @@
     {
       "role": "data",
       "name": "数据分析师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1075,7 +1075,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1115,7 +1115,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1155,7 +1155,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1187,7 +1187,7 @@
     {
       "role": "performance",
       "name": "性能工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1205,7 +1205,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1245,7 +1245,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1285,7 +1285,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1317,7 +1317,7 @@
     {
       "role": "compliance",
       "name": "合规与隐私工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1335,7 +1335,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1375,7 +1375,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1415,7 +1415,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1447,7 +1447,7 @@
     {
       "role": "implementer",
       "name": "实现工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1465,7 +1465,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1505,7 +1505,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1545,7 +1545,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1577,7 +1577,7 @@
     {
       "role": "debugger",
       "name": "故障诊断工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1595,14 +1595,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "systematic-debugging, loglens-build-verify"
+              "detail": "diagnosing-bugs, systematic-debugging, defect-loop-standard"
             },
             {
               "id": "evidence",
@@ -1635,14 +1635,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "systematic-debugging, loglens-build-verify"
+              "detail": "diagnosing-bugs, systematic-debugging, orch-fix-defect"
             },
             {
               "id": "evidence",
@@ -1675,14 +1675,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "systematic-debugging, loglens-build-verify"
+              "detail": "diagnosing-bugs, systematic-debugging, module-regression"
             },
             {
               "id": "evidence",
@@ -1707,7 +1707,7 @@
     {
       "role": "reviewer",
       "name": "代码审查员",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1725,7 +1725,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1765,14 +1765,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "security-review, code-review"
+              "detail": "ecc-security-review, security-review, code-review"
             },
             {
               "id": "evidence",
@@ -1805,7 +1805,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -1837,7 +1837,7 @@
     {
       "role": "qa",
       "name": "QA / 构建工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1845,7 +1845,7 @@
           "id": "qa-1",
           "role": "qa",
           "title": "验收用例",
-          "prompt": "按验收标准写测试用例。",
+          "prompt": "按验收标准写测试用例和测试策略。",
           "score": 100,
           "threshold": 80,
           "passed": true,
@@ -1855,14 +1855,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "tdd, webapp-testing, test-driven-development"
+              "detail": "test-qa, ui-e2e-playwright"
             },
             {
               "id": "evidence",
@@ -1895,14 +1895,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "tdd, verification-before-completion"
+              "detail": "test-qa, verification-before-completion"
             },
             {
               "id": "evidence",
@@ -1935,14 +1935,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "verification-before-completion, webapp-testing"
+              "detail": "test-qa, ui-e2e-playwright"
             },
             {
               "id": "evidence",
@@ -1967,7 +1967,7 @@
     {
       "role": "ui-operator",
       "name": "UI 操作者",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -1985,14 +1985,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "webapp-testing, frontend-design"
+              "detail": "ui-e2e-playwright, playwright-cli"
             },
             {
               "id": "evidence",
@@ -2006,7 +2006,7 @@
               "label": "工具权限覆盖任务",
               "weight": 20,
               "ok": true,
-              "detail": "read, web_fetch, read_image"
+              "detail": "read, bash, write, read_image"
             }
           ],
           "failureModes": []
@@ -2015,7 +2015,7 @@
           "id": "ui-operator-2",
           "role": "ui-operator",
           "title": "视觉错位复现",
-          "prompt": "复现不同视口下的视觉错位。",
+          "prompt": "复现不同视口下的视觉错位并做基线对比。",
           "score": 100,
           "threshold": 80,
           "passed": true,
@@ -2025,14 +2025,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "webapp-testing, frontend-design"
+              "detail": "ui-e2e-playwright, test-visual-regression"
             },
             {
               "id": "evidence",
@@ -2046,7 +2046,7 @@
               "label": "工具权限覆盖任务",
               "weight": 20,
               "ok": true,
-              "detail": "read, read_image, web_fetch"
+              "detail": "read, bash, write, read_image"
             }
           ],
           "failureModes": []
@@ -2054,8 +2054,8 @@
         {
           "id": "ui-operator-3",
           "role": "ui-operator",
-          "title": "E2E 证据",
-          "prompt": "留下 E2E 操作步骤和证据。",
+          "title": "无障碍与探索式走查",
+          "prompt": "做键盘、对比度和异常路径的无障碍走查，并留下缺陷清单。",
           "score": 100,
           "threshold": 80,
           "passed": true,
@@ -2065,14 +2065,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "webapp-testing"
+              "detail": "accessibility, test-exploratory"
             },
             {
               "id": "evidence",
@@ -2086,7 +2086,7 @@
               "label": "工具权限覆盖任务",
               "weight": 20,
               "ok": true,
-              "detail": "read, read_image, web_fetch"
+              "detail": "read, bash, write, read_image"
             }
           ],
           "failureModes": []
@@ -2097,7 +2097,7 @@
     {
       "role": "devops",
       "name": "运维工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -2115,7 +2115,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -2155,7 +2155,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -2195,7 +2195,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -2227,7 +2227,7 @@
     {
       "role": "docs",
       "name": "文档工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -2245,7 +2245,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -2285,7 +2285,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -2325,7 +2325,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -2357,7 +2357,7 @@
     {
       "role": "release",
       "name": "发布工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -2375,7 +2375,7 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
@@ -2415,14 +2415,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "loglens-release, verification-before-completion"
+              "detail": "release-notes, verification-before-completion"
             },
             {
               "id": "evidence",
@@ -2455,14 +2455,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "loglens-release, release-notes"
+              "detail": "devops-rollout-plan, release-notes"
             },
             {
               "id": "evidence",
@@ -2487,7 +2487,7 @@
     {
       "role": "ux",
       "name": "UI/UX 设计师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -2505,14 +2505,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "loglens-ux, ui-ux-pro-max, design"
+              "detail": "ui-ux-pro-max, ui-ux-designer"
             },
             {
               "id": "evidence",
@@ -2545,14 +2545,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "loglens-ux, frontend-design, web-design-guidelines"
+              "detail": "ui-ux-designer, accessibility"
             },
             {
               "id": "evidence",
@@ -2585,14 +2585,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "design, ui-ux-pro-max"
+              "detail": "design-system, ui-ux-pro-max"
             },
             {
               "id": "evidence",
@@ -2617,7 +2617,7 @@
     {
       "role": "security",
       "name": "安全工程师",
-      "version": "1.8.0",
+      "version": "2.0.0",
       "score": 100,
       "passed": true,
       "tasks": [
@@ -2635,14 +2635,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "security-review, role-privacy-compliance"
+              "detail": "ecc-security-review, security-review, role-privacy-compliance"
             },
             {
               "id": "evidence",
@@ -2675,14 +2675,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "security-review, role-privacy-compliance"
+              "detail": "ecc-security-review, security-review, role-privacy-compliance"
             },
             {
               "id": "evidence",
@@ -2715,14 +2715,14 @@
               "label": "RoleProfile 完整",
               "weight": 15,
               "ok": true,
-              "detail": "v1.8.0"
+              "detail": "v2.0.0"
             },
             {
               "id": "skills",
               "label": "技能已安装且覆盖任务",
               "weight": 35,
               "ok": true,
-              "detail": "security-review"
+              "detail": "ecc-security-review, security-review"
             },
             {
               "id": "evidence",
@@ -2746,6 +2746,126 @@
     }
   ],
   "manifests": {
+    "accessibility": {
+      "name": "accessibility",
+      "found": true,
+      "version": "1.0.0",
+      "source": "addyosmani/web-quality-skills",
+      "license": "MIT",
+      "sha256": "5f96552e41db945f7672deee9b9aa307eb5b72d950f29a52b87b07114ad95b11",
+      "bytes": 14822,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\accessibility"
+    },
+    "adaptive": {
+      "name": "adaptive",
+      "found": true,
+      "version": "1.0.0",
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "e7a778745599729973cd6a07f0c90be3355e9785f650680daece8905fe0f617d",
+      "bytes": 22102,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\adaptive"
+    },
+    "android-adaptive-ui": {
+      "name": "android-adaptive-ui",
+      "found": true,
+      "version": "1.0.0",
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "316747772402ef19622e85750a2ac69bfa634c2a3b2b15edbfbb1b2b215ebe84",
+      "bytes": 22673,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\android-adaptive-ui"
+    },
+    "android-for-cars-parked-apps": {
+      "name": "android-for-cars-parked-apps",
+      "found": true,
+      "version": "1.0.0",
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "e438fb4eebb4b6b9f6541c0d17a308d81b0e7724e6ef9b1e0499cbeab54d1195",
+      "bytes": 17862,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\android-for-cars-parked-apps"
+    },
+    "animation-designer": {
+      "name": "animation-designer",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/public-skill-pack",
+      "license": "unknown",
+      "sha256": "b624732ab78fca856055b7ee230e0e96de09b51770fe445564f8ee9146c05742",
+      "bytes": 13497,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\animation-designer"
+    },
+    "ant-design": {
+      "name": "ant-design",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "06485ca9243f03102425c689bb70413d2d084f2b72a36e60aadd3159bbeaee28",
+      "bytes": 4394,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\ant-design"
+    },
+    "antd": {
+      "name": "antd",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "bc681b1667797cb94ff588adba60758e0da2d6928f669e1e73b1cf1e4de32674",
+      "bytes": 9345,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\antd"
+    },
+    "banner-design": {
+      "name": "banner-design",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "0f238fa0fd894617bb7108cca8b8f85084b51b7717ffc66862de6d67a52b71e5",
+      "bytes": 6969,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\banner-design"
+    },
     "baseline-ui": {
       "name": "baseline-ui",
       "found": true,
@@ -2761,11 +2881,73 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\baseline-ui"
     },
+    "brand": {
+      "name": "brand",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "299ccafd3da3755d68cbdc529cc1bb263af9a690d08c45b507fd819e6a58bd51",
+      "bytes": 3772,
+      "scan": {
+        "status": "review",
+        "findings": [
+          "scripts present: extract-colors.cjs, inject-brand-context.cjs, sync-brand-to-tokens.cjs, tests, validate-asset.cjs"
+        ]
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\brand"
+    },
+    "brand-guidelines": {
+      "name": "brand-guidelines",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "ad81f5dc58abbde4b773d1b28a9f1c00640424a43a9b72c402b9502be8770337",
+      "bytes": 2103,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\brand-guidelines"
+    },
+    "build-dashboard": {
+      "name": "build-dashboard",
+      "found": true,
+      "version": "1.0.0",
+      "source": "anthropics/knowledge-work-plugins",
+      "license": "Apache-2.0",
+      "sha256": "b5ff9a8bf1e611b234ff8c676505713b446b97b23c035be4807901bb99461b9e",
+      "bytes": 26926,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\build-dashboard"
+    },
+    "canvas-design": {
+      "name": "canvas-design",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "1406efe98946c315ffaa69d78ebc326e4ee902f78b9525a559cdc131f7727449",
+      "bytes": 10906,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\canvas-design"
+    },
     "code-review": {
       "name": "code-review",
       "found": true,
       "version": "1.0.0",
-      "source": "awesome-copilot",
+      "source": "mattpocock/skills",
       "license": "MIT",
       "sha256": "9c921a8d88138a41401d8897ca1bb852088ab1b7b605cdd04edc13e3e8aab6dd",
       "bytes": 6721,
@@ -2775,6 +2957,21 @@
       },
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\code-review"
+    },
+    "core-web-vitals": {
+      "name": "core-web-vitals",
+      "found": true,
+      "version": "1.0.0",
+      "source": "addyosmani/web-quality-skills",
+      "license": "MIT",
+      "sha256": "32f87ca8b7993ae924cb36d1640d9b4cc62fc48d01abafffeb0c4b944065e1f0",
+      "bytes": 10004,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\core-web-vitals"
     },
     "create-prd": {
       "name": "create-prd",
@@ -2791,6 +2988,36 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\create-prd"
     },
+    "dashboard-design": {
+      "name": "dashboard-design",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "87ce1eaf696ca2b4bbce45b355d4eb02184344f2d5f54e07592516ec1946dd7a",
+      "bytes": 11819,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\dashboard-design"
+    },
+    "defect-loop-standard": {
+      "name": "defect-loop-standard",
+      "found": true,
+      "version": "1.0.0",
+      "source": "dsh-superagent/self (industry standards digest)",
+      "license": "MIT",
+      "sha256": "5b9ba13ab11d766fe097866dff559e517aeea07e8fbaf0274e5b7581c652bc26",
+      "bytes": 14590,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\defect-loop-standard"
+    },
     "deploy-to-vercel": {
       "name": "deploy-to-vercel",
       "found": true,
@@ -2806,22 +3033,67 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\deploy-to-vercel"
     },
-    "design": {
-      "name": "design",
+    "design-critique": {
+      "name": "design-critique",
       "found": true,
       "version": "1.0.0",
-      "source": "anthropics/skills",
+      "source": "anthropics/knowledge-work-plugins",
       "license": "Apache-2.0",
-      "sha256": "c63a90d2e74076cefc33494045a6ce0a25f678ed34e6e46f1be6d2497c98fe75",
-      "bytes": 14406,
+      "sha256": "4b51de88442cd8a0b7ca5c8c7583b28c65277c09466df2ab23457d57bf03aa23",
+      "bytes": 4041,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\design-critique"
+    },
+    "design-mobile-first": {
+      "name": "design-mobile-first",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/public-skill-pack",
+      "license": "unknown",
+      "sha256": "af7b78cb3f619700faa69843c1f8a8ad3715d210ff7e62ad24d7e1a602ac2965",
+      "bytes": 8826,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\design-mobile-first"
+    },
+    "design-system": {
+      "name": "design-system",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "f45fcd5ad4a9164d5c7722c24430649fc2340cf124930e8e07e789ae749657d4",
+      "bytes": 7569,
       "scan": {
         "status": "review",
         "findings": [
-          "scripts present: cip, icon, logo, tests"
+          "scripts present: embed-tokens.cjs, fetch-background.py, generate-slide.py, generate-tokens.cjs, html-token-validator.py, search-slides.py, slide-token-validator.py, slide_search_core.py, tests, validate-tokens.cjs"
         ]
       },
       "requires": [],
-      "path": "D:\\dsh-superagent\\home\\skills\\design"
+      "path": "D:\\dsh-superagent\\home\\skills\\design-system"
+    },
+    "design-taste-frontend": {
+      "name": "design-taste-frontend",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/public-skill-pack",
+      "license": "unknown",
+      "sha256": "aa194351b246b8b4799099d4ed7b033d29eab6e6e3d58d8d2172978be7b3ec89",
+      "bytes": 87253,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\design-taste-frontend"
     },
     "devops-rollout-plan": {
       "name": "devops-rollout-plan",
@@ -2837,6 +3109,190 @@
       },
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\devops-rollout-plan"
+    },
+    "diagnosing-bugs": {
+      "name": "diagnosing-bugs",
+      "found": true,
+      "version": "1.0.0",
+      "source": "mattpocock/skills",
+      "license": "MIT",
+      "sha256": "849198df88cdb65fd0d97236604c1fca7ff2f22d2f705f9724a800d0266b118d",
+      "bytes": 8664,
+      "scan": {
+        "status": "review",
+        "findings": [
+          "scripts present: hitl-loop.template.sh"
+        ]
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\diagnosing-bugs"
+    },
+    "display-glasses-with-jetpack-compose-glimmer": {
+      "name": "display-glasses-with-jetpack-compose-glimmer",
+      "found": true,
+      "version": "1.0.0",
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "5b748165f146aa358f189c65b10f18fd65575c3e8d7f882d27d6441893ec83cb",
+      "bytes": 26265,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\display-glasses-with-jetpack-compose-glimmer"
+    },
+    "eas-app-stores": {
+      "name": "eas-app-stores",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "78a606f38555aa9191e1888c5a750a755e4ea1e1333286e68d69821f4de78219",
+      "bytes": 7546,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\eas-app-stores"
+    },
+    "eas-hosting": {
+      "name": "eas-hosting",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "1dc78f679a5aab1e0fd8ae4d86350f30a99ceac00b0f8f6cec09c1c022f90af8",
+      "bytes": 11612,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\eas-hosting"
+    },
+    "eas-observe": {
+      "name": "eas-observe",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "bddb686ae229db185f97e0c866581ed338c5a1bbe775795b48512b8c4d04622f",
+      "bytes": 5927,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\eas-observe"
+    },
+    "eas-simulator": {
+      "name": "eas-simulator",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "b2a88c5c77652b70fa38987ab842c0dde23bc1c5449bbbf219fa762d81260630",
+      "bytes": 34621,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\eas-simulator"
+    },
+    "eas-update": {
+      "name": "eas-update",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "0c37ae447cf8fa2927c8454dd61247df0f5eda2d4ebd8367f9c1e93a217ee2fb",
+      "bytes": 10007,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\eas-update"
+    },
+    "eas-update-insights": {
+      "name": "eas-update-insights",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "a5c9e18b9ae2dd751f754fc57b82bfcf23f48b0b0eb5b2182c5a870fb4787307",
+      "bytes": 12360,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\eas-update-insights"
+    },
+    "eas-workflows": {
+      "name": "eas-workflows",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "4368566ba6739e104ecbf5495443996e6c7038205c8412dfc69138251ef61437",
+      "bytes": 4924,
+      "scan": {
+        "status": "review",
+        "findings": [
+          "scripts present: fetch.js, package.json"
+        ]
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\eas-workflows"
+    },
+    "ecc-security-review": {
+      "name": "ecc-security-review",
+      "found": true,
+      "version": "1.0.0",
+      "source": "affaan-m/ECC",
+      "license": "MIT",
+      "sha256": "02a6f276860487f91e7b26ff4a5755024ff497f0c3d25a3a34e76e98466159ca",
+      "bytes": 12926,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\ecc-security-review"
+    },
+    "edge-to-edge": {
+      "name": "edge-to-edge",
+      "found": true,
+      "version": "1.0.0",
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "4ca04cb6a5330b96e51410bc815f878b4ca642fba46fe5e1ad724c94e04d6eb8",
+      "bytes": 14433,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\edge-to-edge"
+    },
+    "emil-design-eng": {
+      "name": "emil-design-eng",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/public-skill-pack",
+      "license": "unknown",
+      "sha256": "965cc3108047a1f68e504977ae7816c66115b202a32e7509c0b8305314839c54",
+      "bytes": 27509,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\emil-design-eng"
     },
     "executing-plans": {
       "name": "executing-plans",
@@ -2854,6 +3310,263 @@
       },
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\executing-plans"
+    },
+    "expo-animation": {
+      "name": "expo-animation",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "91700125d03b18c2b09a0af6643775b9de055d57aa0c3894d6d67cb1025ecb82",
+      "bytes": 19084,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-animation"
+    },
+    "expo-app-clip": {
+      "name": "expo-app-clip",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "ac2f6d3e5b0aff59216e109644c4a53cdc6b3f1631eb3c01f2b1722737a02221",
+      "bytes": 9736,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-app-clip"
+    },
+    "expo-brownfield": {
+      "name": "expo-brownfield",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "02a13f4483daecde696f948def1e6474b975238dd9fdfc6b1bcbe3b485601405",
+      "bytes": 5935,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-brownfield"
+    },
+    "expo-data-fetching": {
+      "name": "expo-data-fetching",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "e1154813edd968a54a9d3688795ef905d13bda61ef08d0ee455534f95db01332",
+      "bytes": 13732,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-data-fetching"
+    },
+    "expo-dev-client": {
+      "name": "expo-dev-client",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "f2fe5dab2e0476bb565b96f9d5ac67b0065713f88a1df56a4a48ed32b961352d",
+      "bytes": 5534,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-dev-client"
+    },
+    "expo-dom": {
+      "name": "expo-dom",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "08fe0086197785fb8d6515f05bb28d0b9c5b9731b8e6c35df777adff57443774",
+      "bytes": 10452,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-dom"
+    },
+    "expo-examples": {
+      "name": "expo-examples",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "f892153712ce83f057a4987a8ff97b61c396600a3edb4838fdb53047e02e4e35",
+      "bytes": 6844,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-examples"
+    },
+    "expo-module": {
+      "name": "expo-module",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "83c2c0602c44633dc0d34e71b4419f5034756efb07cfc3be3367cac992f5a630",
+      "bytes": 6620,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-module"
+    },
+    "expo-overview": {
+      "name": "expo-overview",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "159a7b5b78f2108f1d1203475972f8f24455862a6ebdc9362f302117fbfed1ca",
+      "bytes": 11074,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-overview"
+    },
+    "expo-project-structure": {
+      "name": "expo-project-structure",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "120b036f702d9f64a996fda7a05e95127602d6f6d707666732abb920b95edb68",
+      "bytes": 6603,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-project-structure"
+    },
+    "expo-router": {
+      "name": "expo-router",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "605234749eeeb6896e324f55cdef7af15603c348fbc2f7a6fe13538ec222ce43",
+      "bytes": 7135,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-router"
+    },
+    "expo-ui": {
+      "name": "expo-ui",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "907c9caba4720093db2c8d090c53c424d081f632d5a6d9a4729f7b095558c00d",
+      "bytes": 7302,
+      "scan": {
+        "status": "review",
+        "findings": [
+          "scripts present: list-components.js"
+        ]
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-ui"
+    },
+    "expo-upgrade": {
+      "name": "expo-upgrade",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "21f728bc9316071c5440ab7d61df08b4daebe2e793f607271f034d17a266f11b",
+      "bytes": 7783,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-upgrade"
+    },
+    "expo-web-to-native": {
+      "name": "expo-web-to-native",
+      "found": true,
+      "version": "1.0.0",
+      "source": "expo/skills",
+      "license": "MIT",
+      "sha256": "dc029e885774415e1db719577b2933295529d7d6bde50370567f899b0dbce05e",
+      "bytes": 10490,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\expo-web-to-native"
+    },
+    "fixing-accessibility": {
+      "name": "fixing-accessibility",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "0ce932f6ffb6a964ece42e7ccbf744b1e02b40dd9eab109306d28c1e773aedce",
+      "bytes": 4868,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\fixing-accessibility"
+    },
+    "fixing-metadata": {
+      "name": "fixing-metadata",
+      "found": true,
+      "version": "1.0.1",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "afb77dec378af8a314846e8d578d81b7057fb9e52c66584668795be296868f29",
+      "bytes": 4310,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\fixing-metadata"
+    },
+    "fixing-motion-performance": {
+      "name": "fixing-motion-performance",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "cde650dd723854db24269ca2bf024265dfe9851f900f6b9a4e3d166dcded95f2",
+      "bytes": 5488,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\fixing-motion-performance"
     },
     "flow-closeout": {
       "name": "flow-closeout",
@@ -2876,8 +3589,8 @@
       "version": "1.0.0",
       "source": "obra/superpowers (systematic-debugging), adapted",
       "license": "MIT",
-      "sha256": "2ae7dc53c79074817a9c7e018b9bea3cf107af7eff1e3acd518fee290d718da6",
-      "bytes": 6511,
+      "sha256": "ed326b03cffb91a8a25b33475f9ff2d2f9d14ee8acda51cae218bef58817482f",
+      "bytes": 6819,
       "scan": {
         "status": "clean",
         "findings": []
@@ -2888,11 +3601,11 @@
     "flow-execute": {
       "name": "flow-execute",
       "found": true,
-      "version": "1.0.0",
+      "version": "1.1.0",
       "source": "obra/superpowers (executing-plans), adapted",
       "license": "MIT",
-      "sha256": "40afe8edcc6f99822d221c144e744132ab689cdfeef9ed41b6f52a0099d480c1",
-      "bytes": 4935,
+      "sha256": "3af513ef67a7b55ac37253f69ca4ca23dc000b4a6985f118afc996fd032ac884",
+      "bytes": 6387,
       "scan": {
         "status": "clean",
         "findings": []
@@ -2921,8 +3634,8 @@
       "version": "1.0.0",
       "source": "obra/superpowers (verification-before-completion), adapted",
       "license": "MIT",
-      "sha256": "5c4847d915519f9607c326838373ad3300c80b2d438bfbb922d0e849791afdc4",
-      "bytes": 4490,
+      "sha256": "cb426d0aaeb8e56d2de393906434cd7a19b80f03e60a31dfc6a2b97751644547",
+      "bytes": 5078,
       "scan": {
         "status": "clean",
         "findings": []
@@ -2933,11 +3646,11 @@
     "flow-review": {
       "name": "flow-review",
       "found": true,
-      "version": "1.0.0",
+      "version": "1.1.0",
       "source": "mattpocock/skills (code-review), adapted",
       "license": "MIT",
-      "sha256": "47205f03c7389c4407fc10dc8167a3dd65515dca8d28ecb5973b0dcb954bea34",
-      "bytes": 4833,
+      "sha256": "d2dbcec0fe9b672995f06e87bcee70068b69b5cfed424fc60df8fce52e4f2681",
+      "bytes": 5220,
       "scan": {
         "status": "clean",
         "findings": []
@@ -2990,6 +3703,21 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\frontend-design"
     },
+    "frontend-task-router": {
+      "name": "frontend-task-router",
+      "found": true,
+      "version": "1.0.0",
+      "source": "dsh-superagent/self",
+      "license": "MIT",
+      "sha256": "a24879549569dd382f6ef4f8cf38c4d2267f7c4cd7ced533772d87b1aa0edc72",
+      "bytes": 4896,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\frontend-task-router"
+    },
     "frontend-ui-engineering": {
       "name": "frontend-ui-engineering",
       "found": true,
@@ -3020,6 +3748,53 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\gdpr-compliant"
     },
+    "glance-appwidget-updates-and-memory": {
+      "name": "glance-appwidget-updates-and-memory",
+      "found": true,
+      "version": "1.0.0",
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "9c4827e8b89a338d19e7026d29bf936d3e8e363e3b0446ecc8de17162b7879e0",
+      "bytes": 21297,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\glance-appwidget-updates-and-memory"
+    },
+    "glance-canonical-layouts": {
+      "name": "glance-canonical-layouts",
+      "found": true,
+      "version": "1.0.0",
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "7a6db0d7d91774103c7892f8f8571647e64fa1bd825cc28d9e9bdc79b2ef2dba",
+      "bytes": 24521,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\glance-canonical-layouts"
+    },
+    "impeccable": {
+      "name": "impeccable",
+      "found": true,
+      "version": "4.8.0",
+      "source": "pbakaus/impeccable",
+      "license": "Apache-2.0",
+      "sha256": "d337f1c27d5fa050f7fd26b0eecb02f6315e30c980b5ecbce2e1594613ef29b1",
+      "bytes": 11779,
+      "scan": {
+        "status": "review",
+        "findings": [
+          "scripts present: command-metadata.json, data, engine-checksums.txt, impeccable, impeccable.cmd, live-browser-dom.js, live-browser-ignores.js, live-browser-session.js, live-browser.js, modern-screenshot.umd.js, VERSION"
+        ]
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\impeccable"
+    },
     "implement": {
       "name": "implement",
       "found": true,
@@ -3034,6 +3809,81 @@
       },
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\implement"
+    },
+    "improve-ui": {
+      "name": "improve-ui",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "013dee1a1a8e5ca6ad393dccb9e25e8568f28479021eeb6aff2a4e73ab932848",
+      "bytes": 7536,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\improve-ui"
+    },
+    "ink-app-builder": {
+      "name": "ink-app-builder",
+      "found": true,
+      "version": "1.0.0",
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "20469c8edf28b326e55812b300d96f40b0cc3fa1d39b40a36bed7fa441be2232",
+      "bytes": 15618,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\ink-app-builder"
+    },
+    "ink-custom-brush-builder": {
+      "name": "ink-custom-brush-builder",
+      "found": true,
+      "version": "1.0.0",
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "6a887c640257368ed535638bd64c9374a97b2c333e4de8249f2536d845cdae37",
+      "bytes": 7330,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\ink-custom-brush-builder"
+    },
+    "interface-design": {
+      "name": "interface-design",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/public-skill-pack",
+      "license": "unknown",
+      "sha256": "720b31a31276e899fbe3006a33cbfeaceb77a73ba4c27b80d29afd38c8b7b208",
+      "bytes": 29614,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\interface-design"
+    },
+    "jetpack-compose-performance": {
+      "name": "jetpack-compose-performance",
+      "found": true,
+      "version": "1.0.0",
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "a1680a1ae079faa47fc706bf034b88d4c4c4903dfa4187e98e0af8b056e1848b",
+      "bytes": 20957,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\jetpack-compose-performance"
     },
     "kpi-dashboard-design": {
       "name": "kpi-dashboard-design",
@@ -3050,110 +3900,110 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\kpi-dashboard-design"
     },
-    "loglens-android-dev": {
-      "name": "loglens-android-dev",
+    "leanback-to-compose-tv-migration": {
+      "name": "leanback-to-compose-tv-migration",
       "found": true,
       "version": "1.0.0",
-      "source": "dsh-superagent/self",
-      "license": "MIT",
-      "sha256": "a52ad72b57bfb513505d81756d7c5ff81565de8778650b932084813a0d5b8ff5",
-      "bytes": 3416,
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "4d044013bfe5ddd9f67aeecb99f7ec8f1339defc9215ed86366d9f723aa77f11",
+      "bytes": 34769,
       "scan": {
         "status": "clean",
         "findings": []
       },
       "requires": [],
-      "path": "D:\\dsh-superagent\\home\\skills\\loglens-android-dev"
+      "path": "D:\\dsh-superagent\\home\\skills\\leanback-to-compose-tv-migration"
     },
-    "loglens-build-verify": {
-      "name": "loglens-build-verify",
+    "migrate-xml-views-to-jetpack-compose": {
+      "name": "migrate-xml-views-to-jetpack-compose",
       "found": true,
       "version": "1.0.0",
-      "source": "dsh-superagent/self",
-      "license": "MIT",
-      "sha256": "4291b7637da2f02eb5a5b9f8ad8c635b7a6b82b18383b9f108068a4de7e49438",
-      "bytes": 3121,
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "79d7bdcbf88f1a0e88bce08f7d016d24648a609059cd7f2c9adaa0abbfb16f18",
+      "bytes": 5434,
       "scan": {
         "status": "clean",
         "findings": []
       },
       "requires": [],
-      "path": "D:\\dsh-superagent\\home\\skills\\loglens-build-verify"
+      "path": "D:\\dsh-superagent\\home\\skills\\migrate-xml-views-to-jetpack-compose"
     },
-    "loglens-code-review": {
-      "name": "loglens-code-review",
+    "mobile-ux-optimizer": {
+      "name": "mobile-ux-optimizer",
       "found": true,
       "version": "1.0.0",
-      "source": "dsh-superagent/self",
-      "license": "MIT",
-      "sha256": "e18965f209e7fc86b7e17de44eeebc57d821089611a097d0d03c4307394f0444",
-      "bytes": 2475,
+      "source": "local/public-skill-pack",
+      "license": "unknown",
+      "sha256": "cf6c969c7990476ef1b537905ba2a832ade2340d87a270355fc087abb6df5556",
+      "bytes": 10927,
       "scan": {
         "status": "clean",
         "findings": []
       },
       "requires": [],
-      "path": "D:\\dsh-superagent\\home\\skills\\loglens-code-review"
+      "path": "D:\\dsh-superagent\\home\\skills\\mobile-ux-optimizer"
     },
-    "loglens-delivery-lead": {
-      "name": "loglens-delivery-lead",
+    "module-regression": {
+      "name": "module-regression",
       "found": true,
-      "version": "1.0.0",
-      "source": "dsh-superagent/self",
+      "version": "1.2.0",
+      "source": "affaan-m/everything-claude-code (ECC), adapted",
       "license": "MIT",
-      "sha256": "13ce57ac0a198de93a3d7049a935fbe0965ccbcadad80d1800d66309bdc9b179",
-      "bytes": 6202,
+      "sha256": "48bccde4fd5b6426c54f9223ef01619c82b54469d514f70ade0e1151f735d8f6",
+      "bytes": 10387,
       "scan": {
         "status": "clean",
         "findings": []
       },
       "requires": [],
-      "path": "D:\\dsh-superagent\\home\\skills\\loglens-delivery-lead"
+      "path": "D:\\dsh-superagent\\home\\skills\\module-regression"
     },
-    "loglens-release": {
-      "name": "loglens-release",
+    "motion-design": {
+      "name": "motion-design",
       "found": true,
       "version": "1.0.0",
-      "source": "dsh-superagent/self",
-      "license": "MIT",
-      "sha256": "a5b9102624c617f77dd3dc8fea8480d7880feff58ca5ef58adb19455e97fc2e5",
-      "bytes": 3216,
+      "source": "local/public-skill-pack",
+      "license": "unknown",
+      "sha256": "8729ecbc7e5736c1295baaa8ba0384bb4b1aac9cf91b83fcdc64d9548a57bb19",
+      "bytes": 12580,
       "scan": {
         "status": "clean",
         "findings": []
       },
       "requires": [],
-      "path": "D:\\dsh-superagent\\home\\skills\\loglens-release"
+      "path": "D:\\dsh-superagent\\home\\skills\\motion-design"
     },
-    "loglens-tech-lead": {
-      "name": "loglens-tech-lead",
+    "navigation-3": {
+      "name": "navigation-3",
       "found": true,
       "version": "1.0.0",
-      "source": "dsh-superagent/self",
-      "license": "MIT",
-      "sha256": "34f0a6c68772d25959de5917ee2fc93bc002a5055e05f6ea95c7158496c629bb",
-      "bytes": 2831,
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "e2bc8ec434bc104f71ef753ca21665678b00db8f14ef3fd36847ab85b313b4af",
+      "bytes": 6686,
       "scan": {
         "status": "clean",
         "findings": []
       },
       "requires": [],
-      "path": "D:\\dsh-superagent\\home\\skills\\loglens-tech-lead"
+      "path": "D:\\dsh-superagent\\home\\skills\\navigation-3"
     },
-    "loglens-ux": {
-      "name": "loglens-ux",
+    "navigation-event": {
+      "name": "navigation-event",
       "found": true,
       "version": "1.0.0",
-      "source": "dsh-superagent/self",
-      "license": "MIT",
-      "sha256": "2fae7609cedbd4d433426e55a8a00de1f8d469aadda11f702c185772914d7693",
-      "bytes": 2199,
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "4e9acfb0190cdee56dafb063868965992fdba2ad1694a7fc2524b9046a199609",
+      "bytes": 13103,
       "scan": {
         "status": "clean",
         "findings": []
       },
       "requires": [],
-      "path": "D:\\dsh-superagent\\home\\skills\\loglens-ux"
+      "path": "D:\\dsh-superagent\\home\\skills\\navigation-event"
     },
     "nodejs-backend": {
       "name": "nodejs-backend",
@@ -3185,6 +4035,21 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\nodejs-backend-patterns"
     },
+    "orch-fix-defect": {
+      "name": "orch-fix-defect",
+      "found": true,
+      "version": "1.2.0",
+      "source": "affaan-m/everything-claude-code (ECC), adapted",
+      "license": "MIT",
+      "sha256": "82b1eb85f9c55bda5c55a2af7892b66330e269234848608d3056848e845eb97c",
+      "bytes": 4908,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\orch-fix-defect"
+    },
     "performance-optimization": {
       "name": "performance-optimization",
       "found": true,
@@ -3199,6 +4064,21 @@
       },
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\performance-optimization"
+    },
+    "playwright-cli": {
+      "name": "playwright-cli",
+      "found": true,
+      "version": "1.0.0",
+      "source": "microsoft/playwright-cli",
+      "license": "Apache-2.0",
+      "sha256": "7d444ad7eb6bf27e3b4c9b7b062e13cb2c2978b6c41e620a04830c77392c156d",
+      "bytes": 16619,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\playwright-cli"
     },
     "postgres": {
       "name": "postgres",
@@ -3260,6 +4140,81 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\react-best-practices"
     },
+    "react-patterns": {
+      "name": "react-patterns",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "51da7dcbad8d590da7f25cb02d9fb553edf9f4bcbf64e00dd982d0f512add31f",
+      "bytes": 9271,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\react-patterns"
+    },
+    "react-view-transitions": {
+      "name": "react-view-transitions",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "794d4f42542d5fe21a218a83fb364e03ddd960fc3fca19c7c5e4111817ab140c",
+      "bytes": 14389,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\react-view-transitions"
+    },
+    "receiving-code-review": {
+      "name": "receiving-code-review",
+      "found": true,
+      "version": "1.2.0",
+      "source": "obra/superpowers, adapted",
+      "license": "MIT",
+      "sha256": "cda42827bbb953437863bcc6286f9564977ae4aef12707aa5c91a4213da375be",
+      "bytes": 7899,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\receiving-code-review"
+    },
+    "redesign-existing-projects": {
+      "name": "redesign-existing-projects",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/public-skill-pack",
+      "license": "unknown",
+      "sha256": "98ad3e5b051bfb71b2795f7e8a6aa0d32b51ee095606c098a4b2822ac07926c9",
+      "bytes": 15060,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\redesign-existing-projects"
+    },
+    "redesign-skill": {
+      "name": "redesign-skill",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "fe25cd062513bf2e7773ae75bc1825e8a0cc0ee054bc2227e783dba8ba0f46f4",
+      "bytes": 13621,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\redesign-skill"
+    },
     "release-notes": {
       "name": "release-notes",
       "found": true,
@@ -3290,6 +4245,21 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\repomix-explorer"
     },
+    "requesting-code-review": {
+      "name": "requesting-code-review",
+      "found": true,
+      "version": "1.2.0",
+      "source": "obra/superpowers, adapted",
+      "license": "MIT",
+      "sha256": "de97232f128090968a24fcd221b81239f497beccae30c02ad72b96b309e2f726",
+      "bytes": 4959,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\requesting-code-review"
+    },
     "research": {
       "name": "research",
       "found": true,
@@ -3308,11 +4278,11 @@
     "role-assurance-evidence": {
       "name": "role-assurance-evidence",
       "found": true,
-      "version": "1.2.0",
+      "version": "1.4.0",
       "source": "dsh-superagent/self",
       "license": "MIT",
-      "sha256": "1aadcbc20183d7ce4d700739b997e5e8dff07c62fce6594424825e324ec26353",
-      "bytes": 8012,
+      "sha256": "e17aa809f55dd4824a88684aac5ff7c42e43b574cf8d5650392e35d81da8e82f",
+      "bytes": 9289,
       "scan": {
         "status": "clean",
         "findings": []
@@ -3323,11 +4293,11 @@
     "role-engineering-evidence": {
       "name": "role-engineering-evidence",
       "found": true,
-      "version": "1.2.0",
+      "version": "1.3.0",
       "source": "dsh-superagent/self",
       "license": "MIT",
-      "sha256": "ccf56d3ce5d8cc4f3ed5e2b69d17425bcfd8eed8e6c9ee20c99c5df03460594d",
-      "bytes": 11097,
+      "sha256": "c148a3842511948b43dbed06291e5c61238bc425d04463fe670391d87095c18a",
+      "bytes": 11828,
       "scan": {
         "status": "clean",
         "findings": []
@@ -3371,8 +4341,8 @@
       "version": "1.0.0",
       "source": "dsh-superagent/self",
       "license": "MIT",
-      "sha256": "2619158e47287ab83a7ffe5ff76282b4275dc20f0a768fabfb3474975a2032ef",
-      "bytes": 4440,
+      "sha256": "eaa724b30c68e65e9ef317b8773fc08c9e56f8ccd4f9b64c565fcba6ee56c072",
+      "bytes": 4724,
       "scan": {
         "status": "clean",
         "findings": []
@@ -3394,6 +4364,36 @@
       },
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\security-review"
+    },
+    "shadcn": {
+      "name": "shadcn",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "28fc2480a4c73cbd554d394f374c9b37f8d503fae09f2bcd367b5f43d8e51619",
+      "bytes": 17719,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\shadcn"
+    },
+    "shadcn-ui": {
+      "name": "shadcn-ui",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "010d7c748dffabfc69fc5168f90b72335410e827299b2eb4f76ed9bc6d2ee448",
+      "bytes": 5603,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\shadcn-ui"
     },
     "sprint-plan": {
       "name": "sprint-plan",
@@ -3440,6 +4440,21 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\systematic-debugging"
     },
+    "tailwind-theme-builder": {
+      "name": "tailwind-theme-builder",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "7bcb5a8774b030c8d56ef6083eaf9ef75ea86e3d1f2585ca1221465a2ae00737",
+      "bytes": 13261,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\tailwind-theme-builder"
+    },
     "tdd": {
       "name": "tdd",
       "found": true,
@@ -3455,20 +4470,110 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\tdd"
     },
-    "test-driven-development": {
-      "name": "test-driven-development",
+    "test-exploratory": {
+      "name": "test-exploratory",
       "found": true,
       "version": "1.0.0",
-      "source": "obra/superpowers",
+      "source": "kensaurus/skills",
       "license": "MIT",
-      "sha256": "f496b60d1a395e766c59c194fa24ae18b263dcff905a87eabba187eb300be794",
-      "bytes": 9596,
+      "sha256": "7ed307b5486ed7b7deb8768d671298ade11f4d3b96b3e52c70e9c22372f15ef3",
+      "bytes": 8472,
       "scan": {
         "status": "clean",
         "findings": []
       },
       "requires": [],
-      "path": "D:\\dsh-superagent\\home\\skills\\test-driven-development"
+      "path": "D:\\dsh-superagent\\home\\skills\\test-exploratory"
+    },
+    "test-qa": {
+      "name": "test-qa",
+      "found": true,
+      "version": "1.0.0",
+      "source": "kensaurus/skills",
+      "license": "MIT",
+      "sha256": "4195343dd0990901fdc3a20c33c70b786b6fcc04447e6f5c79c215c0aea7414c",
+      "bytes": 13346,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\test-qa"
+    },
+    "test-visual-regression": {
+      "name": "test-visual-regression",
+      "found": true,
+      "version": "1.0.0",
+      "source": "kensaurus/skills",
+      "license": "MIT",
+      "sha256": "57ad61f92cd7635a87f01cf34138388edfc805fb4da919f8d0be04acd633b814",
+      "bytes": 4952,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\test-visual-regression"
+    },
+    "theme-factory": {
+      "name": "theme-factory",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "6534fda9a421d161d42d0e3f73dd4caf896e9f288bcbb9c822bffc65508526d5",
+      "bytes": 2950,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\theme-factory"
+    },
+    "ui-craft": {
+      "name": "ui-craft",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/public-skill-pack",
+      "license": "unknown",
+      "sha256": "581bce5c1772929be91ac618a91dc0452a8bd03ddbb33110cb4ec9b68203d933",
+      "bytes": 38442,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\ui-craft"
+    },
+    "ui-craft-dense-dashboard": {
+      "name": "ui-craft-dense-dashboard",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/public-skill-pack",
+      "license": "unknown",
+      "sha256": "55e9131a3aa2dab4ef8fcb415ccf3f32ad0e14b002d05b74e49940ecda8c19bf",
+      "bytes": 5634,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\ui-craft-dense-dashboard"
+    },
+    "ui-e2e-playwright": {
+      "name": "ui-e2e-playwright",
+      "found": true,
+      "version": "1.1.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "0b5bb844a65abaa30d3b962caef8d493f4b848c18663be14664f1bffb4246a4f",
+      "bytes": 4834,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\ui-e2e-playwright"
     },
     "ui-styling": {
       "name": "ui-styling",
@@ -3486,6 +4591,21 @@
       },
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\ui-styling"
+    },
+    "ui-ux-designer": {
+      "name": "ui-ux-designer",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/public-skill-pack",
+      "license": "unknown",
+      "sha256": "75bbc801b9ace99dd153f054fab7657133358f6182c176e930c7287ffe847885",
+      "bytes": 39887,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\ui-ux-designer"
     },
     "ui-ux-pro-max": {
       "name": "ui-ux-pro-max",
@@ -3517,6 +4637,21 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\user-stories"
     },
+    "vercel-composition-patterns": {
+      "name": "vercel-composition-patterns",
+      "found": true,
+      "version": "1.0.0",
+      "source": "vercel-labs/agent-skills",
+      "license": "MIT",
+      "sha256": "fb8f849b4d46c0c4d364ae6fb398a5cb693b54f9a4c31765a1ec0689c7cb93d5",
+      "bytes": 2975,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\vercel-composition-patterns"
+    },
     "vercel-optimize": {
       "name": "vercel-optimize",
       "found": true,
@@ -3534,6 +4669,21 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\vercel-optimize"
     },
+    "vercel-react-best-practices": {
+      "name": "vercel-react-best-practices",
+      "found": true,
+      "version": "1.0.0",
+      "source": "vercel-labs/agent-skills",
+      "license": "MIT",
+      "sha256": "3286ace648b4d740317b9c1cb7fbd38600eaacc62a8b57ea5e06fd2992b5582e",
+      "bytes": 7400,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\vercel-react-best-practices"
+    },
     "verification-before-completion": {
       "name": "verification-before-completion",
       "found": true,
@@ -3549,6 +4699,68 @@
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\verification-before-completion"
     },
+    "verification-loop": {
+      "name": "verification-loop",
+      "found": true,
+      "version": "1.2.0",
+      "source": "affaan-m/everything-claude-code (ECC), adapted",
+      "license": "MIT",
+      "sha256": "8b7afa3101e7b64ed61ade7cb6dc8295bc21fa4a8c6799a3487d09018ab08cef",
+      "bytes": 4371,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\verification-loop"
+    },
+    "wear-compose-m3": {
+      "name": "wear-compose-m3",
+      "found": true,
+      "version": "1.0.0",
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "b7fc08c25e777f393690fd37e613ee2a9d0c44897ebc048ebb48e4d76ea6bea2",
+      "bytes": 39165,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\wear-compose-m3"
+    },
+    "wear-widgets": {
+      "name": "wear-widgets",
+      "found": true,
+      "version": "1.0.0",
+      "source": "android/skills",
+      "license": "Apache-2.0",
+      "sha256": "55141fcb1c516f08a392355d71bbb67fe4db2ea4ec5af9bfa984256b92e32b0a",
+      "bytes": 12839,
+      "scan": {
+        "status": "clean",
+        "findings": []
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\wear-widgets"
+    },
+    "web-artifacts-builder": {
+      "name": "web-artifacts-builder",
+      "found": true,
+      "version": "1.0.0",
+      "source": "local/unverified",
+      "license": "unknown",
+      "sha256": "69259c2054d18e0825d602d8840fdb4405b8ad7cd89da8ff72adf0cacb684e89",
+      "bytes": 2930,
+      "scan": {
+        "status": "review",
+        "findings": [
+          "scripts present: bundle-artifact.sh, init-artifact.sh, shadcn-components.tar.gz"
+        ]
+      },
+      "requires": [],
+      "path": "D:\\dsh-superagent\\home\\skills\\web-artifacts-builder"
+    },
     "web-design-guidelines": {
       "name": "web-design-guidelines",
       "found": true,
@@ -3563,23 +4775,6 @@
       },
       "requires": [],
       "path": "D:\\dsh-superagent\\home\\skills\\web-design-guidelines"
-    },
-    "webapp-testing": {
-      "name": "webapp-testing",
-      "found": true,
-      "version": "1.0.0",
-      "source": "anthropics/skills",
-      "license": "Apache-2.0",
-      "sha256": "f80f6db8dcee4abd546090f0e0edfd2c4beb0c6520863814e00d7c4b10abfff0",
-      "bytes": 3783,
-      "scan": {
-        "status": "review",
-        "findings": [
-          "scripts present: with_server.py"
-        ]
-      },
-      "requires": [],
-      "path": "D:\\dsh-superagent\\home\\skills\\webapp-testing"
     },
     "writing-plans": {
       "name": "writing-plans",

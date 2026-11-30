@@ -7,7 +7,7 @@ describe('forbiddenCommand', () => {
     for (const command of [
       'git push',
       'git push origin agent/branch',
-      'git -C D:/repos/loglens push',
+      'git -C D:/repos/sample push',
       'git -c http.proxy=http://127.0.0.1:7897 push origin main',
       '"./git" push --force',
       'C:\\Program Files\\Git\\cmd\\git.exe push',

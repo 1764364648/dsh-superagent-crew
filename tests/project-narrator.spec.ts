@@ -33,9 +33,11 @@ describe('ProjectNarrator', () => {
     })
     await narrator.tick()
     expect(sent).toHaveLength(1)
-    expect(sent[0]).toContain('项目经理已立项「崩溃日志导出开关」')
+    expect(sent[0]).toContain('项目经理已进场，接手「崩溃日志导出开关」并完成点将')
     expect(sent[0]).toContain('2 个岗位、2 道工序')
-    expect(sent[0]).toContain('当前：第 1/2 步「修复导出开关」（实现工程师），work（实现） · 技能 flow-execute')
+    expect(sent[0]).toContain('点名进场：')
+    expect(sent[0]).toContain('下一棒：第 1/2 棒「修复导出开关」（实现工程师），work（实现） · 技能 flow-execute')
+    expect(sent[0]).toContain('严格串行接力')
     expect(cursor).toBe(0)
     await narrator.tick()
     expect(sent).toHaveLength(1)
@@ -43,20 +45,24 @@ describe('ProjectNarrator', () => {
 
   it('posts a start line and a finish line that names the next workflow', async () => {
     const events: Project['events'] = []
+    const model = project(events)
     const sent: string[] = []
     let cursor: number | undefined
     const narrator = new ProjectNarrator({
-      enabled: () => true, projects: () => [project(events)], cursor: () => cursor,
+      enabled: () => true, projects: () => [model], cursor: () => cursor,
       saveCursor: (_id, value) => { cursor = value }, send: async (_id, _seq, text) => { sent.push(text) }, log: () => {},
     })
     await narrator.tick()
+    model.status = 'active'
+    model.workItems[0]!.status = 'active'
     events.push({ at: '2026-11-30T00:01:00Z', actor: 'Admin', action: 'start-item', detail: '修复导出开关 → 实现工程师' })
     await narrator.tick()
-    expect(sent[1]).toContain('▶ 工作流 1/2「修复导出开关」进场：实现工程师 · work（实现） · 技能 flow-execute')
+    expect(sent[1]).toContain('▶ 第 1/2 棒「修复导出开关」交棒：实现工程师（实现工程师）接手 · work（实现） · 技能 flow-execute')
+    model.workItems[0]!.status = 'done'
     events.push({ at: '2026-11-30T00:02:00Z', actor: 'Admin', action: 'finish-item', detail: '修复导出开关：已完成，测试通过' })
     await narrator.tick()
-    expect(sent[2]).toContain('✅ 工作流 1/2「修复导出开关」完成：已完成，测试通过')
-    expect(sent[2]).toContain('下一棒：工作流 2/2「代码审查」（代码审查员）')
+    expect(sent[2]).toContain('✅ 第 1/2 棒「修复导出开关」完成：已完成，测试通过')
+    expect(sent[2]).toContain('🔁 下一棒交给：第 2/2 棒「代码审查」（代码审查员）')
     expect(cursor).toBe(2)
     await narrator.tick()
     expect(sent).toHaveLength(3)

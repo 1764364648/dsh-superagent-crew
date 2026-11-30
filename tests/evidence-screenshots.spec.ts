@@ -513,7 +513,7 @@ it('lets an Android-only UI ticket report ready without a diff when no device wa
 })
 
 it('asks no interface screenshot of an Android app nobody declared a device for, but still asks it of desktop work', () => {
-  const android = [{ path: 'app/src/main/java/com/loglens/ui/SettingsScreen.kt' }]
+  const android = [{ path: 'app/src/main/java/com/sample/ui/SettingsScreen.kt' }]
   const desktop = [{ path: 'src/client/settings.tsx' }]
   expect(androidWork(android, '安卓设置页图标换位置')).toBe(true)
   expect(screenshotRequirement({ title: '安卓设置页图标换位置', execution: undefined }, android)).toBeUndefined()

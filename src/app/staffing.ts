@@ -1,18 +1,19 @@
 /**
  * Model-led staffing proposal.
  *
- * The project manager is the only place where a model chooses people. It may choose only registered roles, must include
- * the core workflow seats for the project type, and its answer is validated before a project is created. If the model
- * cannot produce a valid roster, the deterministic rule roster is used and the fallback is recorded, so a model outage
- * never blocks intake and never turns into a silently different team.
+ * The project manager model is the only staffing authority: it decides how many seats this project needs and which
+ * named digital employee fills each seat. The server does not impose a type baseline, a core-seat list, a head-count
+ * cap, a UI keyword rule or a deterministic fallback roster. It only checks facts that would make the answer unusable:
+ * real role ids, real enabled employee ids, no duplicate seat or person, at least one person, and every person the
+ * requirement explicitly pinned. If the model cannot answer, project creation fails instead of inventing a team.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-llm'
 import type { RoleModel } from '../policy.ts'
 import type { Store } from './store.ts'
-import { bestRoleFor, checkedStaffingRoles, classifyRequirement, classifyRisk, requiredRolesFor, ROLE_BY_TYPE,
-  ROLE_LIBRARY, ruleStaffedRoles, type ProjectRisk, type ProjectRoleId, type ProjectStaffing, type ProjectType } from './projects.ts'
-import { listWakers } from './wakers.ts'
+import { checkedStaffingRoles, classifyRequirement, classifyRisk,
+  ROLE_LIBRARY, type ProjectRisk, type ProjectRoleId, type ProjectStaffing, type ProjectType } from './projects.ts'
+import { listWakers, type Waker } from './wakers.ts'
 
 export interface StaffingInput {
   requirement: string
@@ -26,13 +27,14 @@ const TYPE_NAMES: Record<ProjectType, string> = {
   feature: '功能开发', bugfix: '缺陷修复', architecture: '架构改造', ui: '界面改造', release: '发布', security: '安全加固',
 }
 
-interface ProposalRole {
-  id: ProjectRoleId
+interface ProposalAssignment {
+  role: ProjectRoleId
+  wakerId: string
   reason: string
 }
 
 interface Proposal {
-  roles: ProposalRole[]
+  team: ProposalAssignment[]
   rationale: string
 }
 
@@ -41,6 +43,11 @@ const roleCatalog = (): string => (Object.keys(ROLE_LIBRARY) as ProjectRoleId[])
     const role = ROLE_LIBRARY[id]
     return `- ${id}｜${role.name}：${role.charter}`
   }).join('\n')
+
+const employeeCatalog = (roster: Waker[]): string => roster
+  .map(waker => `- ${waker.id}｜${waker.name}｜岗位：${waker.role}｜简介：${waker.brief || '无'}`
+    + `｜技能：${waker.skills.slice(0, 8).join('、') || '无'}`)
+  .join('\n')
 
 const preferredModels = (store: Store): RoleModel[] => {
   const settings = store.settings() as unknown as { executor?: RoleModel; eval?: RoleModel }
@@ -73,13 +80,22 @@ const resolveModel = async (ctx: Context, preferred?: RoleModel): Promise<Resolv
   return { provider, model, label: `${provider}/${model}` }
 }
 
+export const STAFFING_SYSTEM_PROMPT = [
+  '你是这个项目的项目经理（项目负责人），也是唯一决定项目派谁上场的人。你自己判断这个项目需要几个岗位、具体点哪几个数字员工，不套用任何固定编组、固定人数或关键词规则。',
+  '你负责回答“这个项目要哪几个岗位、每个岗位由谁做、为什么”，不写代码、不替岗位做方案、不替产品定需求、不替技术定架构。',
+  '编组方法：先把需求还原成这次真正要交付的结果，再列出必须发生的工作（例如澄清范围、设计、实现、验证、审查、发布、运营）；判断每块工作是全程持续、阶段出现，还是可以合并到别的岗位；再看工作量、并行分支、依赖关系、风险高低和验收强度。最后由这些事实推导人数，而不是先套一个团队规模。',
+  '人数判断：项目范围越大、交付物越多、可并行的独立工作越多、风险或验收要求越高，通常需要越多岗位；范围小、工作强依赖、一个人能连续完成时，就少点人甚至只点一个人。没有默认团队规模，没有必须包含的岗位，没有按项目类型规定的核心工序，也没有人数上限。不要为了看起来完整而凑岗位，也不要因为项目小就默认少点人。',
+  '点名原则：每个岗位只能点一个人；同一个人不能同时占两个岗位；只能点员工名单里已启用的人；只能使用岗位库里的岗位 id；用户点名必须上场的人不能漏掉。这些是让点名结果能落地的基本完整性，不是固定编组。',
+  '职责怎么切由你判断：你可以把实现、验证、审查合并进少数岗位，也可以拆成多个独立岗位；如果拆出独立审查或 QA，就让不同的人来做。高风险项目是否需要独立安全岗、是否需要独立发布岗，也由你根据风险判断。',
+  '需求没有写清的地方按最小范围假设，并在 rationale 标注；不要编造人数、工期、预算、员工或岗位。只输出 JSON，不要 Markdown 代码块。',
+].join('\n')
+
 const askModel = async (ctx: Context, resolved: ResolvedModel, prompt: string, maxTokens: number): Promise<string> => {
   let text = ''
   const chunks = ctx.llm.stream({
     provider: resolved.provider,
     model: resolved.model,
-    system: '你是软件公司的项目经理。你只负责这次项目要哪些岗位、为什么，不写代码，不替岗位做方案。'
-      + '你只能从给定的岗位库里选人，不能发明岗位，也不能把同一个岗位安排给两个人。只输出 JSON，不要 Markdown 代码块。',
+    system: STAFFING_SYSTEM_PROMPT,
     messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
     maxTokens,
     temperature: 0.1,
@@ -104,83 +120,92 @@ const extractJson = (text: string): unknown => {
 }
 
 const parseProposal = (text: string): Proposal => {
-  const raw = extractJson(text) as { roles?: unknown; rationale?: unknown }
-  if (!Array.isArray(raw.roles)) throw new Error('JSON 缺少 roles 数组')
-  const roles = raw.roles.map((entry, index): ProposalRole => {
-    if (typeof entry === 'string') return { id: entry.trim() as ProjectRoleId, reason: '' }
-    if (!entry || typeof entry !== 'object') throw new Error(`roles[${index}] 不是对象`)
-    const record = entry as { id?: unknown; reason?: unknown }
-    if (typeof record.id !== 'string') throw new Error(`roles[${index}] 缺少 id`)
-    return { id: record.id.trim() as ProjectRoleId, reason: typeof record.reason === 'string' ? record.reason.trim() : '' }
+  const raw = extractJson(text) as { team?: unknown; assignments?: unknown; rationale?: unknown }
+  const entries = Array.isArray(raw.team) ? raw.team : Array.isArray(raw.assignments) ? raw.assignments : undefined
+  if (!entries) throw new Error('JSON 缺少 team 数组（每个岗位必须包含 role 和 wakerId）')
+  const team = entries.map((entry, index): ProposalAssignment => {
+    if (!entry || typeof entry !== 'object') throw new Error(`team[${index}] 不是对象`)
+    const record = entry as { role?: unknown; wakerId?: unknown; reason?: unknown }
+    if (typeof record.role !== 'string' || !record.role.trim()) throw new Error(`team[${index}] 缺少 role`)
+    if (typeof record.wakerId !== 'string' || !record.wakerId.trim()) throw new Error(`team[${index}] 缺少 wakerId`)
+    return { role: record.role.trim() as ProjectRoleId, wakerId: record.wakerId.trim(),
+      reason: typeof record.reason === 'string' ? record.reason.trim() : '' }
   })
-  return { roles, rationale: typeof raw.rationale === 'string' ? raw.rationale.trim() : '' }
+  return { team, rationale: typeof raw.rationale === 'string' ? raw.rationale.trim() : '' }
 }
 
 const compactProposal = (proposal: Proposal): string => JSON.stringify({
-  roles: proposal.roles.map(role => role.id),
+  team: proposal.team.map(entry => ({ role: entry.role, wakerId: entry.wakerId })),
   rationale: proposal.rationale,
 })
 
-const promptFor = (input: StaffingInput, type: ProjectType, risk: ProjectRisk, pinnedText: string): string => {
-  const core = requiredRolesFor(type, risk)
-  return [
-    `需求：${input.title ? `${input.title}\n` : ''}${input.requirement}`,
-    '',
-    `项目类型：${TYPE_NAMES[type]}；风险：${risk === 'high' ? '高' : risk === 'medium' ? '中' : '低'}。`,
-    `这次必须有的核心工序：${core.map(id => `${id}（${ROLE_LIBRARY[id].name}）`).join('、')}。`,
-    `类型基础编组（可增可减，但核心工序不能少）：${ROLE_BY_TYPE[type].map(id => `${id}（${ROLE_LIBRARY[id].name}）`).join('、')}。`,
-    pinnedText || '用户没有指定必须上场的员工。',
-    '',
-    '可选岗位库（只能选这些 id）：',
-    roleCatalog(),
-    '',
-    '选岗规则：',
-    '1. 只选这次需求真的需要有人负责的岗位；不要为了齐全把 21 个岗位全选。',
-    '2. 需求里明确出现的前端、后端、移动端、数据、性能、文档、合规等信号，才加对应专家。',
-    '3. 高风险必须包含 security，且 security 不能由实现者兼任。',
-    '4. 用户指定的员工必须对应其岗位一起上场。',
-    '5. rationale 要引用需求里的具体词或约束，说明为什么这样编组；不需要给每个岗位单独写理由。',
-    '',
-    '只输出这个 JSON 结构：',
-    '{"roles":["pm","tech-lead","implementer","reviewer","qa","devops","release"],"rationale":"一句话说明这次为什么这样编组"}',
-  ].join('\n')
-}
+const promptFor = (input: StaffingInput, type: ProjectType, risk: ProjectRisk, roster: Waker[], pinned: Waker[]): string => [
+  `需求：${input.title ? `${input.title}\n` : ''}${input.requirement}`,
+  '',
+  `项目类型参考：${TYPE_NAMES[type]}；风险参考：${risk === 'high' ? '高' : risk === 'medium' ? '中' : '低'}。这两个只是背景，不限制你选哪些岗位、选几个人。`,
+  '现在由你决定：这个项目要开几个岗位，每个岗位具体点哪一个已启用的数字员工。没有默认人数，也没有必须包含的岗位。',
+  pinned.length
+    ? `用户点名必须上场：${pinned.map(waker => `${waker.id}（${waker.name}）`).join('、')}。请把他们放进团队，并为他们各选一个合适岗位。`
+    : '用户没有指定必须上场的员工。',
+  '',
+  '可点名的员工名单（只能选这些 wakerId）：',
+  employeeCatalog(roster),
+  '',
+  '可选岗位库（只能选这些 role id）：',
+  roleCatalog(),
+  '',
+  '输出要求：',
+  '1. 你可以只点 1 个人，也可以点多个；人数完全由你决定。',
+  '2. 每个岗位点一个人；同一个人不能占两个岗位；不要重复岗位。',
+  '3. 用户点名的人必须出现在 team 里。',
+  '4. rationale 用一两句话说明你为什么这样定人数和分工。',
+  '',
+  '只输出这个 JSON 结构：',
+  '{"team":[{"role":"implementer","wakerId":"w-xxxx","reason":"这个人负责实现"}],"rationale":"一句话说明人数与分工依据"}',
+].join('\n')
 
-/** Rule roster with pinned seats, used when no model is available or the proposal cannot be repaired. */
-const fallbackRoster = (input: StaffingInput, type: ProjectType, risk: ProjectRisk, reason: string, pinned: ProjectRoleId[]): ProjectStaffing => {
-  const roles = ruleStaffedRoles(type, risk, `${input.title ?? ''} ${input.requirement}`)
-  for (const role of pinned) if (!roles.includes(role)) roles.push(role)
-  return { source: 'rules', rationale: reason, roles }
-}
-
-const pinnedRoles = (store: Store, ids: string[] | undefined): ProjectRoleId[] => {
-  if (!ids?.length) return []
-  const wakers = listWakers(store)
-  return [...new Set(ids.map(id => wakers.find(waker => waker.id === id))
-    .filter((waker): waker is NonNullable<typeof waker> => !!waker)
-    .map(waker => bestRoleFor(waker))
-    .filter((role): role is ProjectRoleId => !!role))]
+const checkedProposal = (proposal: Proposal, roster: Waker[], pinnedIds: string[]):
+  { roles: ProjectRoleId[]; assignments: { role: ProjectRoleId; wakerId: string }[] } => {
+  if (!proposal.team.length) throw new Error('team 为空：项目经理模型没有点名任何员工')
+  const roles = checkedStaffingRoles(proposal.team.map(entry => entry.role))
+  const assignedRoles = new Set<ProjectRoleId>()
+  const assignedIds = new Set<string>()
+  const assignments: { role: ProjectRoleId; wakerId: string }[] = []
+  for (const entry of proposal.team) {
+    if (assignedRoles.has(entry.role)) throw new Error(`同一岗位被点名两次：${entry.role}`)
+    const waker = roster.find(candidate => candidate.id === entry.wakerId)
+    if (!waker) throw new Error(`点名的数字员工不存在或未启用：${entry.wakerId}`)
+    if (assignedIds.has(waker.id)) throw new Error(`同一个数字员工被派进两个岗位：${waker.name}`)
+    assignedRoles.add(entry.role)
+    assignedIds.add(waker.id)
+    assignments.push({ role: entry.role, wakerId: waker.id })
+  }
+  for (const id of pinnedIds) {
+    if (!assignedIds.has(id)) throw new Error(`用户指定上场的员工没有被点名：${id}`)
+  }
+  return { roles, assignments }
 }
 
 /**
- * Ask the project manager model for a roster. Validation is server-side: unknown ids, duplicates and missing core
- * seats are rejected; one repair round is allowed, then the rule roster takes over with an explicit provenance.
+ * Ask the project manager model to name the seats and the employees. One repair round is allowed for a malformed or
+ * invalid answer. There is no rule roster fallback: if both answers fail, throw so project creation stops.
  */
 export const proposeStaffing = async (ctx: Context, store: Store, input: StaffingInput): Promise<ProjectStaffing> => {
   const text = `${input.title ?? ''} ${input.requirement}`
   const type = input.type ?? classifyRequirement(text).type
   const risk = input.risk ?? classifyRisk(text).risk
-  const pinned = pinnedRoles(store, input.pinnedWakerIds)
-  const prompt = promptFor(input, type, risk, pinned.length
-    ? `用户指定必须上场：${pinned.map(id => `${id}（${ROLE_LIBRARY[id].name}）`).join('、')}。`
-    : '')
-  const preferred = preferredModels(store)[0]
-  let resolved: ResolvedModel
-  try {
-    resolved = await resolveModel(ctx, preferred)
-  } catch (error) {
-    return fallbackRoster(input, type, risk, `模型不可用，回退规则名册：${error instanceof Error ? error.message : String(error)}`, pinned)
+  const all = listWakers(store)
+  const roster = all.filter(waker => waker.enabled)
+  if (!roster.length) throw new Error('没有已启用的数字员工，项目经理模型无人可点')
+  const pinned: Waker[] = []
+  for (const id of [...new Set(input.pinnedWakerIds ?? [])]) {
+    const waker = all.find(candidate => candidate.id === id)
+    if (!waker || !waker.enabled) throw new Error('指定的数字员工不存在或未启用')
+    pinned.push(waker)
   }
+  const prompt = promptFor(input, type, risk, roster, pinned)
+  const preferred = preferredModels(store)[0]
+  const resolved = await resolveModel(ctx, preferred)
 
   let proposal: Proposal | undefined
   let errorText = ''
@@ -188,27 +213,25 @@ export const proposeStaffing = async (ctx: Context, store: Store, input: Staffin
     try {
       const answer = await askModel(ctx, resolved, attempt === 0
         ? prompt
-        : `${prompt}\n\n上一次输出：\n${proposal ? compactProposal(proposal) : ''}\n校验错误：${errorText}\n请只输出修正后的 JSON，不要解释。`, 6000)
+        : `${prompt}\n\n上一次输出：\n${proposal ? compactProposal(proposal) : ''}\n校验错误：${errorText}\n请只输出修正后的 JSON，不要解释。`, 8000)
       proposal = parseProposal(answer)
-      checkedStaffingRoles(proposal.roles.map(role => role.id), type, risk)
-      const roles = proposal.roles.filter(role => ROLE_LIBRARY[role.id])
+      const checked = checkedProposal(proposal, roster, pinned.map(waker => waker.id))
       return {
         source: 'model',
         model: resolved.label,
-        rationale: proposal.rationale || `项目经理模型按需求选了 ${roles.length} 个岗位。`,
-        roles: roles.map(role => role.id),
+        rationale: proposal.rationale || `项目经理模型点名了 ${checked.roles.length} 个数字员工。`,
+        roles: checked.roles,
+        assignments: checked.assignments,
       }
     } catch (error) {
       errorText = error instanceof Error ? error.message : String(error)
-      // The first repair round only makes sense when we have a parsed shape to send back; otherwise re-ask with the
-      // original prompt and the validation error, which is the useful signal for a malformed answer.
+      // A malformed answer still gets a second chance, but no deterministic roster is invented on failure.
       if (!proposal && attempt === 0) proposal = undefined
     }
   }
-  return fallbackRoster(input, type, risk, `模型选岗未通过校验，回退规则名册（${resolved.label}）：${errorText}`, pinned)
+  throw new Error(`项目经理模型两次都没有给出可用的点名（${resolved.label}）：${errorText}`)
 }
 
 /** One-line human explanation for the intake screen. */
-export const staffingSummary = (staffing: ProjectStaffing): string => staffing.source === 'model'
-  ? `项目经理模型选岗：${staffing.roles.map(id => ROLE_LIBRARY[id].name).join('、')}`
-  : `规则兜底：${staffing.rationale ?? ''}`
+export const staffingSummary = (staffing: ProjectStaffing): string =>
+  `项目经理模型点名 ${staffing.roles.length} 个岗位：${staffing.roles.map(id => ROLE_LIBRARY[id].name).join('、')}`

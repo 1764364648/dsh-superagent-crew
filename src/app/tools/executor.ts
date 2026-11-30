@@ -44,13 +44,17 @@ export interface ExecutorToolsHost {
   readonly profileFor: (ticketId: string) => RoleProfile | undefined
   /** Copies real screenshots out of the worktree and records them as this ticket's approval evidence. */
   readonly evidence: Pick<ScreenshotHost, 'submit' | 'required'>
+  /** Validates and stores a reviewer's structured blind-review result where the project gate reads it. */
+  readonly review: { submit: (ticketId: string, input: unknown) => { saved: true; path: string; pass: 1 | 2; checklist: 'correctness' | 'spec' } }
+  /** Only a code-review ticket may submit a review result; other workers do not get the tool. */
+  readonly isReviewTicket: (ticketId: string) => boolean
   sendReplies(): Promise<void>
 }
 
 /** The tool names this deployment registers for an executor Session. The self-check compares a Waker's tool list
  *  against them, so a role that is granted memory or knowledge is not reported as calling an unknown tool. */
-export const EXECUTOR_TOOL_NAMES = ['orchestrator_verify', 'orchestrator_read', 'orchestrator_evidence', 'orchestrator_memory',
-  'orchestrator_knowledge', 'orchestrator_ack', 'orchestrator_thread_unrelated', 'orchestrator_thread_follow',
+export const EXECUTOR_TOOL_NAMES = ['orchestrator_verify', 'orchestrator_read', 'orchestrator_evidence', 'orchestrator_review_submit',
+  'orchestrator_memory', 'orchestrator_knowledge', 'orchestrator_ack', 'orchestrator_thread_unrelated', 'orchestrator_thread_follow',
   'orchestrator_trigger_handback', 'orchestrator_report'] as const
 
 export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
@@ -75,6 +79,20 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
       }).strict(),
       execute: async ({ screenshots }) => host.evidence.submit(ticketId, screenshots),
     }),
+    ...host.isReviewTicket(ticketId) ? [tool({
+      name: 'orchestrator_review_submit',
+      description: 'Submit this reviewer ticket\'s structured result. The host validates and stores it for the review gate; do not write a file. Submit once. A failed verdict sends the change back.',
+      schema: z.object({
+        verdict: z.enum(['passed', 'failed']),
+        summary: z.string().trim().min(1).max(1200),
+        checklist: z.enum(['correctness', 'spec']).optional(),
+        coverage: z.enum(['complete', 'partial']).optional(),
+        findings: z.array(z.object({ severity: z.enum(['critical', 'major', 'minor']), file: z.string().trim().min(1).max(300),
+          line: z.number().int().positive().optional(), issue: z.string().trim().min(1).max(600), evidence: z.string().trim().max(600).optional()
+        }).strict()).max(100).optional(),
+      }).strict(),
+      execute: async args => host.review.submit(ticketId, args),
+    })] : [],
     tool({
       name: 'orchestrator_memory',
       description: 'Read, write or inspect this role\'s layered memory: working (short-lived task state), episodic (ticket history), semantic (durable facts and only with a knowledge source). The host enforces scope permissions, TTL and source rules; a refused write must not be bypassed or restated as if saved.',
@@ -184,13 +202,14 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
         // A ticket that declared a test device owes a screenshot of the run; ready is refused until one is recorded.
         const missingShot = args.state === 'ready' ? await host.evidence.required(ticketId) : undefined
         if (missingShot) throw new Error(`Ready needs a screenshot first: ${missingShot}. Capture the real screen, submit it with orchestrator_evidence, then report ready again`)
-        const pull = args.pr_number != null ? await readPull(host.github, args.pr_number, signal) : undefined
+        const repository = current.execution?.repository || host.github.deployment.repository
+        const pull = args.pr_number != null ? await readPull(host.github, args.pr_number, signal, repository) : undefined
         // A ready report needs a receipt that still matches this request and repository; the check runs again at commit.
         const verified = args.state === 'ready' ? await host.verification?.ready(ticketId, signal) : undefined
         // Claim the PR, record the report, and queue the relay atomically so a rejected PR claim or invalid report leaves no partial state, and a recorded report always reaches the main Session.
         return host.store.atomic(() => {
           verified?.()
-          const refused = pull && claimPull(host.github, ticketId, pull)
+          const refused = pull && claimPull(host.github, ticketId, pull, repository)
           if (refused) throw new Error(refused)
           const report = { state: args.state, summary: args.summary, ...(args.human_action !== undefined ? { question: args.human_action } : {}),
             ...(args.question_for_trigger_id ? { askedBy: args.question_for_trigger_id } : {}),

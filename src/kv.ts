@@ -42,7 +42,7 @@ export const KV = {
   chat: { link: family<ChatLink, [ticket: string]>('chat-link:'), review: family<ChatReviewRecord, [ticket: string]>('chat-review:') },
   /** Executor profiles: digital employees (Wakers), groups of them, and the binding new tickets fall back to. */
   workers: { waker: family<unknown, [id: string]>('waker:'), group: family<unknown, [id: string]>('waker-group:'),
-    fallback: record<unknown>('waker-fallback') },
+    permission: family<unknown, [id: string]>('waker-permission:'), fallback: record<unknown>('waker-fallback') },
   /** Projects: the company-mode intake, staffing plan, task DAG and gates, kept apart from individual tickets. */
   projects: { project: family<Project, [id: string]>('project:'),
     /** How many of a project's event log entries the main-chat narrator has already posted. */
@@ -78,10 +78,14 @@ export const KV = {
    * counts reported CI changes so each produces a distinct Trigger ID).
    */
   github: { since: record<string>('github-since'), retries: record<Record<string, Retry>>('github-retry'),
-    cursor: family<string, [number: number]>('github-cursor:'),
-    stream: family<{ since: string; started: Record<string, string>; etag?: string }, [stream: string]>('github-stream:'),
-    branchCi: record<{ branch?: string; failures?: string[]; revision: number }>('github-branch-ci'),
-    ci: family<{ fingerprint: string; revision: number }, [number: number]>('github-ci:') },
+    repositories: record<{ at: string; names: string[] }>('github-repositories'),
+    cursor: family<string, [number: number, repository?: string]>('github-cursor:', (number, repository = '') => repository ? `${repository}#${number}` : String(number)),
+    stream: family<{ since: string; started: Record<string, string>; etag?: string }, [stream: string, repository?: string]>('github-stream:',
+      (stream, repository = '') => repository ? `${repository}#${stream}` : stream),
+    branchCi: family<{ branch?: string; failures?: string[]; revision: number }, [repository?: string]>('github-branch-ci',
+      (repository = '') => repository),
+    ci: family<{ fingerprint: string; revision: number }, [number: number, repository?: string]>('github-ci:',
+      (number, repository = '') => repository ? `${repository}#${number}` : String(number)) },
   /**
    * Feishu Source: known chats (`true` for direct messages); per-chat history cursor and active topics mapped from topic ID
    * to last-seen timestamp; and per-polled-thread seen message IDs and initialization flag.

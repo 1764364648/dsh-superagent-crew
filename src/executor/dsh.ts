@@ -258,16 +258,21 @@ export class DshExecutor implements Executor {
   }
   /** Populates a newly accepted ticket's `execution` attributes (worktree name, workspace directory, assignment text, and Waker). */
   prepare(ticket: Ticket, outcome: Extract<AssessmentOutcome, { kind: 'accept' }>): Ticket {
-    const execution = ticketExecution(ticket, outcome, this.host.store.settings(), this.host.machine.stateDir)
-    const request = `${ticket.title}\n${sourceTrigger(this.host, ticket)?.text ?? ''}`
+    const source = sourceTrigger(this.host, ticket)
+    const base = ticketExecution(ticket, outcome, this.host.store.settings(), this.host.machine.stateDir)
+    // A project that names a GitHub repository materializes it on the host and passes the local checkout here; the
+    // deployment-wide executor.repository remains the fallback for ordinary tickets and local-path projects.
+    const projectRepository = typeof source?.meta.projectRepository === 'string' ? source.meta.projectRepository.trim() : ''
+    const execution = projectRepository ? { ...base, repository: projectRepository } : base
+    const request = `${ticket.title}\n${source?.text ?? ''}`
     // A project assigns this ticket to a named digital employee; honour it instead of keyword routing, so the company
     // staffing plan is not silently replaced by whichever Waker happens to match the request text.
-    const staffing = sourceTrigger(this.host, ticket)?.meta.projectStaffing
+    const staffing = source?.meta.projectStaffing
     const forced = staffing && typeof staffing === 'object' && 'kind' in staffing && 'id' in staffing
       ? staffing as { kind: 'waker' | 'group'; id: string } : undefined
     const staffed = staffing && typeof staffing === 'object' && 'role' in staffing
       ? staffing as { itemId?: string; role?: string } : undefined
-    const projectItem = sourceTrigger(this.host, ticket)?.meta.projectItem
+    const projectItem = source?.meta.projectItem
     const profile = forced
       ? profileOf(this.host.store, forced.kind, forced.id)
       : chooseProfile(this.host.store, request)
@@ -290,7 +295,7 @@ export class DshExecutor implements Executor {
     const directory = ticket.execution?.directory ?? ''
     await mkdir(dirname(directory), { recursive: true })
     const settings = this.host.store.settings()
-    const repository = settings.executor.repository.trim()
+    const repository = (ticket.execution?.repository ?? settings.executor.repository).trim()
     // A configured repository turns each isolated ticket directory into its own git worktree; without it the old
     // directory-plus-prepare flow is unchanged.
     if (repository && settings.executor.workspace === 'isolated') {
@@ -767,7 +772,8 @@ export class DshExecutor implements Executor {
   private async recordWorktree(ticket: Ticket): Promise<void> {
     const directory = ticket.execution?.directory ?? ''
     const settings = this.host.store.settings()
-    if (!directory || !settings.executor.repository.trim() || settings.executor.workspace !== 'isolated') return
+    const repository = (ticket.execution?.repository ?? settings.executor.repository).trim()
+    if (!directory || !repository || settings.executor.workspace !== 'isolated') return
     const signal = AbortSignal.any([this.host.lifetime, AbortSignal.timeout(PREPARE_TIMEOUT_MS)])
     const run = async (args: string[]): Promise<string> =>
       runAsWorker(this.host.context.subprocess, ['git', '-C', directory, ...args], directory, signal)

@@ -1,3 +1,4 @@
+import { modelStaffing, planWithModel } from './fixtures/model-staffing.ts'
 /** The board is a mirror of the real gate: it must show every runtime check, including the project evidence, and neither
  *  a page refresh may open a hold nor a hold may be reported open while the merge action would refuse. */
 import { afterEach, expect, it } from 'vitest'
@@ -63,7 +64,7 @@ it('shows the runtime merge gate, project check included, and raises nothing on 
   expect(h.runtime.governance.approvals().filter(item => item.ticket === ticketId)).toHaveLength(1)
 
   // An enforced project with a red typecheck must turn the same project check red on the page, not just be a boolean.
-  const projectModel = planProject(h.runtime.store, { requirement: '修复发票税额边界并补类型检查', type: 'bugfix', risk: 'low' }, 'Admin')
+  const projectModel = planWithModel(h.runtime.store, { requirement: '修复发票税额边界并补类型检查', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(h.runtime.store, projectModel)
   const withVerification = updateProjectVerification(h.runtime.store, projectModel.id, { enforced: true, required: ['typecheck'] }, 'Admin')
   withVerification.workItems[0]!.ticketId = ticketId
@@ -77,14 +78,16 @@ it('shows the runtime merge gate, project check included, and raises nothing on 
   expect(redProject.detail).toContain('tsc')
   const runtimeAfterProject = h.runtime.mergeCheck(ticketId, { raise: false })
   expect(redProject.ok).toBe(runtimeAfterProject.checks.find(check => check.key === 'project')!.ok)
-  // Automatic project staffing creates seats, so it must leave a preflight snapshot like the staff-all-roles route.
+  // Projects are created only from the model's named team; preflight still keeps a restore point.
   const snapshots = h.runtime.governance.snapshots().length
-  h.runtime.createProject({ requirement: '新增审计导出功能', type: 'feature' }, 'Admin')
+  h.runtime.createProject({ requirement: '新增审计导出功能', type: 'feature',
+    staffing: modelStaffing(h.runtime.store) }, 'Admin')
   expect(h.runtime.governance.snapshots().length).toBe(snapshots + 1)
 })
 
 it('a failed project save leaves the preflight snapshot but no half-built seats or project', async () => {
   h = await startRuntime()
+  const staffing = modelStaffing(h.runtime.store)
   const beforeWakers = listWakers(h.runtime.store)
   const beforeProjects = listProjects(h.runtime.store).length
   const beforeSnapshots = h.runtime.governance.snapshots().length
@@ -94,7 +97,7 @@ it('a failed project save leaves the preflight snapshot but no half-built seats 
     return original(key, value)
   }
   try {
-    expect(() => h!.runtime.createProject({ requirement: '新增审计导出功能', type: 'feature' }, 'Admin'))
+    expect(() => h!.runtime.createProject({ requirement: '新增审计导出功能', type: 'feature', staffing }, 'Admin'))
       .toThrow('项目保存失败')
   } finally {
     ;(h.runtime.store as unknown as { set: typeof h.runtime.store.set }).set = original

@@ -12,7 +12,7 @@ artifact in the repository; an unchecked item has none.
 | Contribution guide | Done | `CONTRIBUTING.md` |
 | Code of conduct | Done | `CODE_OF_CONDUCT.md` |
 | Security policy and threat model | Done | `SECURITY.md` |
-| Changelog | Done | `CHANGELOG.md` (0.3.3) |
+| Changelog | Done | `CHANGELOG.md` (0.4.0) |
 | CI workflow | Added, **not run on a public remote** | `.github/workflows/ci.yml` |
 | Dependency update bot | Added, not active | `.github/dependabot.yml` |
 | SBOM | Generated locally; CI uploads it | `sbom.json` (not committed) |
@@ -21,7 +21,7 @@ artifact in the repository; an unchecked item has none.
 | Role live eval | Passed against a real model endpoint | `docs/role-live-baseline.md`; 84 calls (63 text + 21 tool trajectories), 21/21 roles, average 100 |
 | gitleaks history scan | **Not run** | CI only |
 | Git repository initialized | Done | `main`, root commit `6d06f52` |
-| Public remote configured | **No** | `git remote -v` empty |
+| Remote configured (private first) | Done | `origin` `github.com/1764364648/dsh-superagent`, private |
 | Tag / GitHub release | **No** | — |
 | npm publish | **Deliberately disabled** | `"private": true`; this is a DSH bundle, not a library |
 

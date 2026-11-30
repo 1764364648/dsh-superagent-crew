@@ -1,3 +1,4 @@
+import { planWithModel } from './fixtures/model-staffing.ts'
 /** 现场证据：门禁判不合格时拦死不批、把不合格项写清，并把任务打回待派发（返工）。 */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -33,7 +34,7 @@ const check = (kind: VerificationCheckKind, ok: boolean, command = `${kind} comm
   ({ kind, command, ok, output: ok ? 'ok' : 'FAIL', at: '2026-11-29T10:00:00Z' })
 
 it('齿轮钟：两道真缺陷被判不合格后，门禁拦死，返工把任务打回待派发', () => {
-  const project = planProject(store, { requirement: '单文件齿轮机械钟：14 轮、可见啮合、秒/分/时指针、1×–3600×',
+  const project = planWithModel(store, { requirement: '单文件齿轮机械钟：14 轮、可见啮合、秒/分/时指针、1×–3600×',
     risk: 'high', type: 'feature',
     verification: { enforced: true, reviewPasses: 2, required: ['typecheck', 'build', 'unit', 'sast', 'secret',
       'dependency', 'integration', 'mutation'], mutationThreshold: 60 } }, 'Admin')
@@ -77,7 +78,7 @@ it('齿轮钟：两道真缺陷被判不合格后，门禁拦死，返工把任�
 })
 
 it('质量不合格自动返工：缺陷建单、修复待验证、绿证关闭，红证打回，3 轮封顶升级', () => {
-  const project = planProject(store, { requirement: '给导出功能加权限校验并补安全回归', risk: 'high', type: 'feature',
+  const project = planWithModel(store, { requirement: '给导出功能加权限校验并补安全回归', risk: 'high', type: 'feature',
     verification: { enforced: true, reviewPasses: 1, required: ['typecheck', 'build', 'unit'], mutationThreshold: 60 } }, 'Admin')
   const implementer = project.workItems.find(item => item.role === 'implementer')!
   const qa = project.workItems.find(item => item.id === 'qa')!

@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-subprocess'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { access, constants } from 'node:fs/promises'
@@ -25,9 +25,11 @@ import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, executionRoot, ticketEnvironment, type Variable } from './execution-environment.ts'
 import { MAX_SCREENSHOT_BYTES, androidWork, describesUiWork, isScreenshotPath, screenshotImageOk, screenshotRequirement } from './evidence.ts'
 import { KNOWN_WORKER_TOOLS, governanceView, type DoctorCheck, type DoctorReport, type GovernanceView, type MergeCheck } from './views/governance.ts'
+import type { SkillCatalogView } from './views/skills.ts'
+import { installedSkills } from './installed-skills.ts'
 import { listGroups, listWakers, profileOf } from './wakers.ts'
 import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjectTicket, blockProjectItem, cancelProject, decideProjectGate as decideProjectGateModel, finishProjectItem, getProject,
-  listProjects, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, recordDefectPrevention, reopenProjectItem as reopenProjectItemModel, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember,
+  listProjects, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, recordDefectPrevention, reopenProjectItem as reopenProjectItemModel, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember, IMPLEMENT_ROLES,
   acceptProjectRisk, deferProjectDefect, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
   triageProjectReviewFinding, updateProjectVerification, type Project, type ProjectPlanInput, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
 import { proposeStaffing } from './staffing.ts'
@@ -36,7 +38,7 @@ import { KnowledgeIndex } from './knowledge.ts'
 import { roleProfileByName } from './projects.ts'
 import { buildReviewPacket, checkBlockers, CHECK_LABELS, classifyCheckKind, effectiveVerificationMode, ensureReviewDirectory, initVerification, parseMutationScore,
   projectMergeBlockers,
-  readReviewFile, recordReviewFailure, reviewFilePath, VERIFICATION_CHECK_KINDS, type ReviewChecklist, type ReviewInput, type ReviewTriage,
+  parseReviewInput, readReviewFile, recordReviewFailure, reviewFilePath, VERIFICATION_CHECK_KINDS, type ReviewChecklist, type ReviewInput, type ReviewTriage,
   type VerificationCheck, type VerificationCheckKind } from './verification.ts'
 import { collectReviewContext, worktreeReader } from './review-context.ts'
 import { postGitHubReviewComments } from './review-comments.ts'
@@ -377,6 +379,8 @@ export class Runtime extends Service implements SourceHost {
         verification,
         evidence: { submit: (ticketId, images, note) => this.submitScreenshots(ticketId, images, note),
           required: ticketId => this.requiredScreenshot(ticketId) },
+        review: { submit: (ticketId, input) => this.submitProjectReview(ticketId, input) },
+        isReviewTicket: ticketId => this.isReviewTicket(ticketId),
         requestPass: () => { passes.request() }, sendReplies: () => outbox.sent(),
         quietly: run => { this.quiet++; try { return run() } finally { this.quiet-- } } }
       this.ready = this.initialize()
@@ -407,6 +411,18 @@ export class Runtime extends Service implements SourceHost {
     return ticketEnvironment({ deployment, sources, settings: this.store.settings(), ticket, ...trigger ? { trigger } : {} })
   }
   checkSetup(): void { this.setup.check() }
+  /** List repositories the bound GitHub account can access, so a project can name one without the user copying its full name. */
+  async listGitHubRepositories(): Promise<{ nameWithOwner: string; private: boolean; defaultBranch: string }[]> {
+    const cli = this.deployment.github.cli
+    if (!cli) throw new Error('还没有绑定 GitHub 账号')
+    const output = await runAsWorker(this.ctx.subprocess,
+      [cli, 'repo', 'list', '--json', 'nameWithOwner,isPrivate,defaultBranchRef', '--limit', '300'],
+      this.machine.stateDir, this.lifetime)
+    const rows = JSON.parse(output) as { nameWithOwner?: string; isPrivate?: boolean; defaultBranchRef?: { name?: string } }[]
+    return rows.flatMap(row => row.nameWithOwner
+      ? [{ nameWithOwner: row.nameWithOwner, private: row.isPrivate === true, defaultBranch: row.defaultBranchRef?.name ?? '' }]
+      : [])
+  }
   receive(trigger: Trigger): ReceiveResult { return this.passes.receive(trigger) }
   idle(): Promise<void> { return this.passes.idle() }
   pump(): Promise<void> { return this.passes.pump() }
@@ -503,7 +519,7 @@ export class Runtime extends Service implements SourceHost {
    * which keeps the core byte-identical to upstream while the worker Session still reads it.
    */
   private async dispatchChatTask(sessionId: string, title: string, request: string, context?: string, name?: string, role?: string,
-    link = true, staffing?: { projectId: string; itemId: string; kind: 'waker' | 'group'; id: string; name: string; role: string },
+    link = true, staffing?: { projectId: string; itemId: string; kind: 'waker' | 'group'; id: string; name: string; role: string; repository?: string },
     testResources?: string[]): Promise<DispatchedTask> {
     const at = now()
     if (this.governance.killSwitch().active) throw new Error('全局刹车已启用：新工单不会派发。请在治理页解除后再派。')
@@ -536,7 +552,8 @@ export class Runtime extends Service implements SourceHost {
       meta: { session: sessionId, chatTicket: true, workerPreset: settings.worker.preset,
         ...(profile ? { role: profile.id, roleName: profile.name } : {}),
         ...(staffing ? { projectId: staffing.projectId, projectItem: staffing.itemId,
-          projectStaffing: { kind: staffing.kind, id: staffing.id, name: staffing.name, role: staffing.role, itemId: staffing.itemId } } : {}) } }
+          projectStaffing: { kind: staffing.kind, id: staffing.id, name: staffing.name, role: staffing.role, itemId: staffing.itemId },
+          ...(staffing.repository ? { projectRepository: staffing.repository } : {}) } : {}) } }
     const received = this.engine.receive(trigger)
     if (received !== 'stored') return { triggerId: id, result: received === 'duplicate' ? 'duplicate' : 'filtered' }
     const short = title.trim().slice(0, 120)
@@ -979,7 +996,11 @@ export class Runtime extends Service implements SourceHost {
   /** Plan a project from a real GitHub issue, preserving the issue title/body and its link as intake evidence. */
   async createProjectFromGitHubIssue(url: string, actor: string): Promise<Project> {
     const issue = await inspectGitHubIssue(url)
-    const project = this.createProject({ requirement: issue.body.trim() || issue.title, title: issue.title.slice(0, 120),
+    const requirement = issue.body.trim() || issue.title
+    // External intake has no human staffing step, so the project manager model must name the team before the project
+    // exists. A failed proposal stops intake instead of silently applying a rule roster.
+    const staffing = await this.proposeStaffing({ requirement, title: issue.title })
+    const project = this.createProject({ requirement, title: issue.title.slice(0, 120), staffing,
       intake: { source: 'github-issue', ref: `${issue.repository}#${issue.number}`, url: issue.url,
         snapshot: { title: issue.title, body: issue.body, fingerprint: issueFingerprint(issue.title, issue.body), checkedAt: now() } } }, actor)
     this.governance.audit({ kind: 'config', actor, action: 'project-issue-intake',
@@ -991,12 +1012,14 @@ export class Runtime extends Service implements SourceHost {
    * Intake normalized by an external adapter (Jira webhook, Linear AgentSession, or an internal relay).
    * The adapter is responsible for verifying its own webhook signature; this endpoint only records the payload.
    */
-  createProjectFromExternal(source: 'jira' | 'linear', payload: unknown, actor: string): Project {
+  async createProjectFromExternal(source: 'jira' | 'linear', payload: unknown, actor: string): Promise<Project> {
     const input = normalizeExternalIntake(source, payload)
     const title = input.title
     const description = input.description
     const ref = input.ref || `${source}-${Date.now().toString(36)}`
-    const project = this.createProject({ requirement: description.slice(0, 2000), title: title.slice(0, 120), repository: input.repository,
+    const requirement = description.slice(0, 2000)
+    const staffing = await this.proposeStaffing({ requirement, title })
+    const project = this.createProject({ requirement, title: title.slice(0, 120), repository: input.repository, staffing,
       intake: { source, ref, ...(input.url ? { url: input.url } : {}),
         snapshot: { title, body: description, fingerprint: issueFingerprint(title, description), checkedAt: now() } } }, actor)
     this.governance.audit({ kind: 'config', actor, action: 'project-external-intake',
@@ -1054,8 +1077,8 @@ export class Runtime extends Service implements SourceHost {
    * One program covering several repositories: each target becomes a normal single-repository project.
    * Sequential programs release one repository at a time; parallel programs start every target together.
    */
-  createProgram(input: { title: string; mode: 'sequential' | 'parallel'; targets: { repository: string; requirement: string; title?: string }[] },
-    actor: string): Project[] {
+  async createProgram(input: { title: string; mode: 'sequential' | 'parallel'; targets: { repository: string; requirement: string; title?: string }[] },
+    actor: string): Promise<Project[]> {
     const title = input.title.trim()
     if (!title) throw new Error('多仓项目名称不能为空')
     if (input.targets.length < 2 || input.targets.length > 12) throw new Error('多仓项目需要 2–12 个仓库目标')
@@ -1064,9 +1087,19 @@ export class Runtime extends Service implements SourceHost {
       throw new Error('每个仓库目标必须是唯一的本地绝对路径')
     }
     const id = key('program', String(Date.now()), Math.random().toString(36).slice(2, 6))
-    return input.targets.map((target, index) => this.createProject({
-      requirement: target.requirement, title: target.title ?? `${title} · ${target.repository.split(/[\\/]/).pop() || `仓库${index + 1}`}`,
-      repository: target.repository, program: { id, title, mode: input.mode, order: index + 1 },
+    // Ask the project manager model for each target's named team before creating any project. A failed proposal for
+    // one repository leaves no half-built program behind.
+    const planned: { requirement: string; title: string; repository: string; staffing: Project['staffing'] }[] = []
+    for (const [index, target] of input.targets.entries()) {
+      const requirement = target.requirement
+      const projectTitle = target.title ?? `${title} · ${target.repository.split(/[\\/]/).pop() || `仓库${index + 1}`}`
+      const staffing = await this.proposeStaffing({ requirement, title: projectTitle })
+      planned.push({ requirement, title: projectTitle, repository: target.repository, staffing })
+    }
+    return planned.map(entry => this.createProject({
+      requirement: entry.requirement, title: entry.title,
+      repository: entry.repository, program: { id, title, mode: input.mode, order: planned.indexOf(entry) + 1 },
+      ...(entry.staffing ? { staffing: entry.staffing } : {}),
     }, actor))
   }
 
@@ -1160,8 +1193,10 @@ export class Runtime extends Service implements SourceHost {
   }
 
   /**
-   * Accumulate a finished item into the project's integration branch and push it. The first implementer worktree becomes
-   * the integration branch; later review/QA commits are merged into it so one PR carries the whole project, not one phase.
+   * Accumulate a finished item into the project's integration branch and push it. The first source-changing worktree
+   * becomes the integration branch, not only the literal `implementer`: a UI project's implementation seat is
+   * `frontend`, and specialist frontend/backend/mobile work must not be left outside the project branch. Later
+   * review/QA commits are merged into it so one PR carries the whole project, not one phase.
    * A push/PR failure is recorded on the project and never turns a done task into a failed one.
    */
   private async publishProjectItem(project: Project, itemId: string, actor: string): Promise<void> {
@@ -1173,7 +1208,7 @@ export class Runtime extends Service implements SourceHost {
     if (project.integration?.mergedItems?.includes(item.id) && project.integration.pushedAt && project.pullRequest) return
     try {
       if (!project.integration) {
-        if (item.role !== 'implementer') return
+        if (!IMPLEMENT_ROLES.includes(item.role)) return
         const repositoryPath = project.repository.trim() || this.store.settings().executor.repository
         if (!repositoryPath) throw new Error('项目没有配置仓库，无法 push')
         const commit = await this.commitProjectWorktree(directory, `dsh project: ${project.title} / ${item.title}`)
@@ -1226,15 +1261,15 @@ export class Runtime extends Service implements SourceHost {
     }
   }
   /**
-   * Start one ready item, or fill the project's parallel slots with every ready item. A specific itemId only starts
-   * that item; an omitted itemId is the panel's "run what can run now" action.
+   * Start the one ready item that holds the baton. A specific itemId only starts that item; an omitted itemId is the
+   * panel's "run now" action and always picks exactly one successor, because the relay is strictly serial.
    */
   async startProject(id: string, itemId: string | undefined, actor: string): Promise<Project> {
     if (itemId) return this.startOneProjectItem(id, itemId, actor)
     const project = getProject(this.store, id)
     if (!project) throw new Error('项目不存在')
     const ready = nextReadyItems(project)
-    if (!ready.length) throw new Error('没有可启动的任务：前置任务未完成、并行名额已满，或项目在等待门禁判定')
+    if (!ready.length) throw new Error('没有可启动的任务：当前还有任务在跑、前置任务未完成，或项目在等待门禁判定')
     let last = project
     for (const item of ready) last = await this.startOneProjectItem(id, item.id, actor)
     return last
@@ -1246,12 +1281,23 @@ export class Runtime extends Service implements SourceHost {
    */
   private async prepareReviewPacket(project: Project, item: ProjectWorkItem, actor: string): Promise<{ packet: string; resultPath: string } | undefined> {
     if (item.role !== 'reviewer') return undefined
+    const resultPath = reviewFilePath(project.id, item.id)
+    ensureReviewDirectory(resultPath)
+    // A retry must not inherit the previous attempt's verdict: if this reviewer never submits, collection must fail
+    // closed instead of reading a stale review.json from the same project/item path. Clear it even when blind review
+    // is disabled, because collectProjectReview still runs for every reviewer ticket.
+    rmSync(resultPath, { force: true })
     const policy = project.verification?.policy
     if (!policy?.enforced || !policy.blindReview) return undefined
-    const dependency = item.dependsOn.map(id => project.workItems.find(candidate => candidate.id === id)).find(candidate => candidate?.role === 'implementer')
-      ?? project.workItems.find(candidate => candidate.role === 'implementer' && candidate.status === 'done')
+    const dependency = item.dependsOn.map(id => project.workItems.find(candidate => candidate.id === id))
+      .find(candidate => candidate && IMPLEMENT_ROLES.includes(candidate.role))
+      ?? project.workItems.filter(candidate => candidate.status === 'done' && IMPLEMENT_ROLES.includes(candidate.role)).at(-1)
+      // A release project has no implementation item; QA's worktree is the branch that carries the release change.
+      ?? item.dependsOn.map(id => project.workItems.find(candidate => candidate.id === id && candidate.ticketId)).find(Boolean)
     const ticket = dependency?.ticketId ? this.store.tickets.get(dependency.ticketId) : undefined
-    const directory = ticket?.execution?.directory || project.integration?.directory
+    // Review the project branch, not one contributor's checkout: parallel frontend/backend work is merged into the
+    // integration branch, and a packet built from a single ticket would silently miss the other contributor.
+    const directory = project.integration?.directory || ticket?.execution?.directory
     if (!directory) throw new Error('没有可读取的实现工作树，不能生成盲审包')
     const base = project.integration?.base || 'main'
     let committed = ''
@@ -1291,8 +1337,6 @@ export class Runtime extends Service implements SourceHost {
     project.verification ??= initVerification({ enforced: true }, project.risk, project.type)
     project.verification.pendingReview = built.pending
     saveProject(this.store, project)
-    const resultPath = reviewFilePath(project.id, item.id)
-    ensureReviewDirectory(resultPath)
     this.governance.audit({ kind: 'system', actor, action: 'review-packet',
       detail: `${project.id} ${item.id}: ${built.pending.diffLines} lines, ${built.pending.chunks} chunk(s), ${built.pending.truncated ? 'truncated' : 'complete'}`
         + `${built.pending.contextFiles ? `, ${built.pending.contextFiles} context file(s)` : ''}` })
@@ -1352,9 +1396,54 @@ export class Runtime extends Service implements SourceHost {
   }
 
   /** Dispatch exactly one project item and attach its ticket. */
+  /**
+   * Resolve the repository a project works in. A local absolute path is used as-is; `owner/name` is a GitHub repository
+   * that is cloned into `<stateDir>/repositories/<owner>/<name>` and refreshed before its first item starts. The account
+   * binding supplies the credential, so one connected GitHub account can serve any repository the user names.
+   */
+  private async materializeProjectRepository(project: Project): Promise<string | undefined> {
+    const declared = project.repository.trim()
+    if (!declared) return project.repositoryPath?.trim() || undefined
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(declared)) {
+      if (project.repositoryPath !== declared) saveProject(this.store, { ...project, repositoryPath: declared })
+      return declared
+    }
+    const [owner, name] = declared.split('/') as [string, string]
+    const root = join(this.machine.stateDir, 'repositories')
+    const target = join(root, owner, name)
+    const cli = this.deployment.github.cli
+    if (!cli) throw new Error(`项目仓库 ${declared} 需要先绑定 GitHub 账号（GitHub CLI 为空）`)
+    mkdirSync(join(root, owner), { recursive: true })
+    const run = (argv: string[], cwd: string) => runAsWorker(this.ctx.subprocess, argv, cwd, this.lifetime)
+    if (!existsSync(join(target, '.git'))) {
+      if (existsSync(target)) {
+        if (readdirSync(target).length > 0) throw new Error(`缓存目录 ${target} 已存在但不是 Git 仓库，请先清理后重试`)
+        rmSync(target, { recursive: true, force: true })
+      }
+      await run([cli, 'repo', 'clone', declared, target, '--', '--quiet'], root)
+    } else {
+      await run(['git', '-C', target, 'fetch', '--prune', 'origin'], target)
+    }
+    const base = (await run([cli, 'repo', 'view', declared, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'], root)).trim()
+    if (!base) throw new Error(`无法读取 ${declared} 的默认分支`)
+    // The cache checkout is only the base for new worktrees, never a place a worker edits; keep it exactly at origin.
+    await run(['git', '-C', target, 'checkout', base], target).catch(() => '')
+    await run(['git', '-C', target, 'reset', '--hard', `origin/${base}`], target)
+    if (project.repositoryPath !== target) saveProject(this.store, { ...project, repositoryPath: target })
+    return target
+  }
   private async startOneProjectItem(id: string, itemId: string, actor: string): Promise<Project> {
     const taken = takeProjectItem(this.store, id, itemId, actor)
     const { project, item, member } = taken
+    let repositoryPath: string | undefined
+    try {
+      repositoryPath = await this.materializeProjectRepository(project)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      const blocked = blockProjectItem(this.store, project.id, item.id, detail, actor)
+      this.governance.audit({ kind: 'config', actor, action: 'project-block', detail: `${project.id} ${item.title}: ${detail}` })
+      return blocked
+    }
     if (item.role === 'reviewer' && effectiveVerificationMode(project) === 'multi-model') {
       const reviewer = project.team.find(candidate => candidate.role === 'reviewer')
       const reviewerProfile = reviewer?.profileKind && reviewer.profileId
@@ -1366,13 +1455,21 @@ export class Runtime extends Service implements SourceHost {
         return blocked
       }
     }
-    const blind = await this.prepareReviewPacket(project, item, actor)
+    let blind: { packet: string; resultPath: string } | undefined
+    try {
+      blind = await this.prepareReviewPacket(project, item, actor)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      const blocked = blockProjectItem(this.store, project.id, item.id, detail, actor)
+      this.governance.audit({ kind: 'config', actor, action: 'project-block', detail: `${project.id} ${item.title}: ${detail}` })
+      return blocked
+    }
     const request = projectItemRequest(this.store, project, item, blind ?? undefined)
     try {
       const dispatched = await this.dispatchChatTask(projectItemThreadKey(project, item), `[${project.title}] ${item.title}`, request,
         undefined, `project-${project.id.slice(5)}-${item.id}`, undefined, false,
         { projectId: project.id, itemId: item.id, kind: member.profileKind!, id: member.profileId!,
-          name: member.profileName!, role: item.roleName })
+          name: member.profileName!, role: item.roleName, ...(repositoryPath ? { repository: repositoryPath } : {}) })
       if (dispatched.result !== 'stored' || !dispatched.ticketId) throw new Error(`项目工单没有落库：${dispatched.result}`)
       const attached = attachProjectTicket(this.store, project.id, item.id, dispatched.ticketId, actor)
       this.governance.audit({ kind: 'config', actor, action: 'project-start',
@@ -1409,6 +1506,41 @@ export class Runtime extends Service implements SourceHost {
     const project = recordProjectReviewModel(this.store, id, input, pass, actor)
     this.governance.audit({ kind: 'approval', actor, action: 'project-review', detail: `${id} pass ${pass}: ${input.verdict}` })
     return project
+  }
+  /** True only for a project item launched into the reviewer seat; the submit tool is not offered to other workers. */
+  private isReviewTicket(ticketId: string): boolean {
+    const ticket = this.store.tickets.get(ticketId)
+    const triggerId = ticket?.origin.triggerId
+    const meta = triggerId ? this.store.triggers.get(triggerId)?.meta : undefined
+    const projectId = typeof meta?.projectId === 'string' ? meta.projectId : undefined
+    const itemId = typeof meta?.projectItem === 'string' ? meta.projectItem : undefined
+    return !!projectId && !!itemId && getProject(this.store, projectId)?.workItems.find(item => item.id === itemId)?.role === 'reviewer'
+  }
+  /**
+   * Store a reviewer's structured blind-review result from its tool call. The reviewer role deliberately has no
+   * file-write permission, so the host owns this one narrow write: it resolves the reviewer ticket to its project item,
+   * validates the payload against the same parser the gate uses, and writes only that pass's result path.
+   */
+  submitProjectReview(ticketId: string, input: unknown): { saved: true; path: string; pass: 1 | 2; checklist: 'correctness' | 'spec' } {
+    const ticket = this.store.tickets.get(ticketId)
+    if (!ticket) throw new Error('Ticket not found')
+    const project = listProjects(this.store).find(candidate =>
+      candidate.workItems.some(work => work.ticketId === ticketId && work.role === 'reviewer'))
+    if (!project) throw new Error('This ticket is not a project code-review ticket; structured review submit is unavailable')
+    const item = project.workItems.find(work => work.ticketId === ticketId && work.role === 'reviewer')!
+    if (item.status !== 'active') throw new Error(`Review item ${item.id} is ${item.status}; it cannot accept a new result`)
+    if (!project.verification?.pendingReview) throw new Error('No blind review packet is pending for this project; the review result cannot be bound to a diff')
+    const pass: 1 | 2 = item.id === 'review-2' ? 2 : 1
+    const expected: 'correctness' | 'spec' = pass === 2 ? 'spec' : 'correctness'
+    const review = parseReviewInput(input)
+    if (review.checklist && review.checklist !== expected) throw new Error(`Pass ${pass} requires the ${expected} checklist; received ${review.checklist}`)
+    const path = reviewFilePath(project.id, item.id)
+    ensureReviewDirectory(path)
+    writeFileSync(path, JSON.stringify({ ...review, checklist: expected }, null, 2), { encoding: 'utf8', mode: 0o600 })
+    const actor = ticket.execution?.waker?.name ?? 'Reviewer'
+    this.governance.audit({ kind: 'system', actor, action: 'review-result-submit',
+      detail: `${project.id} ${item.id}: ${review.verdict}, ${review.findings?.length ?? 0} findings, ${review.coverage ?? 'complete'}` })
+    return { saved: true, path, pass, checklist: expected }
   }
   /** Human triage of a finding; resolved/ignored findings stop blocking but remain in the audit trail. */
   triageReviewFinding(id: string, pass: 1 | 2, findingId: string, decision: ReviewTriage, note: string, actor: string): Project {
@@ -1471,7 +1603,9 @@ export class Runtime extends Service implements SourceHost {
   async runProjectQuality(id: string, input: string[] | { commands?: string[]; checks?: { kind?: string; command: string }[] }, actor: string): Promise<Project> {
     const project = getProject(this.store, id)
     if (!project) throw new Error('项目不存在')
-    const directory = project.integration?.directory || project.repository.trim() || this.store.settings().executor.repository
+    const declared = project.repository.trim()
+    const localRepository = declared && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/.test(declared) ? declared : ''
+    const directory = project.integration?.directory || project.repositoryPath || localRepository || this.store.settings().executor.repository
     if (!directory) throw new Error('项目没有可执行的仓库目录')
     const entries = Array.isArray(input)
       ? input.map(command => ({ command }))
@@ -1580,7 +1714,7 @@ export class Runtime extends Service implements SourceHost {
     if (!gate || gate.status !== 'passed') throw new Error('发布门尚未通过，不能执行发布')
     const evidence = input.evidence.trim()
     if (!evidence) throw new Error('执行发布必须写发布说明或审批依据')
-    const directory = project.integration?.directory || project.repository.trim() || this.store.settings().executor.repository
+    const directory = project.integration?.directory || project.repositoryPath || this.store.settings().executor.repository
     if (!directory) throw new Error('项目没有可执行的仓库目录')
     const clean = (values: string[] | undefined): string[] => (values ?? []).map(value => value.trim()).filter(Boolean).slice(0, 12)
     const commands = clean(input.commands ?? project.releasePlan?.commands)
@@ -1640,7 +1774,7 @@ export class Runtime extends Service implements SourceHost {
     const commands = project.releasePlan?.rollback ?? []
     if (!commands.length) throw new Error('发布计划没有配置回滚命令，无法执行回滚')
     if (!evidence.trim()) throw new Error('执行回滚必须写原因')
-    const directory = project.integration?.directory || project.repository.trim() || this.store.settings().executor.repository
+    const directory = project.integration?.directory || project.repositoryPath || this.store.settings().executor.repository
     if (!directory) throw new Error('项目没有可执行的仓库目录')
     for (const command of commands) {
       try { await this.runProjectCommand(directory, command) }
@@ -1917,7 +2051,7 @@ export class Runtime extends Service implements SourceHost {
     }
     const pending = this.governance.approvals().filter(item => item.state === 'pending').length
     checks.push({ id: 'approvals.pending', area: '审批', status: pending ? 'warn' : 'ok', title: '待审批命令',
-      detail: pending ? `${pending} 条敏感命令在等审批` : '没有待审批命令', ...pending ? { fix: '在治理中心批准或拒绝后再重试工单。' } : {} })
+      detail: pending ? `${pending} 条敏感命令在等审批` : '没有待审批命令', ...pending ? { fix: '在调度台批准或拒绝后再重试工单。' } : {} })
     const overall = checks.some(check => check.status === 'error') ? 'error' : checks.some(check => check.status === 'warn') ? 'warn' : 'ok'
     return { at: new Date().toISOString(), overall, checks }
   }
@@ -1942,6 +2076,20 @@ export class Runtime extends Service implements SourceHost {
     if (this.prPoll) return
     this.prPoll = setInterval(() => { void this.pollProjectPullRequests() }, 60_000)
     this.prPoll.unref?.()
+  }
+
+  async skillCatalog(): Promise<SkillCatalogView> {
+    const found = new Map<string, SkillCatalogView['skills'][number]>()
+    for (const skill of installedSkills()) found.set(skill.name, skill)
+    // The host registry adds built-in skills that have no filesystem package in DSH_HOME.
+    try {
+      for (const skill of await this.ctx.skills.list({ cwd: process.cwd() })) {
+        if (!found.has(skill.name)) found.set(skill.name, { name: skill.name, description: skill.description,
+          source: skill.source, modelInvocable: skill.invocation.modelInvocable,
+          userInvocable: skill.invocation.userInvocable })
+      }
+    } catch (error) { this.ctx.logger.warn('skill catalogue could not read bundled skills: %s', String(error)) }
+    return { skills: [...found.values()].sort((a, b) => a.name.localeCompare(b.name)) }
   }
 
   async governancePage(actor = 'panel'): Promise<GovernanceView> {
@@ -1994,7 +2142,9 @@ export class Runtime extends Service implements SourceHost {
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
       chatLink: ticketId => runtime.chatLink(ticketId), followUpFromPanel: (ticketId, text) => runtime.followUpFromPanel(ticketId, text),
-      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog(),
+      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, listGitHubRepositories: () => this.listGitHubRepositories(),
+      models: () => this.ctx.sessionController.modelCatalog(),
+      skillCatalog: () => this.skillCatalog(),
       teamAvailable: () => !!this.ctx.get('agentTeams'),
       governance: this.governance, governanceView: (actor?: string) => this.governancePage(actor),
       createProject: (input, actor) => this.createProject(input, actor),

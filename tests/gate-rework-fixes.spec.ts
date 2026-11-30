@@ -1,3 +1,4 @@
+import { modelStaffing, planWithModel } from './fixtures/model-staffing.ts'
 /** 复审修复的现场证据：UI 项目返工能到前端岗、同一未关缺陷不升级、绿证只关跑过原命令的缺陷、
  *  未强制项目不被记录性缺陷卡合并、deferred 有唯一可达路径。 */
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -32,7 +33,7 @@ beforeEach(() => {
 afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
 
 it('UI 项目的实现岗是 frontend：质量失败会把前端任务打回返工，前端交接能推进缺陷', () => {
-  const project = planProject(store, { requirement: '改造治理页的审批卡布局与窄屏表现', type: 'ui', risk: 'medium' }, 'Admin')
+  const project = planWithModel(store, { requirement: '改造治理页的审批卡布局与窄屏表现', type: 'ui', risk: 'medium' }, 'Admin')
   saveProject(store, project)
   const implement = project.workItems.find(item => item.id === 'implement')!
   expect(implement.role).toBe('frontend')
@@ -54,8 +55,25 @@ it('UI 项目的实现岗是 frontend：质量失败会把前端任务打回返�
   expect((getProject(store, project.id)!.defects ?? [])[0]?.status).toBe('fixed')
 })
 
+it('返工会把已完成的代码审查和 QA 一并打回，旧 diff 的通过不能带到新 diff', () => {
+  const project = planWithModel(store, { requirement: '修复审批卡的窄屏溢出', type: 'ui', risk: 'medium' }, 'Admin')
+  saveProject(store, project)
+  for (const id of ['implement', 'review', 'qa']) {
+    const item = project.workItems.find(candidate => candidate.id === id)!
+    item.status = 'done'
+  }
+  saveProject(store, project)
+
+  const next = requeueAfterFailedQuality(store, project.id, '审查未通过：审批卡溢出，需要重做', 'Admin', 3,
+    [{ title: '审查未通过：审批卡溢出', severity: 'major', evidence: '382px 横向滚动' }])
+  expect(next.workItems.find(item => item.id === 'review')?.status).not.toBe('done')
+  expect(next.workItems.find(item => item.id === 'qa')?.status).not.toBe('done')
+  expect(next.workItems.find(item => item.id === 'implement')?.status).not.toBe('done')
+  expect(next.gates.find(gate => gate.id === 'code-review')?.status).toBe('pending')
+})
+
 it('同一张缺陷还没关时再次同类失败：保持状态与严重度，不算复发', () => {
-  const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
+  const project = planWithModel(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)
   const input = { title: '单元测试未通过：node invoice.test.mjs', severity: 'major' as const, command: 'node invoice.test.mjs',
     checkKind: 'unit' as const, evidence: 'FAIL 金额 100' }
@@ -69,7 +87,7 @@ it('同一张缺陷还没关时再次同类失败：保持状态与严重度，�
 })
 
 it('绿证只关闭本次真的重跑了原失败命令的缺陷', () => {
-  const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
+  const project = planWithModel(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)
   addProjectDefect(project, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major', command: 'node invoice.test.mjs',
     checkKind: 'unit', evidence: 'FAIL' })
@@ -90,7 +108,7 @@ it('绿证只关闭本次真的重跑了原失败命令的缺陷', () => {
 })
 
 it('未启用强验证的项目：记录性缺陷不再卡合并，卡片与门禁口径一致', () => {
-  const project = planProject(store, { requirement: '修文档错字', type: 'bugfix', risk: 'low' }, 'Admin')
+  const project = planWithModel(store, { requirement: '修文档错字', type: 'bugfix', risk: 'low' }, 'Admin')
   project.verification = { ...(project.verification ?? {}), policy: { ...(project.verification?.policy ?? {}), enforced: false } } as never
   saveProject(store, project)
   addProjectDefect(project, { title: '审查发现：术语不一致', severity: 'minor', evidence: 'README 第 3 行' })
@@ -100,7 +118,7 @@ it('未启用强验证的项目：记录性缺陷不再卡合并，卡片与门�
 })
 
 it('启用强验证的项目：未关闭缺陷仍会卡项目合并', () => {
-  const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
+  const project = planWithModel(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
   project.verification = { ...(project.verification ?? {}), policy: { ...(project.verification?.policy ?? {}), enforced: true } } as never
   saveProject(store, project)
   addProjectDefect(project, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major', command: 'node invoice.test.mjs',
@@ -111,7 +129,7 @@ it('启用强验证的项目：未关闭缺陷仍会卡项目合并', () => {
 })
 
 it('deferred 有唯一可达路径：必须写理由，写入后不再阻塞门禁', () => {
-  const project = planProject(store, { requirement: '修文档错字', type: 'bugfix', risk: 'low' }, 'Admin')
+  const project = planWithModel(store, { requirement: '修文档错字', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)
   addProjectDefect(project, { title: '审查发现：术语不一致', severity: 'minor', evidence: 'README 第 3 行' })
   saveProject(store, project)
@@ -126,7 +144,7 @@ it('deferred 有唯一可达路径：必须写理由，写入后不再阻塞门�
 })
 
 it('返工封顶后接受风险真的放行：解除 blocked 实现任务，项目不再卡死', () => {
-  let project = planProject(store, { requirement: '改造治理页审批卡布局与窄屏表现', type: 'ui', risk: 'medium' }, 'Admin')
+  let project = planWithModel(store, { requirement: '改造治理页审批卡布局与窄屏表现', type: 'ui', risk: 'medium' }, 'Admin')
   saveProject(store, project)
   const failure = { title: '界面验收未通过：382px 溢出', severity: 'major' as const, command: 'npx playwright test', evidence: '382px 横向滚动' }
   for (let round = 0; round < 4; round += 1) {
@@ -150,7 +168,7 @@ it('返工封顶后接受风险真的放行：解除 blocked 实现任务，项�
 })
 
 it('点名缺陷但缺根因/回归用例，经 finishProjectItem 也计入轮次并封顶', () => {
-  let project = planProject(store, { requirement: '修复发票金额边界并补测试', type: 'bugfix', risk: 'low' }, 'Admin')
+  let project = planWithModel(store, { requirement: '修复发票金额边界并补测试', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)
   addProjectDefect(project, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major',
     command: 'node invoice.test.mjs', checkKind: 'unit', evidence: 'FAIL' })
@@ -187,7 +205,7 @@ it('点名缺陷但缺根因/回归用例，经 finishProjectItem 也计入轮�
 })
 
 it('多缺陷交接漏写会重开任务并计入轮次，连续三轮封顶', () => {
-  let project = planProject(store, { requirement: '修复发票金额边界并补测试', type: 'bugfix', risk: 'low' }, 'Admin')
+  let project = planWithModel(store, { requirement: '修复发票金额边界并补测试', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)
   addProjectDefect(project, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major', command: 'node invoice.test.mjs',
     checkKind: 'unit', evidence: 'FAIL' })
@@ -241,7 +259,7 @@ it('多缺陷交接漏写会重开任务并计入轮次，连续三轮封顶', (
 })
 
 it('风险接受只放行缺陷/QA 阻塞，不放行等待发布门禁的无关任务', () => {
-  const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
+  const project = planWithModel(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)
   const blocked = getProject(store, project.id)!
   const deploy = blocked.workItems[0]!
@@ -259,7 +277,7 @@ it('风险接受只放行缺陷/QA 阻塞，不放行等待发布门禁的无关
 })
 
 it('风险接受不放行仅“等待安全验收”的 blocked 实现任务', () => {
-  const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
+  const project = planWithModel(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)
   const implement = project.workItems.find(work => work.role === 'implementer')!
   implement.status = 'blocked'
@@ -274,22 +292,14 @@ it('风险接受不放行仅“等待安全验收”的 blocked 实现任务', (
   expect(after.status).toBe('blocked')
 })
 
-it('立项时新建座位是事务：写座位失败不会留下半套编制', () => {
+it('planning writes no seats: the project manager model names existing employees only', () => {
+  const staffing = modelStaffing(store)
   const beforeWakers = listWakers(store)
   const beforeProjects = listProjects(store).length
-  const original = store.set.bind(store)
-  let writes = 0
-  ;(store as unknown as { set: typeof store.set }).set = (key, value) => {
-    if (key.startsWith(KV.workers.waker.prefix) && (writes += 1) > 1) throw new Error('座位写入失败')
-    return original(key, value)
-  }
-  try {
-    expect(() => planProject(store, { requirement: '改造治理页的审批卡布局与窄屏表现', type: 'ui', risk: 'medium' }, 'Admin'))
-      .toThrow('座位写入失败')
-  } finally {
-    ;(store as unknown as { set: typeof store.set }).set = original
-  }
-  // The first seat update and any newly created seat are both rolled back, not only the count.
+  const project = planProject(store, { requirement: '改造治理页的审批卡布局与窄屏表现', type: 'ui', risk: 'medium',
+    staffing }, 'Admin')
+  expect(project.team.every(member => !member.missing && !!member.profileId)).toBe(true)
+  // The planner itself never creates or edits an employee record; only the model's named employees appear.
   expect(listWakers(store)).toEqual(beforeWakers)
   expect(listProjects(store)).toHaveLength(beforeProjects)
 })
@@ -314,7 +324,7 @@ it('停用座位按岗位复用，不新建同名员工；同名不同岗在写�
 })
 
 it('单缺陷交接若写的是另一张缺陷的段落，不能拿来关 D-1', () => {
-  const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
+  const project = planWithModel(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)
   addProjectDefect(project, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major', command: 'node invoice.test.mjs',
     checkKind: 'unit', evidence: 'FAIL' })
@@ -332,7 +342,7 @@ it('单缺陷交接若写的是另一张缺陷的段落，不能拿来关 D-1', 
 })
 
 it('红证重开清掉旧根因/回归，下一轮交接的新证据才能写进去', () => {
-  const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
+  const project = planWithModel(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)
   addProjectDefect(project, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major', command: 'node invoice.test.mjs',
     checkKind: 'unit', evidence: 'FAIL' })

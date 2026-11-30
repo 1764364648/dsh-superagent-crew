@@ -68,7 +68,8 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   const [typeChoice, setTypeChoice] = useState('')
   const [riskChoice, setRiskChoice] = useState('')
   const [repository, setRepository] = useState('')
-  const [maxParallel, setMaxParallel] = useState('3')
+  const [repositories, setRepositories] = useState<{ nameWithOwner: string; private: boolean; defaultBranch: string }[]>([])
+  const [loadingRepositories, setLoadingRepositories] = useState(false)
   const [issueUrl, setIssueUrl] = useState('')
   const [releaseCommands, setReleaseCommands] = useState('')
   const [releaseEnvironment, setReleaseEnvironment] = useState('production')
@@ -128,9 +129,16 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
     finally { setAddingWaker(false) }
   }
 
+  const loadRepositories = async () => {
+    setLoadingRepositories(true)
+    try { setRepositories(await call('GET github/repositories')) }
+    catch (failure) { notify(failure instanceof Error ? failure.message : String(failure)) }
+    finally { setLoadingRepositories(false) }
+  }
+
   const reviewerChannel = current?.team.find(member => member.role === 'reviewer')
   const advancedChanges = [
-    typeChoice !== '', riskChoice !== '', maxParallel !== '3',
+    typeChoice !== '', riskChoice !== '',
     !verificationEnabled, verificationMode !== 'auto', minReviewerModels !== '1', reviewPasses !== 'auto',
     maxDiffLines !== '200', maxReviewDiffLines !== '400', mutationThreshold !== '80', requiredChecks.trim() !== '',
     maxContextFiles !== '6', maxContextChars !== '48000', sastBaseline.trim() !== '.dsh/sast-baseline.json',
@@ -147,9 +155,9 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   const create = () => act(async () => {
     const rules = parseRuleLines(reviewRules)
     const ignored = parseIgnoreLines(knownNonIssues)
-    // The project manager model gets one shot at proposing a roster from the registered pool. It never invents a role;
-    // the server validates the answer and falls back to the rule roster with an explicit provenance when needed.
-    let staffing: ProjectStaffing | undefined
+    // The project manager model is the only staffing authority: it decides the head-count and names each employee.
+    // If it cannot produce a valid team, do not create the project and do not substitute a rule roster.
+    let staffing: ProjectStaffing
     try {
       staffing = await call('POST governance/projects/staffing', { body: { requirement: requirement.trim(),
         ...(title.trim() ? { title: title.trim() } : {}),
@@ -157,7 +165,8 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
         ...(riskChoice ? { risk: riskChoice as ProjectPlanInput['risk'] } : {}),
         ...(pinnedWakerIds.length ? { pinnedWakerIds } : {}) } })
     } catch (failure) {
-      notify(`项目经理选岗失败，将用规则名册立项：${failure instanceof Error ? failure.message : String(failure)}`)
+      notify(`项目经理模型点名失败，未立项：${failure instanceof Error ? failure.message : String(failure)}`)
+      return
     }
     const project = await call('POST governance/projects', { body: { requirement: requirement.trim(),
       ...(title.trim() ? { title: title.trim() } : {}),
@@ -165,7 +174,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
       ...(riskChoice ? { risk: riskChoice as ProjectPlanInput['risk'] } : {}),
       ...(repository.trim() ? { repository: repository.trim() } : {}),
       ...(pinnedWakerIds.length ? { pinnedWakerIds } : {}),
-      ...(staffing ? { staffing } : {}),
+      staffing,
       verification: { enforced: verificationEnabled, mode: verificationMode,
         minReviewerModels: boundedNumber(minReviewerModels, 1, 1, 4),
         ...(reviewPasses === 'auto' ? {} : { reviewPasses: (reviewPasses === '1' ? 1 : 2) as 1 | 2 }),
@@ -181,11 +190,10 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
         maxReviewTokens: boundedNumber(maxReviewTokens, 0, 0, 10_000_000),
         maxReviewMinutes: boundedNumber(maxReviewMinutes, 0, 0, 240),
         ...(rules.length ? { rules } : {}), ...(ignored.length ? { knownNonIssues: ignored } : {}),
-        allowRiskAcceptance },
-      maxParallel: boundedNumber(maxParallel, 3, 1, 8) } })
-    if (staffing?.source === 'model') notify(`项目经理模型 ${staffing.model} 选了 ${staffing.roles.length} 个岗位；已立项，未派人。`)
-    else if (staffing) notify(`项目经理选岗未通过，已用规则名册兜底；原因已写进项目。`)
-    setRequirement(''); setTitle(''); setTypeChoice(''); setRiskChoice(''); setRepository(''); setMaxParallel('3'); setRequiredChecks(''); setPinnedWakerIds([]); setSelected(project.id)
+        allowRiskAcceptance } } })
+    notify(`已立项：项目经理模型 ${staffing.model ?? ''} 点名 ${project.team.length} 人（`
+      + project.team.map(member => `${member.profileName ?? '空缺'}·${member.roleName}`).join('、') + '）。')
+    setRequirement(''); setTitle(''); setTypeChoice(''); setRiskChoice(''); setRepository(''); setRequiredChecks(''); setPinnedWakerIds([]); setSelected(project.id)
   })
   const createFromIssue = () => act(async () => {
     const project = await call('POST governance/projects/intake/github-issue', { body: { url: issueUrl.trim() } })
@@ -199,7 +207,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
       return { repository: (repo ?? '').trim(), requirement: rest.join('|').trim() }
     })
     if (targets.length < 2) { notify('多仓项目至少两行，每行格式：仓库绝对路径 | 该仓库的需求'); return }
-    if (targets.some(target => !target.repository || !target.requirement)) { notify('每行都必须有仓库路径和需求，格式：仓库绝对路径 | 需求'); return }
+    if (targets.some(target => !target.repository || !target.requirement)) { notify('每行都必须有仓库和需求，格式：owner/name 或绝对路径 | 需求'); return }
     const projects = await call('POST governance/programs', { body: { title: programTitle.trim() || '多仓协同交付', mode: programMode, targets } })
     setProgramTargets(''); setProgramTitle(''); setSelected(projects[0]?.id)
   })
@@ -305,21 +313,32 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   const doneCount = current ? current.workItems.filter(item => item.status === 'done').length : 0
   return <>
     <Block id="intake" title="项目立项" count={data.projects.length}
-      hint="提需求 → 判断类型与风险 → 从数字员工编组 → 给出 DRI、任务 DAG 与评审门。确认后才派人。"
+      hint="提需求 → 项目经理模型按范围、交付物、并行度、依赖、风险与验收强度推导人数，再从现有数字员工里点名 → 给出 DRI、任务 DAG 与评审门。确认后才派人。"
       side={<span className="ct-muted">先只编制、不派人</span>}>
       <label className="ct-label"><span>需求（必填）</span>
         <textarea className="dt-textarea" rows={4} maxLength={2000} value={requirement}
-          placeholder="例：给 LogLens 增加崩溃日志一键导出，导出前脱敏，安卓 8 以上可用。"
+          placeholder="例：给订单看板增加导出功能，导出前脱敏，兼容 iOS 与 Android。"
           onChange={event => setRequirement(event.target.value)} /></label>
       <div className="ct-form-grid">
         <label className="ct-label"><span>项目名（可选）</span><Input value={title} maxLength={80} placeholder="留空自动取需求首句"
           onChange={event => setTitle(event.target.value)} /></label>
-        <label className="ct-label"><span>仓库绝对路径（可选）</span><Input value={repository} maxLength={300}
-          placeholder="留空使用设置里的 execution.repository" onChange={event => setRepository(event.target.value)} /></label>
+        <div className="ct-label"><span>GitHub 仓库或本地路径（可选）</span>
+          <div className="ct-inline">
+            <Input value={repository} maxLength={300} list="github-repository-options"
+              placeholder="owner/name，如 octocat/Hello-World；或本地绝对路径" onChange={event => setRepository(event.target.value)} />
+            <Button size="sm" disabled={loadingRepositories} onClick={() => { void loadRepositories() }}>
+              {loadingRepositories ? '读取中…' : '读取账号仓库'}
+            </Button>
+          </div>
+          <datalist id="github-repository-options">
+            {repositories.map(item => <option key={item.nameWithOwner} value={item.nameWithOwner}>
+              {item.private ? '私有' : '公开'}{item.defaultBranch ? ` · ${item.defaultBranch}` : ''}</option>)}
+          </datalist>
+        </div>
       </div>
       <div className="ct-inline">
         <span className="ct-muted" style={{ flex: 1, minWidth: 220 }}>
-          项目经理模型只在已注册的 21 个岗位里挑人，不能编造岗位；服务端校验核心工序，模型失败才回退规则名册。
+          人数和岗位都由项目经理模型按这次项目的实际工作需要推导：范围越大、交付物越多、可并行分支越多、风险或验收要求越高，通常会点更多人；小项目或强依赖工作可以只点一个人。模型只从现有、已启用的数字员工里点名，服务端只校验姓名真实、岗位不重复，不用固定编组或规则名册兜底。
         </span>
         <Button variant="primary" size="sm" disabled={busy || !requirement.trim()} onClick={() => { void create() }}>
           {busy ? '立项中…' : '立项并编制'}
@@ -341,8 +360,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
               <option value="">自动评估风险</option><option value="low">低风险</option>
               <option value="medium">中风险</option><option value="high">高风险</option>
             </select></label>
-          <label className="ct-label"><span>并行上限（默认 3）</span>
-            <Input inputMode="numeric" value={maxParallel} onChange={event => setMaxParallel(event.target.value)} /></label>
+          <label className="ct-label"><span>执行方式</span><small>串行接力：一次只上一个岗位，完成即交下一棒</small></label>
           <label className="ct-label"><span>发布签字人数</span><small>固定 1 人</small></label>
           <label className="ct-check ct-span2"><input type="checkbox" checked={verificationEnabled}
             onChange={event => setVerificationEnabled(event.target.checked)} /> 强验证（可跨模型）</label>
@@ -394,8 +412,8 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
         </div>
       </details>
       <details className="ct-disclosure">
-        <summary>指定上场专家（可选）· {enabledWakers.length} 人 · 不选就交给项目经理</summary>
-        <p className="ct-muted">勾选的人一定进队，项目经理只在剩下的岗位补人；一个人最多占一个岗位。</p>
+        <summary>指定上场专家（可选）· {enabledWakers.length} 人 · 不选就完全交给项目经理模型</summary>
+        <p className="ct-muted">勾选的人一定进队；具体坐哪个岗位、这次总共几个人，都由项目经理模型决定。</p>
         <div className="ct-tags">
           {[...enabledWakers].sort((a, b) => Number(pinnedWakerIds.includes(b.id)) - Number(pinnedWakerIds.includes(a.id)))
             .map(waker => <label key={waker.id} className="ct-check" style={{ padding: '3px 8px', border: '1px solid var(--ct-line)', borderRadius: 6 }}>
@@ -477,7 +495,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
           <div style={{ minWidth: 0 }}>
             <p className="ct-project-rationale">{current.rationale}</p>
             {current.staffing && <p className="ct-muted" style={{ margin: '4px 0 0' }}>
-              {current.staffing.source === 'model' ? `模型选岗 · ${current.staffing.model ?? '已配置模型'}` : '规则兜底'}
+              {current.staffing.source === 'model' ? `项目经理模型点名 · ${current.staffing.model ?? '已配置模型'}` : '旧规则名册（历史项目）'}
               {current.staffing.rationale ? `：${current.staffing.rationale}` : ''}</p>}
           </div>
           <div className="ct-inline">
@@ -493,13 +511,13 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
           <span>仓库 <span className="ct-mono">{current.repository ?? '未设置'}</span></span>
           <span>·</span>
           <span>入口 {current.intake?.source ?? '面板立项'}</span>
-          {typeof current.maxParallel === 'number' && <><span>·</span><span>并行上限 {current.maxParallel}</span></>}
+          {typeof current.maxParallel === 'number' && <><span>·</span><span>串行接力</span></>}
         </div>
         <div className="ct-kpis">
           <Metric value={current.type} label="项目类型" note={`风险 ${current.risk}`} />
           <Metric value={current.dri} label="DRI" note="技术交付负责人" />
           <Metric value={current.team.length} label="岗位" note={`${current.team.filter(member => !member.missing).length} 已到位`} />
-          <Metric value={`${doneCount}/${current.workItems.length}`} label="任务完成" note={`并行上限 ${current.maxParallel ?? 3}`} />
+          <Metric value={`${doneCount}/${current.workItems.length}`} label="任务完成" note="一次一个岗位，完成交棒" />
           <Metric value={current.metrics ? cny(current.metrics.cost) : '—'} label="项目成本"
             note={current.metrics ? `${count(current.metrics.tokens)} tokens · ${current.metrics.durationMinutes} 分钟` : '暂无消耗'} />
         </div>
@@ -516,8 +534,10 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
         {current.integration?.error && <p className="ct-note" data-tone="bad">自动 push / PR 失败：{current.integration.error}
           {' '}<Button variant="ghost" size="sm" disabled={busy} onClick={() => void retryIntegration(current.id)}>重试集成</Button></p>}
 
-        <h3 className="ct-h2">项目经理选定的专家</h3>
-        <p className="ct-muted" style={{ margin: 0 }}>你指定的人必上，项目经理只在剩下的岗位补人；未被选中的岗位不会凑数。</p>
+        <h3 className="ct-h2">项目经理模型点名的专家</h3>
+        <p className="ct-muted" style={{ margin: 0 }}>岗位和人数全部由项目经理模型决定，服务器不补固定岗位、不按关键词选人；你勾选的人必上。</p>
+        {current.staffing?.source === 'model' && current.staffing.rationale && <p className="ct-note" data-tone="ok">
+          <b>这次为什么是 {current.team.length} 个人：</b>{current.staffing.rationale}</p>}
         <div className="ct-team">{current.team.map(member => <div key={member.role} className="ct-seat"
           data-missing={member.missing ? 'true' : undefined}
           data-pinned={member.profileId && current.pinnedWakerIds?.includes(member.profileId) ? 'true' : undefined}>
@@ -1310,7 +1330,7 @@ export function GovernancePage() {
     </>} />
     <LoadState error={error} loading={!data} />
     {data && <div className="ct-gov-shell">
-      <nav className="ct-gov-index" aria-label="治理分区">
+      <nav className="ct-gov-index" aria-label="调度分区">
         {SECTIONS.map(section => <button type="button" key={section.id} className="ct-index-btn" data-active={active === section.id || undefined}
           onClick={() => jump(section.id)}>
           <span>{section.label}</span><span className="ct-index-count">{counts[section.id] ?? ''}</span>

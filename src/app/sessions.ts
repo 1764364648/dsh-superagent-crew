@@ -255,33 +255,47 @@ export class Sessions {
   promptedId(requestId: string): MessageId { return messageId(key(requestId)) }
   /** Posts one workflow line into the chat the person is actually looking at, as a relay from the project manager, without waking it. */
   async narrate(requestId: string, text: string): Promise<void> {
-    const id = await this.latestChat() ?? this.host.masterId
-    const result = await this.ctx.sessionController.resolveAgent(id as SessionId)
-    if ('error' in result) throw result.error
-    await this.agentDelivery.send(result.agent, key(requestId), text, { inject: text, form: 'relay' }, this.host.lifetime)
+    const targets = await this.chatTargets()
+    const ids = targets.length ? targets : [this.host.masterId]
+    let sent = 0
+    let lastError: unknown
+    for (const id of ids) {
+      try {
+        const result = await this.ctx.sessionController.resolveAgent(id as SessionId)
+        if ('error' in result) throw result.error
+        await this.agentDelivery.send(result.agent, key(requestId), text, { inject: text, form: 'relay' }, this.host.lifetime)
+        sent++
+      } catch (error) { lastError = error }
+    }
+    if (!sent) throw lastError instanceof Error ? lastError : new Error('no visible chat accepted the workflow line')
   }
   /**
-   * The most recently active conversation in the DSH UI, so workflow lines land where the person is reading rather than in
-   * the orchestrator's hidden router session. Worker and orchestrator sessions are excluded; their mtimes move on their own.
+   * The conversations a person can actually see in the DSH UI. A project opens its own workspace, so narrating only into the
+   * single most recently written chat misses the workspace the person just opened. Deliver to each visible top-level chat
+   * (Desktop and project workspaces), newest first; hidden router, worker and orchestrator sessions are excluded.
    */
-  private async latestChat(): Promise<string | undefined> {
+  private async chatTargets(): Promise<string[]> {
     const root = join(homedir(), '.dsh', 'sessions')
-    let newest: { id: string; at: number } | undefined
+    const rows: { id: string; at: number }[] = []
     let workspaces
-    try { workspaces = await readdir(root, { withFileTypes: true }) } catch { return undefined }
+    try { workspaces = await readdir(root, { withFileTypes: true }) } catch { return [] }
     for (const workspace of workspaces) {
-      if (!workspace.isDirectory() || workspace.name.includes('home-web-state')) continue
+      if (!workspace.isDirectory()) continue
+      const visible = workspace.name.startsWith('--C-Users-Admin-Desktop--')
+        || workspace.name.startsWith('--D-dsh-superagent-work-web-project-')
+      if (!visible) continue
       let sessions
       try { sessions = await readdir(join(root, workspace.name), { withFileTypes: true }) } catch { continue }
       for (const session of sessions) {
         if (!session.isDirectory() || !session.name.startsWith('session-')) continue
         try {
           const at = (await stat(join(root, workspace.name, session.name, 'session.v4.jsonl.zstd'))).mtimeMs
-          if (!newest || at > newest.at) newest = { id: session.name, at }
+          rows.push({ id: session.name, at })
         } catch {}
       }
     }
-    return newest?.id
+    rows.sort((a, b) => b.at - a.at)
+    return [...new Set(rows.map(row => row.id))].slice(0, 4)
   }
   /** Enqueues a steering relay to the main Session; relays are durable and retried by `Effects` until delivered, at most once per `requestId`. */
   relay(requestId: string, text: string): void { this.host.effects.enqueue('relay', requestId, { text }) }

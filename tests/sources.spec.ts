@@ -30,7 +30,7 @@ function host(overrides: Partial<SourceContextDeps> = {}) {
   store.saveSettings(settings)
   const board = new HealthBoard()
   const sources = new SourceRegistry(() => store.settings(), board)
-  const deployment = testDeployment()
+  const deployment = overrides.deployment ?? testDeployment()
   sources.register(feishuKind); sources.register(githubKind)
   const assessor: Assessor = { request: vi.fn(async () => {}) }
   const executor: Executor = { start: vi.fn(async () => {}), deliver: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
@@ -613,7 +613,7 @@ describe('github source', () => {
     expect(h.store.get('github-cursor:14')).toBeUndefined()
     expect(h.store.threads.get('github:14')!.meta.pollError).toContain('deleted')
     // Without a Thread to keep it, the Source's health names it.
-    expect(h.health.github).toMatchObject({ state: 'ready', detail: '2 notifications; next poll ≥ 60s; deleted on GitHub: #14, #15' })
+    expect(h.health.github).toMatchObject({ state: 'ready', detail: '2 notifications; default acme/widgets; 1 active repositories; next poll ≥ 60s; deleted on GitHub: #14, #15' })
     // GitHub also answers 404 for a private repository the agent lost access to: that is a failure read again.
     github(h, { notifications: [notification(16)] })
     await expect(pollRound(h)).rejects.toThrow('#16: Error: gh: Not Found (HTTP 404)')
@@ -630,14 +630,14 @@ describe('github source', () => {
       'issues/12/comments': [comment, { body: 'no id' }] })
     await pollRound(h)
     expect(h.receive.mock.calls.map(([trigger]) => trigger.text)).toEqual(['@agent-bot please fix'])
-    expect(h.health.github).toMatchObject({ state: 'ready', detail: '1 notifications; next poll ≥ 60s; 2 unreadable items skipped' })
+    expect(h.health.github).toMatchObject({ state: 'ready', detail: '1 notifications; default acme/widgets; 1 active repositories; next poll ≥ 60s; 2 unreadable items skipped' })
     h.store.close()
   })
   it('reads every page of the notifications when GitHub says there are more, and waits as long as GitHub asks', async () => {
     const h = host()
     h.store.set('github-since', '2026-09-08T00:00:00.000Z')
     const calls: string[][] = []
-    vi.spyOn(h.commands, 'run').mockImplementation(async (_program, args) => {
+    const run = vi.spyOn(Commands.prototype, 'run').mockImplementation(async (_program, args) => {
       calls.push(args)
       const path = args[1]!.replace(/^repos\/acme\/widgets\//, '').split('?')[0]!
       if (path === 'notifications' && args.includes('--include')) {
@@ -648,11 +648,11 @@ describe('github source', () => {
       return JSON.stringify(args.includes('--slurp') ? [[]] : [])
     })
     expect(await pollRound(h)).toBe(120)
-    const notifications = calls.filter(args => args[1]!.includes('/notifications'))
+    const notifications = calls.filter(args => args[1]!.includes('notifications'))
     expect(notifications.map(args => args.includes('--paginate'))).toEqual([false, true])
     const paths = calls.map(args => args[1]!.split('?')[0])
     expect(paths).toEqual(expect.arrayContaining(['repos/acme/widgets/issues/12', 'repos/acme/widgets/issues/13']))
-    expect(h.health.github).toMatchObject({ state: 'ready', detail: '2 notifications; next poll ≥ 120s' })
+    expect(h.health.github).toMatchObject({ state: 'ready', detail: '2 notifications; default acme/widgets; 1 active repositories; next poll ≥ 120s' })
     h.store.close()
   })
   it('drops a notified Issue whose reads fail for a day, so the Source leaves the error, and keeps its read position', async () => {
@@ -677,7 +677,7 @@ describe('github source', () => {
     expect(h.store.get('github-cursor:16')).toBe('2026-09-01T00:00:00.000Z')
     expect(h.store.threads.get('github:16')?.meta.pollError).toContain('Not Found')
     expect(h.health.github).toMatchObject({ state: 'ready',
-      detail: '0 notifications; next poll ≥ 60s; dropped after their reads kept failing: #16' })
+      detail: '0 notifications; default acme/widgets; 1 active repositories; next poll ≥ 60s; dropped after their reads kept failing: #16' })
     h.store.close()
   })
   it('polls the PRs of open tickets and subscribed Threads although the notifications fail, and then fails the round', async () => {
@@ -811,6 +811,34 @@ describe('github source', () => {
     for (const dispose of disposers) await dispose()
     value.store.close()
   })
+  it('takes in notifications from any repository when only the account is bound', async () => {
+    const h = host({ deployment: testDeployment({ repository: '', github: { ...testDeployment().github, cli: 'gh' } }) })
+    h.store.set('github-since', '2026-09-08T00:00:00.000Z')
+    const opened = { ...issue(9, { body: '@agent-bot please fix this' }), html_url: 'https://github.com/other/repo/issues/9' }
+    const note = { id: 'n9', updated_at: '2026-09-09T00:00:00Z', reason: 'mention', repository: { full_name: 'other/repo' },
+      subject: { url: 'https://api.github.com/repos/other/repo/issues/9', type: 'Issue', title: 'Login fails' } }
+    const calls: string[] = []
+    const run = vi.spyOn(Commands.prototype, 'run').mockImplementation(async (_program, args) => {
+      const path = args[1]!.split('?')[0]!
+      calls.push(path)
+      if (path === 'notifications') return `HTTP/2.0 200 OK\r\nX-Poll-Interval: 60\r\n\r\n${JSON.stringify([note])}`
+      if (path === 'repos/other/repo/issues/9') return JSON.stringify(opened)
+      if (path === 'repos/other/repo/issues/9/comments') return JSON.stringify([])
+      throw refused(404, 'Not Found')
+    })
+    await pollRound(h)
+    expect(h.receive).toHaveBeenCalledOnce()
+    const trigger = h.receive.mock.calls[0]![0]
+    expect(trigger).toMatchObject({ source: 'github', threads: [{ source: 'github', id: 'other/repo#9' }],
+      channel: { thread: 'github:other/repo#9', address: { number: '9', repository: 'other/repo' } },
+      meta: { number: 9, isPr: false, repository: 'other/repo' } })
+    expect(h.store.get('github-cursor:other/repo#9')).toBeTruthy()
+    expect(h.health.github).toMatchObject({ state: 'ready', detail: '1 notifications; account only; 0 active repositories; next poll ≥ 60s' })
+    // The account-level notification list and the repository-scoped Issue read both ran.
+    expect(calls).toEqual(expect.arrayContaining(['notifications', 'repos/other/repo/issues/9']))
+    run.mockRestore()
+    h.store.close()
+  })
   /** An Issue as GitHub returns it, opened by alice. */
   const issue = (number: number, fields: Partial<GithubIssue> = {}): GithubIssue => ({ id: 1000 + number, number, title: 'Login fails',
     body: 'details', state: 'open', created_at: '2026-09-09T00:00:00Z', html_url: `https://github.com/acme/widgets/issues/${number}`,
@@ -842,8 +870,8 @@ describe('github source', () => {
     const url = 'https://github.com/acme/widgets/issues/12'
     expect(h.receive.mock.calls[0]![0]).toEqual({ id, source: 'github', threads: [{ source: 'github', id: '12' }],
       actor: { source: 'github', id: 'alice' }, human: true, at: '2026-09-09T00:00:00Z',
-      text: 'Login fails\n\n@agent-bot please fix the login', addressed: 'mention', channel: githubChannel(12, url), url,
-      meta: { number: 12, isPr: false, kind: 'issue' } })
+      text: 'Login fails\n\n@agent-bot please fix the login', addressed: 'mention', channel: githubChannel(12, url, 'acme/widgets', 'acme/widgets'), url,
+      meta: { number: 12, isPr: false, kind: 'issue', repository: 'acme/widgets' } })
     // An allowed sender's mention is an explicit request on that poll.
     expect(h.engine.candidate(id)?.strength).toBe('explicit')
     expect(h.store.threads.get('github:12')!.meta).toMatchObject({ title: 'Login fails', label: '#12 Login fails' })
@@ -856,7 +884,7 @@ describe('github source', () => {
       html_url: `${url}#issuecomment-5`, created_at: '2026-09-09T00:00:00Z', updated_at: '2026-09-09T00:00:00Z' }
     const { reads } = notify(h, [issue(12, { created_at: '2026-08-01T00:00:00Z' })], { 12: [comment] })
     await pollRound(h)
-    const expected = commentTrigger(comment, { number: 12, isPr: false, url }, 'conversation', 'agent-bot')
+    const expected = commentTrigger(comment, { number: 12, isPr: false, url, repository: 'acme/widgets', fallback: 'acme/widgets' }, 'conversation', 'agent-bot')
     expect(h.receive.mock.calls.map(([trigger]) => trigger)).toEqual([expected])
     // An Issue has only its conversation; the comments are read since the notification cursor.
     const since = encodeURIComponent('2026-09-08T00:00:00.000Z')
@@ -1197,7 +1225,7 @@ describe('observing the GitHub repository', () => {
   function repository(h: ReturnType<typeof host>, answers: { issues?: unknown[]; comments?: unknown[]; reviewComments?: unknown[];
     branch?: { sha: string; checks: unknown[] } }) {
     const calls: string[][] = []
-    vi.spyOn(h.commands, 'run').mockImplementation(async (_program, args) => {
+    const run = vi.spyOn(Commands.prototype, 'run').mockImplementation(async (_program, args) => {
       calls.push(args)
       const bare = args[1]!.replace(/^repos\/acme\/widgets\/?/, '').split('?')[0]!
       const listed = (list: unknown[] | undefined) => `HTTP/2.0 200 OK\r\nETag: "same"\r\n\r\n${JSON.stringify(list ?? [])}`
@@ -1242,6 +1270,35 @@ describe('observing the GitHub repository', () => {
     observe(h, {})
     await pollRound(h)
     expect(h.store.get('github-stream:issues')).toBeUndefined()
+    h.store.close()
+  })
+  it('watches the streams of every repository on an account-only binding, skipping archived ones', async () => {
+    const h = host({ deployment: testDeployment({ repository: '', github: { ...testDeployment().github, cli: 'gh' } }) })
+    observe(h, { observeIssues: true })
+    h.store.set('github-since', at(-24))
+    h.store.set('github-stream:other/repo#issues', { since: at(0), started: { issues: at(0) } })
+    const opened = { ...issue(4, { created_at: at(2), updated_at: at(2) }),
+      html_url: 'https://github.com/other/repo/issues/4' }
+    const calls: string[][] = []
+    const run = vi.spyOn(Commands.prototype, 'run').mockImplementation(async (_program, args) => {
+      calls.push(args)
+      if (args[0] === 'repo' && args[1] === 'list') return JSON.stringify([
+        { nameWithOwner: 'other/repo', isArchived: false }, { nameWithOwner: 'old/repo', isArchived: true }])
+      if (args[1]!.startsWith('notifications')) return 'HTTP/2.0 200 OK\r\n\r\n[]'
+      if (args.includes('If-None-Match: "other"')) throw commandError({ stderr: 'gh: HTTP 304', code: 1 })
+      if (args[1]!.startsWith('repos/other/repo/issues?')) {
+        return `HTTP/2.0 200 OK\r\nETag: "other"\r\n\r\n${JSON.stringify([opened])}`
+      }
+      throw refused(404, 'Not Found')
+    })
+    await pollRound(h)
+    expect(h.receive).toHaveBeenCalledOnce()
+    expect(h.receive.mock.calls[0]![0]).toMatchObject({ meta: { number: 4, repository: 'other/repo' },
+      channel: { address: { repository: 'other/repo' } } })
+    expect(h.health.github).toMatchObject({ state: 'ready',
+      detail: '0 notifications; account only; 1 active repositories; next poll ≥ 60s' })
+    expect(calls.some(args => args[1]!.startsWith('repos/old/repo/'))).toBe(false)
+    run.mockRestore()
     h.store.close()
   })
   it('takes in the repository\'s conversation and review comments, on the Issue or PR each is on', async () => {

@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
-import { WakerError, bindingOf, chooseProfile, deleteWaker, profileOf, profilePrompt, saveGroup, saveWaker, setFallback, withProfile } from '../src/app/wakers.ts'
+import { WakerError, bindingOf, chooseProfile, deletePermissionPreset, deleteWaker, listPermissionPresets, profileOf, profilePrompt, saveGroup, savePermissionPreset, saveWaker, setFallback, withProfile } from '../src/app/wakers.ts'
+import { backfillRoleSkills } from '../src/app/projects.ts'
 
 let directory: string
 let store: Store
@@ -82,4 +83,48 @@ it('refuses a group whose leader or member is not an enabled Waker', () => {
     instruction: '', directory: '', match: [], enabled: true })).toThrow(/leader must be an enabled Waker/i)
   expect(() => saveGroup(store, { name: '坏组', brief: '', leaderId: enabled.id, memberIds: [enabled.id, disabled.id],
     instruction: '', directory: '', match: [], enabled: true })).toThrow(/every group member must be an enabled Waker/i)
+})
+
+it('keeps room for a full frontend/App skill roster: 80 skills are stored, 81 are refused', () => {
+  const skills = Array.from({ length: 80 }, (_, index) => `skill-${index}`)
+  const saved = waker('全能前端', '前端', { skills })
+  expect(saved.skills).toHaveLength(80)
+  expect(() => waker('溢出前端', '前端', { skills: [...skills, 'skill-extra'] })).toThrow()
+})
+
+it('keeps a user-edited skill list custom across updates and role backfills', () => {
+  const saved = waker('自定义前端', '前端', { skills: ['ui-craft'], skillsCustom: true })
+  expect(saved.skillsCustom).toBe(true)
+  const updated = saveWaker(store, { name: saved.name, role: saved.role, brief: '', instruction: '', directory: '',
+    skills: ['ui-craft'], tools: [], memory: '', match: [], enabled: true }, saved.id)
+  expect(updated.skillsCustom).toBe(true)
+  expect(backfillRoleSkills(store)).toBe(0)
+  expect(profileOf(store, 'waker', saved.id)?.skills).toEqual(['ui-craft'])
+})
+
+it('creates, renames and deletes reusable permission presets, refusing a duplicate name', () => {
+  const preset = savePermissionPreset(store, { name: '只读巡检', description: '看代码和日志', tools: ['read', 'grep', 'read'] })
+  expect(preset.id).toMatch(/^pm-/)
+  expect(preset.tools).toEqual(['read', 'grep'])
+  expect(listPermissionPresets(store).map(item => item.name)).toEqual(['只读巡检'])
+  expect(() => savePermissionPreset(store, { name: '只读巡检', description: '', tools: ['read'] }))
+    .toThrow(WakerError)
+  try { savePermissionPreset(store, { name: '只读巡检', description: '', tools: ['read'] }) }
+  catch (error) { expect((error as WakerError).status).toBe(409) }
+  const renamed = savePermissionPreset(store, { name: '只读巡检 2', description: '', tools: ['read'] }, preset.id)
+  expect(renamed.id).toBe(preset.id)
+  expect(renamed.createdAt).toBe(preset.createdAt)
+  expect(() => savePermissionPreset(store, { name: '幽灵', description: '', tools: ['read'] }, 'pm-missing'))
+    .toThrow(/not found/i)
+  deletePermissionPreset(store, preset.id)
+  expect(listPermissionPresets(store)).toEqual([])
+  expect(() => deletePermissionPreset(store, preset.id)).toThrow(/not found/i)
+})
+
+it('keeps an employee tool allowlist unchanged when its preset is deleted or edited', () => {
+  const preset = savePermissionPreset(store, { name: '标准实现', description: '', tools: ['read', 'write', 'bash'] })
+  const employee = waker('实现者', '后端', { tools: [...preset.tools] })
+  savePermissionPreset(store, { name: '标准实现', description: '改需求', tools: ['read'] }, preset.id)
+  deletePermissionPreset(store, preset.id)
+  expect(profileOf(store, 'waker', employee.id)?.tools).toEqual(['read', 'write', 'bash'])
 })

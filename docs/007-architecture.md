@@ -132,7 +132,7 @@ The core's codes, such as `timeout`, `policyChanged`, `routed` and `startedTicke
 
 A Ticket keeps each fact once. It is open while it has no `ended`, which records when, by whom, why and with what outcome it ended; what it last said is its latest Assignment Report (`latestReport`); and its Executor Session is named after it (`workerSessionId` in `src/executor/dsh.ts`).
 
-Its fields are typed: `origin`, the admissible Trigger that gave its Eval's batch its strength and the batch itself (`triggerId`, `triggerIds`); `execution`, what the Executor chose (`name`, `directory` and `assignment`); `delivery`, the last failed Input delivery (`error`, `at`), until a delivery succeeds, a new Assignment starts or the Ticket ends; and `follows`, the Threads a Source made it follow, each `{thread, own, closed?}`: `own` when the Ticket opened it, and `closed` with `at` and `outcome` once it closed. Tickets alone writes `follows`; the GitHub Source reads its pull requests with `pullsOf` and `pullOf` (`src/sources/github-pull.ts`).
+Its fields are typed: `origin`, the admissible Trigger that gave its Eval's batch its strength and the batch itself (`triggerId`, `triggerIds`); `execution`, what the Executor chose (`name`, `directory` and `assignment`); `delivery`, the last failed Input delivery (`error`, `at`), until a delivery succeeds, a new Assignment starts or the Ticket ends; and `follows`, the Threads a Source made it follow, each `{thread, own, closed?}`: `own` when the Ticket opened it, and `closed` with `at` and `outcome` once it closed. Tickets alone writes `follows`; the GitHub Source reads its pull requests with `pullsOf`, `pullRefsOf` and `pullOf` (`src/sources/github-pull.ts`). GitHub Threads are repository-scoped on an account-wide binding: the default repository keeps `github:<number>`, any other repository is `github:<owner/name>#<number>`, and default-branch CI is `github:ci:<branch>` or `github:ci:<owner/name>#<branch>`. A legacy `github:<number>` Thread with no repository in its meta recovers the repository from its stored `url`, so an account-only binding can still poll it. The matching KV cursor, stream, CI and retry keys carry the repository, so the same number in two repositories never overwrites the other.
 
 An Input that carries a Trigger records whether a person wrote it, which `waitsForPerson` reads. A Thread also lists in `context` the subscribed Tickets that follow it only for context, and counts in `expired` the Evals of its queued Triggers that expired in a row; an Evaluation records its `primary` Trigger and when its candidate was `delivered`.
 
@@ -360,6 +360,9 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/role-budget.ts` | Per-role budget breach decision: token and wall-clock ceilings, zero means not configured, tokens take precedence so one crossing gives one audit event |
 | `src/app/role-policy.ts` | Pure per-role path, command and domain policy: write/edit paths must match role globs, shell calls must start with allowed programs and pass dangerous-subcommand checks, and web_fetch hosts must be whitelisted |
 | `src/app/role-evals.ts` | Deterministic 21-role baseline: three representative tasks per role, weighted profile/skill/evidence/tool checks, and a strict all-checks-pass verdict |
+| `src/app/installed-skills.ts` | Read-only scan of project, DSH-home and agents skill roots for the workforce editor catalog, deduplicated by skill name |
+| `src/app/skill-format.ts` | Strict Agent Skills open-standard validation for imported `SKILL.md`: YAML frontmatter, required name/description, length and character rules, optional field types, duplicate keys, field-name casing, and directory-name matching |
+| `src/app/skill-import.ts` | Install a skill folder chosen in the workforce editor: validate relative paths and exact `SKILL.md`, parse the strictly validated frontmatter, strip one wrapper folder, stage the package, and swap it into `DSH_HOME/skills` without a partial write |
 | `src/app/role-skills.ts` | Skill supply-chain manifest: found/version/source/license/SHA-256/bytes, a clean/review/blocked scan, and role readiness from missing or blocked packs |
 | `src/app/flow-skills.ts` | Process-node skills: six primary stage packages (intake, dispatch, work, review, quality, done) plus two node specialists (`flow-debug` for bug work, `flow-security` for threat modelling and security review), release left to a human signature, per-node and per-specialist certification, `flowSkillsFor` aggregation, a `flowStageFor` resolver that picks the node and skill from each ticket's project work item or role, and an all-required flow gate for model stages |
 | `scripts/role-eval.ts` | Reproducible baseline CLI: reads the installed skills, evaluates every role, and writes `docs/role-baseline.json` and `docs/role-baseline.md` |
@@ -400,6 +403,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/views/records.ts` | The rows the views share: Triggers, Tickets, Threads, Decisions and Channel links, and `ownersOf`, the owners of follow-ups as one request reads them |
 | `src/app/views/tickets.ts` | The Ticket lists by stage, a Ticket's page, the Mandate basis facts and the Executor's load |
 | `src/app/views/workforce.ts` | The workforce page: Agent Teams availability, the default executor, Wakers and Groups with their assigned and working counts |
+| `src/app/views/skills.ts` | The installed skill catalogue returned to the workforce editor, so skills are added and removed one at a time |
 | `src/app/views/governance.ts` | The governance page: the startup doctor, scorecards, Attempt comparison, approvals, audit, capability center and flows |
 | `src/app/views/threads.ts` | The Thread lists, a Thread's timeline, the search and the Decision list |
 | `src/app/views/sources.ts` | The Source status: each Source instance's state, its last day's counts, and what it filtered and dropped in that day |
@@ -418,7 +422,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/sources/registry.ts` | `SourceRegistry` |
 | `src/sources/host.ts` | `SourceHost`, `SourceContext`, `Health`, `health` and the fixed health texts |
 | `src/sources/poll.ts` | What GitHub and Feishu polling share: `POLL_HORIZON_MS`, `polled`, `cursorAt`, and `pollThreads`, which keeps a failure on its Thread as `pollError` |
-| `src/sources/github.ts` | The GitHub kind and plugin entry, exported as `./github-watch`: a poll round of notifications, the pull requests of open Tickets with their CI, and subscribed Threads |
+| `src/sources/github.ts` | The GitHub kind and plugin entry, exported as `./github-watch`: a poll round of account-wide notifications, every non-archived repository's Issue/PR/comment streams on an account-only binding (`gh repo list`, cached ten minutes), default and open-ticket repositories' default-branch CI, the pull requests of open Tickets with their CI, and subscribed Threads |
 | `src/sources/github-trigger.ts` | GitHub comments, reviews, Issue bodies and CI changes as Triggers, and GitHub addresses |
 | `src/sources/github-pull.ts` | The pull request rules: which pull requests a Ticket follows (`claimPull`, `observePull`), the closes it reports to the Engine, and `pullEndNotices`, the chat notice of a Ticket that ended merged or closed |
 | `src/sources/github-channel.ts` | The GitHub Channel: comments and review thread replies, `sent` or `gone` |
@@ -484,6 +488,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/chat-links.spec.ts` | Durable chat links: record before work, hydration after restart, rebuild from a chat Trigger, and only unsent briefs retried |
 | `tests/chat-review.spec.ts` | Diff review: committed and uncommitted edits against the branch point, an empty review, and a bounded patch |
 | `tests/feishu-read.spec.ts`, `tests/github-read.spec.ts` | Feishu and GitHub reads |
+| `tests/github-account.spec.ts` | Account-level GitHub binding: account-only resolution, CLI requirement, local fallback |
 | `tests/admission-context.spec.ts`, `tests/feishu-image.spec.ts` | The Thread window of assessments, and Feishu image reads |
 | `tests/assessment.spec.ts` | What the MasterAssessor keeps per Eval, and when it lets go |
 | `tests/background.spec.ts` | Waiting for a worker's shell jobs and subagents: an end that woke it, and a host that stops |
@@ -518,6 +523,9 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/panel-eval.spec.tsx` | The Eval stage |
 | `tests/panel-execution.spec.tsx` | The Execution stage |
 | `tests/wakers.spec.ts` | Executor profiles: validation, deletion protection, routing, default executor and profile prompts |
+| `tests/installed-skills.spec.ts` | Installed-skill discovery for the workforce editor: real SKILL.md packages, root precedence, frontmatter parsing and invocation flags |
+| `tests/skill-format.spec.ts` | Strict Agent Skills format rules: frontmatter mapping, name/description limits and character set, optional fields, metadata map, duplicate keys, casing, and directory-name matching |
+| `tests/skill-import.spec.ts` | Skill-folder import: staged writes under the user skill root, wrapper-folder stripping, exact `SKILL.md` casing, strict frontmatter, folder-name matching, traversal and duplicate rejection, single-package detection, and conflict/overwrite |
 | `tests/model-fallback.spec.ts` | Fallback selection: primary stays routable-first and switches only when the primary provider cannot route |
 | `tests/governance.spec.ts` | Governance records: usage totals, configuration snapshot and restore, one-use command approvals, audit, and knowledge search |
 | `tests/approval-rework.spec.ts` | A denied checkpoint calls the rework hook, resumes the same ticket's worker with the denial reason, and lets the worker ask the approver instead of guessing when the reason is vague |
