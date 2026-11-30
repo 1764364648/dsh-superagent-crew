@@ -2,7 +2,7 @@
  * Screenshot-evidence rules: which tickets must hand over real screenshots instead of file names or diffs, and which
  * files count as a screenshot. UI work and any run on a declared test device are evidence-bearing by definition.
  */
-import { inflateSync } from 'node:zlib'
+import { crc32, inflateSync } from 'node:zlib'
 import type { Ticket } from '../core/index.ts'
 
 /** Paths that put a ticket on the interface side: front-end source trees and UI file types. */
@@ -39,6 +39,8 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
     const bitDepth = file[24]!
     const colorType = file[25]!
     const interlace = file[28]!
+    if (![1, 2, 4, 8, 16].includes(bitDepth)) return `PNG 位深非法：${bitDepth}`
+    if (colorType === 3 ? ![1, 2, 4, 8].includes(bitDepth) : ![8, 16].includes(bitDepth)) return `PNG 位深与颜色类型不匹配：${bitDepth}/${colorType}`
     const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 3 ? 1 : colorType === 4 ? 2 : colorType === 6 ? 4 : 0
     if (!channels) return `PNG 颜色类型非法：${colorType}`
     if (!width || !height || width > 20_000 || height > 20_000) return `PNG 尺寸非法：${width}×${height}`
@@ -51,6 +53,10 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
       const length = file.readUInt32BE(offset)
       const type = file.toString('ascii', offset + 4, offset + 8)
       if (offset + 12 + length > file.length) return `PNG 的 ${type || '未知'} 块被截断`
+      // The CRC covers the chunk type and data. A header with internally inconsistent CRC is corruption, not evidence.
+      const storedCrc = file.readUInt32BE(offset + 8 + length)
+      const actualCrc = crc32(file.subarray(offset + 4, offset + 8 + length)) >>> 0
+      if (storedCrc !== actualCrc) return `PNG 的 ${type || '未知'} 块 CRC 校验失败`
       if (type === 'IDAT' && length > 0) idat.push(file.subarray(offset + 8, offset + 8 + length))
       if (type === 'IEND') { sawIend = true; break }
       offset += 12 + length
@@ -58,8 +64,6 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
     if (!sawIend) return 'PNG 缺少 IEND，不是完整图片'
     if (!idat.length) return 'PNG 没有 IDAT 图像数据'
     let raw: Buffer
-    try { raw = inflateSync(Buffer.concat(idat)) }
-    catch { return 'PNG 图像数据无法解压，不是一张可读截图' }
     const bitsPerPixel = channels * bitDepth
     const rowBytes = (pixels: number) => Math.ceil(pixels * bitsPerPixel / 8)
     let expected = 0
@@ -73,6 +77,9 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
         if (passWidth > 0 && passHeight > 0) expected += passHeight * (1 + rowBytes(passWidth))
       }
     }
+    if (expected > 64 * 1024 * 1024) return `PNG 解压后过大（${expected} 字节），不是一张截图`
+    try { raw = inflateSync(Buffer.concat(idat), { maxOutputLength: Math.max(1, expected) }) }
+    catch { return 'PNG 图像数据无法解压或长度超出声明尺寸，不是一张可读截图' }
     if (raw.length !== expected) return `PNG 图像数据长度不对（${raw.length} != ${expected}），不是一张完整截图`
     return undefined
   }

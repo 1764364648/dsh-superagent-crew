@@ -3,6 +3,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { crc32 } from 'node:zlib'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
@@ -223,6 +224,16 @@ it('红证重开清掉旧根因/回归，下一轮交接的新证据才能写进
   expect(reworked.regressionCase).toContain('100 走新价')
 })
 
+/** Build a PNG chunk with a correct CRC, so tests exercise the decoder rather than a hand-waved header. */
+function pngChunk(type: string, data: Buffer): Buffer {
+  const chunk = Buffer.alloc(12 + data.length)
+  chunk.writeUInt32BE(data.length, 0)
+  chunk.write(type, 4)
+  data.copy(chunk, 8)
+  chunk.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type), data])) >>> 0, 8 + data.length)
+  return chunk
+}
+
 it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文本改名都不算', () => {
   const onePixelPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
   expect(screenshotImageOk('shot.png', onePixelPng)).toBeUndefined()
@@ -231,13 +242,12 @@ it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文
   expect(screenshotImageOk('shot.png', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(9000, 7)]))).toContain('IHDR')
   // A header plus an empty IDAT and IEND still has no pixel data; it must not pass as a screenshot.
   const header = onePixelPng.subarray(0, 33)
-  const emptyIdat = Buffer.from([0, 0, 0, 0, 0x49, 0x44, 0x41, 0x54, 0, 0, 0, 0])
-  const iend = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0, 0, 0, 0])
+  const emptyIdat = pngChunk('IDAT', Buffer.alloc(0))
+  const iend = pngChunk('IEND', Buffer.alloc(0))
   expect(screenshotImageOk('shot.png', Buffer.concat([header, emptyIdat, iend, Buffer.alloc(9000)]))).toContain('IDAT')
   // A real PNG with a 70 KB ancillary chunk before IDAT is a normal large screenshot; it must not be called truncated.
   const textData = Buffer.from('k\0' + 'x'.repeat(69_990))
-  const text = Buffer.alloc(12 + textData.length)
-  text.writeUInt32BE(textData.length, 0); text.write('tEXt', 4); textData.copy(text, 8)
+  const text = pngChunk('tEXt', textData)
   expect(screenshotImageOk('shot.png', Buffer.concat([header, text, onePixelPng.subarray(33)]))).toBeUndefined()
   // A real JPEG carries a scan and EOI; a frame header alone is not a screenshot.
   const realJpeg = Buffer.from('/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64')
@@ -246,4 +256,8 @@ it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文
     0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01])
   expect(screenshotImageOk('shot.jpg', fakeJpeg)).toContain('SOS')
   expect(screenshotImageOk('shot.jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))).toContain('SOF')
+  // A corrupted chunk CRC is not a valid screenshot, even if the chunk layout and sizes look plausible.
+  const badCrc = pngChunk('IDAT', onePixelPng.subarray(41, 41 + onePixelPng.readUInt32BE(33)))
+  badCrc[badCrc.length - 1] = (badCrc[badCrc.length - 1]! ^ 0xff)
+  expect(screenshotImageOk('shot.png', Buffer.concat([header, badCrc, iend]))).toContain('CRC')
 })
