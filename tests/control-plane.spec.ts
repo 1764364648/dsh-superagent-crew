@@ -75,6 +75,21 @@ it('requires a live quorum checkpoint, expires it, and consumes it exactly once'
   expect(live?.approvals).toHaveLength(2)
   expect(governance.consumeCheckpoint('c1', 'merge')?.usedAt).toBeTruthy()
   expect(governance.approvedCheckpoint('c1', 'merge')).toBeUndefined()
+  // A pending card is only valid for the attempt/diff it was raised on: the same binding refreshes it in place,
+  // a changed binding withdraws it and raises a fresh card instead of letting an old approval authorise new work.
+  const bound = governance.requestCheckpoint({ ticket: 'c2', subject: 'merge', detail: 'attempt one', binding: 'a1|head1|diff1' })
+  expect(governance.requestCheckpoint({ ticket: 'c2', subject: 'merge', detail: 'attempt one refreshed', binding: 'a1|head1|diff1' }).id)
+    .toBe(bound.id)
+  const changed = governance.requestCheckpoint({ ticket: 'c2', subject: 'merge', detail: 'attempt two', binding: 'a2|head2|diff2' })
+  expect(changed.id).not.toBe(bound.id)
+  expect(changed).toMatchObject({ state: 'pending', binding: 'a2|head2|diff2' })
+  expect(governance.approvals().find(item => item.id === bound.id)?.state).not.toBe('pending')
+  // Screenshots belong to one attempt too: a card raised for attempt A must not be refreshed with attempt B's screen.
+  const attemptCard = governance.requestCheckpoint({ ticket: 'c4', subject: 'merge', detail: 'attempt A', attemptId: 'a1' })
+  governance.saveScreenshots('c4', [{ path: 'shots/old.png', caption: 'attempt A', bytes: 100 }], 'a1')
+  expect(governance.approvals().find(item => item.id === attemptCard.id)?.screenshots).toHaveLength(1)
+  governance.saveScreenshots('c4', [{ path: 'shots/new.png', caption: 'attempt B', bytes: 100 }], 'a2')
+  expect(governance.approvals().find(item => item.id === attemptCard.id)?.screenshots).toHaveLength(1)
   const revoked = governance.requestCheckpoint({ ticket: 'c3', subject: 'merge', detail: 'revoke merge', minutes: 30 })
   expect(governance.decideApproval(revoked.id, 'approved', 'Admin').state).toBe('approved')
   expect(governance.decideApproval(revoked.id, 'denied', 'Admin', '撤回已用审批').state).toBe('denied')

@@ -64,7 +64,10 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
       const storedCrc = file.readUInt32BE(offset + 8 + length)
       const actualCrc = crc32(file.subarray(offset + 4, offset + 8 + length)) >>> 0
       if (storedCrc !== actualCrc) return `PNG 的 ${type || '未知'} 块 CRC 校验失败`
-      if (type === 'PLTE' && length > 0 && length % 3 === 0) plteEntries = length / 3
+      if (type === 'PLTE') {
+        if (length === 0 || length % 3 !== 0 || length / 3 > 256) return `PNG 的 PLTE 长度非法：${length} 字节`
+        plteEntries = length / 3
+      }
       if (type === 'IDAT' && length > 0) idat.push(file.subarray(offset + 8, offset + 8 + length))
       if (type === 'IEND') { sawIend = true; break }
       offset += 12 + length
@@ -116,14 +119,27 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
       row.copy(pixels, y * strideBytes)
       previous = row
     }
-    if (colorType === 3 && bitDepth === 8) {
-      for (const index of pixels) if (index >= plteEntries) return `PNG 调色板索引 ${index} 超出 PLTE 条目`
+    if (colorType === 3) {
+      const max = (1 << bitDepth) - 1
+      for (let y = 0; y < height; y += 1) {
+        const row = pixels.subarray(y * strideBytes, (y + 1) * strideBytes)
+        if (bitDepth === 8) {
+          for (const index of row) if (index >= plteEntries) return `PNG 调色板索引 ${index} 超出 PLTE 条目`
+        } else {
+          for (let x = 0; x < width; x += 1) {
+            const bit = x * bitDepth
+            const index = (row[Math.floor(bit / 8)]! >> (8 - bitDepth - bit % 8)) & max
+            if (index >= plteEntries) return `PNG 调色板索引 ${index} 超出 PLTE 条目`
+          }
+        }
+      }
     }
     const distinct = new Set<number>()
     for (let i = 0; i < pixels.length; i += Math.max(1, Math.floor(pixels.length / 4096))) distinct.add(pixels[i]!)
     if (distinct.size < 8) return `PNG 内容过于单一（只有 ${distinct.size} 种字节值），不像一张界面截图`
     return undefined
   }
+  if (ext !== 'jpg' && ext !== 'jpeg') return '截图只接受 PNG/JPEG；WebP 不再作为证据格式'
   if (file[0] !== 0xff || file[1] !== 0xd8 || file[2] !== 0xff) return 'JPEG 文件头不对'
   // Walk the JPEG segments until SOS. A frame header alone is not a readable screenshot: the scan must actually carry
   // entropy-coded data and end with EOI, otherwise a fake SOF-only blob would pass.
@@ -142,6 +158,7 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
     const length = file.readUInt16BE(offset + 2)
     if (length < 2 || offset + 2 + length > file.length) break
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      if (length < 8) return `JPEG SOF 段过短：${length} 字节，不是一张完整截图`
       const height = file.readUInt16BE(offset + 5)
       const width = file.readUInt16BE(offset + 7)
       if (!width || !height) return 'JPEG 尺寸非法'
@@ -165,6 +182,18 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
         if (!decoded.width || !decoded.height || decoded.data.length < decoded.width * decoded.height * 4) {
           return 'JPEG 解码结果为空，不是一张可读截图'
         }
+        // Decoding only proves the scan is syntactically valid; a solid 64×64 fill is still not a UI capture. Sample the
+        // pixels and require at least a few percent to differ materially from the first pixel, so JPEG ringing on a
+        // solid fill does not sneak through as "content".
+        const first = [decoded.data[0]!, decoded.data[1]!, decoded.data[2]!, decoded.data[3]!]
+        let sampled = 0
+        let changed = 0
+        for (let at = 0; at < decoded.data.length; at += 64) {
+          sampled += 1
+          if (Math.abs(decoded.data[at]! - first[0]!) > 8 || Math.abs(decoded.data[at + 1]! - first[1]!) > 8
+            || Math.abs(decoded.data[at + 2]! - first[2]!) > 8) changed += 1
+        }
+        if (changed < Math.max(4, Math.floor(sampled * 0.02))) return 'JPEG 内容单一，不像一张真实界面截图'
       } catch { return 'JPEG 扫描数据无法解码，不是一张可读截图' }
       return undefined
     }
@@ -177,7 +206,7 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
 export const screenshotMime = (path: string): string | undefined => {
   if (!isScreenshotPath(path)) return undefined
   const ext = path.trim().toLowerCase().split('.').at(-1)
-  return ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg'
+  return ext === 'png' ? 'image/png' : 'image/jpeg'
 }
 
 /** The changed paths that make a ticket interface work, so an approver must see the real screen. */

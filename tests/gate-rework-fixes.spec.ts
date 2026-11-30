@@ -11,8 +11,9 @@ import { addProjectDefect, deferProjectDefect, ensureProjectWorkforce, finishPro
   planProject, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality } from '../src/app/projects.ts'
 import type { Ticket, Trigger } from '../src/core/index.ts'
 import { projectMergeBlockers, verificationBlockers } from '../src/app/verification.ts'
+import { listWakers } from '../src/app/wakers.ts'
 import { screenshotImageOk } from '../src/app/evidence.ts'
-import { JPEG_64, pngOf } from './fixtures/image.ts'
+import { JPEG_1, JPEG_64, JPEG_SOLID_64, pngOf } from './fixtures/image.ts'
 
 let directory: string
 let store: Store
@@ -184,12 +185,35 @@ it('多缺陷交接漏写会重开任务并计入轮次，连续三轮封顶', (
   }
   // The same risk-acceptance path must release a hand-in cap too, not only a quality cap.
   expect(getProject(store, project.id)!.status).toBe('blocked')
+  const capped = getProject(store, project.id)!
+  const qa = capped.workItems.find(work => work.role === 'qa')!
+  qa.status = 'blocked'
+  qa.detail = '验收未通过：金额边界回归还没复验'
+  saveProject(store, capped)
   for (const defect of getProject(store, project.id)!.defects ?? []) {
     deferProjectDefect(store, project.id, defect.id, '已与需求方确认：本迭代只保金额边界，其余文案问题下期处理', 'Admin')
   }
   const released = getProject(store, project.id)!
   expect(released.workItems.some(work => work.status === 'blocked')).toBe(false)
+  expect(released.workItems.find(work => work.role === 'qa')?.status).toBe('done')
   expect(released.status).not.toBe('blocked')
+})
+
+it('立项时新建座位与项目是一个事务：写座位失败不会留下半套编制', () => {
+  const before = listWakers(store).length
+  const original = store.set.bind(store)
+  let writes = 0
+  ;(store as unknown as { set: typeof store.set }).set = (key, value) => {
+    if (key.startsWith(KV.workers.waker.prefix) && (writes += 1) > 1) throw new Error('座位写入失败')
+    return original(key, value)
+  }
+  try {
+    expect(() => planProject(store, { requirement: '改造治理页的审批卡布局与窄屏表现', type: 'ui', risk: 'medium' }, 'Admin'))
+      .toThrow('座位写入失败')
+  } finally {
+    ;(store as unknown as { set: typeof store.set }).set = original
+  }
+  expect(listWakers(store)).toHaveLength(before)
 })
 
 it('停用座位按岗位复用，不新建同名员工；同名不同岗在写入前就报错', () => {
@@ -246,7 +270,14 @@ function pngChunk(type: string, data: Buffer): Buffer {
 it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文本改名都不算', () => {
   const onePixelPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
   const realPng = pngOf()
+  const pad = (bytes: Buffer) => Buffer.concat([bytes, Buffer.alloc(Math.max(0, 9_000 - bytes.length))])
   expect(screenshotImageOk('shot.png', onePixelPng)).toContain('太小')
+  expect(screenshotImageOk('shot.png', pad(onePixelPng))).toContain('太小')
+  expect(screenshotImageOk('shot.jpg', pad(JPEG_1))).toContain('太小')
+  expect(screenshotImageOk('shot.jpg', pad(JPEG_SOLID_64))).toContain('内容单一')
+  expect(screenshotImageOk('shot.webp', pad(Buffer.from([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50]))))
+    .toContain('PNG/JPEG')
+  expect(realPng.length).toBeGreaterThan(8_000)
   expect(screenshotImageOk('shot.png', realPng)).toBeUndefined()
   expect(screenshotImageOk('shot.png', Buffer.concat([Buffer.from('%PDF-1.4 text!!!'), Buffer.alloc(9000, 7)]))).toContain('PNG')
   // A PNG magic number followed by filler has no IHDR and must not pass.
@@ -266,6 +297,22 @@ it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文
   palette[25] = 3
   palette.writeUInt32BE(crc32(palette.subarray(12, 29)) >>> 0, 29)
   expect(screenshotImageOk('shot.png', Buffer.concat([palette, badFilter, iend, Buffer.alloc(9000)]))).toContain('PLTE')
+  // A present PLTE is not enough: its length must be a non-zero multiple of 3 and hold at most 256 entries.
+  const zeroPalette = pngChunk('PLTE', Buffer.alloc(0))
+  expect(screenshotImageOk('shot.png', Buffer.concat([palette, zeroPalette, badFilter, iend, Buffer.alloc(9000)]))).toContain('PLTE')
+  const tooMany = pngChunk('PLTE', Buffer.alloc(257 * 3))
+  expect(screenshotImageOk('shot.png', Buffer.concat([palette, tooMany, badFilter, iend, Buffer.alloc(9000)]))).toContain('PLTE')
+  // 1-bit palette images pack eight pixels per byte; an indexed palette must still reject an out-of-range index.
+  const oneBit = Buffer.from(header)
+  oneBit[24] = 1
+  oneBit[25] = 3
+  oneBit.writeUInt32BE(crc32(oneBit.subarray(12, 29)) >>> 0, 29)
+  const oneEntry = pngChunk('PLTE', Buffer.from([0, 0, 0]))
+  const packedRows = Buffer.alloc(64 * 9)
+  for (let row = 0; row < 64; row += 1) packedRows.fill(0x80, row * 9 + 1, row * 9 + 9)
+  const packedIdat = pngChunk('IDAT', deflateSync(packedRows))
+  expect(screenshotImageOk('shot.png', Buffer.concat([oneBit, oneEntry, packedIdat, iend, Buffer.alloc(9000)])))
+    .toContain('调色板索引')
   // A real PNG with a 70 KB ancillary chunk before IDAT is a normal large screenshot; it must not be called truncated.
   const textData = Buffer.from('k\0' + 'x'.repeat(69_990))
   const text = pngChunk('tEXt', textData)
@@ -273,9 +320,9 @@ it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文
   // A real JPEG carries a scan and EOI; a frame header alone is not a screenshot.
   const realJpeg = Buffer.concat([JPEG_64, Buffer.alloc(9_000 - JPEG_64.length)])
   expect(screenshotImageOk('shot.jpg', realJpeg)).toBeUndefined()
-  const pad = (bytes: Buffer) => Buffer.concat([bytes, Buffer.alloc(Math.max(0, 9_000 - bytes.length))])
-  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01])
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00,
+    0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+    0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x40, 0x00, 0x40, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01])
   expect(screenshotImageOk('shot.jpg', pad(fakeJpeg))).toContain('SOS')
   expect(screenshotImageOk('shot.jpg', pad(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])))).toContain('SOF')
   // SOF+SOS+one filler byte+EOI is not a decodable scan; it must not pass just because the markers line up.

@@ -907,35 +907,37 @@ export function ensureProjectWorkforce(store: Store, roles: ProjectRoleId[]): Wa
       throw new Error(`岗位「${definition.name}」已有同名员工但岗位不同，不能自动补齐；请先改名或调整该员工的岗位`)
     }
   }
-  const created: Waker[] = []
-  for (const role of roles) {
-    const definition = ROLE_LIBRARY[role]
-    const everyone = listWakers(store)
-    // Match the role itself, not a passing mention of "文档" inside a release manager's title. Using the best-role
-    // score prevents one multi-word employee from suppressing the creation of a genuinely different specialist.
-    // A disabled seat still owns its role: reusing it beats creating a second employee with the same name and 409ing.
-    const already = everyone.find(waker => bestRoleFor(waker) === role)
-    if (already) {
-      // Reuse the seat but add the role's general skills; a project-specific skill stays first and is never replaced.
-      const skills = mergeRoleSkills(already.skills, definition.skills)
-      const needsProfile = already.roleProfile === undefined || already.roleProfile.version !== definition.profile.version
-      const needsTools = already.tools.length === 0
-      if (skills.length > already.skills.length || needsProfile || needsTools || !already.enabled) {
-        saveWaker(store, { name: already.name, role: already.role, brief: already.brief, instruction: already.instruction,
-          directory: already.directory, skills, tools: needsTools ? definition.profile.tools : already.tools, memory: already.memory,
-          roleProfile: needsProfile ? definition.profile : already.roleProfile,
-          ...(already.model ? { model: already.model } : {}), match: already.match, enabled: true }, already.id)
+  return store.atomic(() => {
+    const created: Waker[] = []
+    for (const role of roles) {
+      const definition = ROLE_LIBRARY[role]
+      const everyone = listWakers(store)
+      // Match the role itself, not a passing mention of "文档" inside a release manager's title. Using the best-role
+      // score prevents one multi-word employee from suppressing the creation of a genuinely different specialist.
+      // A disabled seat still owns its role: reusing it beats creating a second employee with the same name and 409ing.
+      const already = everyone.find(waker => bestRoleFor(waker) === role)
+      if (already) {
+        // Reuse the seat but add the role's general skills; a project-specific skill stays first and is never replaced.
+        const skills = mergeRoleSkills(already.skills, definition.skills)
+        const needsProfile = already.roleProfile === undefined || already.roleProfile.version !== definition.profile.version
+        const needsTools = already.tools.length === 0
+        if (skills.length > already.skills.length || needsProfile || needsTools || !already.enabled) {
+          saveWaker(store, { name: already.name, role: already.role, brief: already.brief, instruction: already.instruction,
+            directory: already.directory, skills, tools: needsTools ? definition.profile.tools : already.tools, memory: already.memory,
+            roleProfile: needsProfile ? definition.profile : already.roleProfile,
+            ...(already.model ? { model: already.model } : {}), match: already.match, enabled: true }, already.id)
+        }
+        continue
       }
-      continue
+      const draft: WakerDraft = { name: definition.name, role: definition.name, brief: definition.charter,
+        instruction: `你是本项目由项目经理选中的「${definition.name}」。只承担这个岗位的职责：${definition.charter} `
+          + '按任务简报交付，不越权改写其他岗位的产出；发现问题写进结果，不替其他岗位做决定。',
+        directory: '', skills: definition.skills, tools: definition.profile.tools, memory: '', roleProfile: definition.profile,
+        match: definition.terms, enabled: true }
+      created.push(saveWaker(store, draft))
     }
-    const draft: WakerDraft = { name: definition.name, role: definition.name, brief: definition.charter,
-      instruction: `你是本项目由项目经理选中的「${definition.name}」。只承担这个岗位的职责：${definition.charter} `
-        + '按任务简报交付，不越权改写其他岗位的产出；发现问题写进结果，不替其他岗位做决定。',
-      directory: '', skills: definition.skills, tools: definition.profile.tools, memory: '', roleProfile: definition.profile,
-      match: definition.terms, enabled: true }
-    created.push(saveWaker(store, draft))
-  }
-  return created
+    return created
+  })
 }
 
 /**
@@ -1537,6 +1539,9 @@ export function syncProjectStatus(project: Project): Project {
 
 /** Build a project from a requirement, staffing it from the current digital-employee roster. */
 export function planProject(store: Store, input: ProjectPlanInput, actor = 'Admin'): Project {
+  // Staffing and project creation are one unit: if the project cannot be built (bad pin, staffing failure, a save
+  // error), do not leave newly created seats behind as a half-applied plan.
+  return store.atomic(() => {
   const requirement = clean(input.requirement)
   if (!requirement) throw new Error('需求不能为空')
   if (requirement.length > 2000) throw new Error('需求最多 2000 字')
@@ -1626,6 +1631,7 @@ export function planProject(store: Store, input: ProjectPlanInput, actor = 'Admi
   syncProjectGates(project)
   syncProjectStatus(project)
   return project
+  })
 }
 
 /** Persist a project and its event in one write. */
@@ -1972,12 +1978,16 @@ const defectSection = (text: string | undefined, id: string): string | undefined
   return lines.slice(from, next > from ? next : undefined).join('\n')
 }
 
+/** Placeholder text mentions the field without supplying evidence; it must not count as a root cause or regression. */
+const PLACEHOLDER_EVIDENCE = /(未确认|待确认|不确定|不知道|未知|todo|tbd|n\/?a|unknown)|^(?:无|暂无|没有|-+|—+|…+)[。.!！?？]*$/i
+
 /** A hand-in report may carry the cause and the regression check; read them from the lines the roles are told to write. */
 const parseDefectCause = (detail?: string): string | undefined => {
   if (!detail) return undefined
   const line = detail.split(/[\n；;]/).map(item => item.trim())
     .find(item => /^(根因|原因|root cause)[:：]/.test(item))
-  return line?.replace(/^(根因|原因|root cause)[:：]/, '').trim().slice(0, 600) || undefined
+  const cause = line?.replace(/^(根因|原因|root cause)[:：]/, '').trim().slice(0, 600)
+  return cause && !PLACEHOLDER_EVIDENCE.test(cause) ? cause : undefined
 }
 
 /** `回归用例：<command + what it asserts>`; without this line a defect cannot close. */
@@ -1985,7 +1995,8 @@ const parseRegressionCase = (detail?: string): string | undefined => {
   if (!detail) return undefined
   const line = detail.split(/[\n；;]/).map(item => item.trim())
     .find(item => /^(回归用例|回归|regression)[:：]/.test(item))
-  return line?.replace(/^(回归用例|回归|regression)[:：]/, '').trim().slice(0, 600) || undefined
+  const regression = line?.replace(/^(回归用例|回归|regression)[:：]/, '').trim().slice(0, 600)
+  return regression && !PLACEHOLDER_EVIDENCE.test(regression) ? regression : undefined
 }
 
 /**
@@ -2018,7 +2029,7 @@ export function deferProjectDefect(store: Store, projectId: string, defectId: st
       if (item.status !== 'blocked') continue
       // Both quality caps and hand-in caps leave an item blocked; QA can also be blocked on the same defects. Once a
       // person accepts the remaining risk, every item that was only waiting on those defects must stop blocking.
-      const waiting = IMPLEMENT_ROLES.includes(item.role) || /缺陷|验证|质量|返工|门禁|交接/.test(item.detail ?? '')
+      const waiting = IMPLEMENT_ROLES.includes(item.role) || /缺陷|验证|验收|复核|复验|质量|返工|门禁|交接|QA/i.test(item.detail ?? '')
       if (!waiting) continue
       item.status = 'done'
       item.detail = `风险接受后放行：${defect.id} 已转 deferred，${item.title} 不再返工`
@@ -2407,7 +2418,7 @@ function defectBrief(project: Project, role: ProjectRoleId): string[] {
       rules.push('返工交付硬要求：每张缺陷写独立一段，段首写缺陷编号（机器按编号解析；缺这一段这张缺陷不会转“待验证”）：\n'
         + 'D-1\n根因：<确认到的原因，一句话>\n回归用例：<命令 + 断言，旧代码必须红、新代码必须绿>\n'
         + 'D-2\n根因：…\n回归用例：…\n'
-        + '你只能把缺陷转到“待验证”，不能关单；关单由 QA 复验决定。给不出根因就写「根因：未确认」并说明缺什么证据，不要编。')
+        + '你只能把缺陷转到“待验证”，不能关单；关单由 QA 复验决定。给不出根因就写清卡在哪、缺什么证据，并留在待返工，不能写“未确认/无/TODO”混过去。')
     }
   }
   if (role === 'qa' || role === 'ui-operator') {

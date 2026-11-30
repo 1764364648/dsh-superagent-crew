@@ -12,7 +12,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { access, constants } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { lockSync } from 'proper-lockfile'
@@ -717,9 +717,19 @@ export class Runtime extends Service implements SourceHost {
     const review = this.store.get(KV.chat.review(ticketId))
     const evidence = last ? this.governance.attempt(ticketId, last.id) : undefined
     const record = this.store.get(KV.governance.merge(ticketId))
-    const checkpoint = this.governance.approvedCheckpoint(ticketId, 'merge')
+    let checkpoint = this.governance.approvedCheckpoint(ticketId, 'merge')
     // The patch a person is asked to sign off on: the attempt's own diff first, the ticket-level review as fallback.
     const patchText = (evidence?.patch?.trim() ? evidence.patch : review?.patch ?? '')
+    // A checkpoint authorizes one exact attempt/head/patch. A quality rework or a new attempt changes that binding, so an
+    // older pending or approved card must not be able to wave the new change through.
+    const binding = createHash('sha256')
+      .update(`${last?.id ?? ''}|${evidence?.head ?? ''}|${patchText}`).digest('hex').slice(0, 20)
+    if (checkpoint && checkpoint.binding !== binding) {
+      const reason = 'attempt、head 或 diff 已变，旧合并审批卡作废，必须对新改动重新人审'
+      if (checkpoint.state === 'pending') this.governance.withdrawCheckpoint(checkpoint.id, reason)
+      else this.governance.decideApproval(checkpoint.id, 'denied', 'system', reason)
+      checkpoint = undefined
+    }
     const filesForReview = this.filesForReview(ticketId)
     // A UI change or a run on a declared device must hand over the real screen; the gate refuses without one. The
     // interface check reads the same file list the approver sees, so a ticket whose only diff is in the ticket-level
@@ -764,6 +774,8 @@ export class Runtime extends Service implements SourceHost {
         evidence: evidenceText,
         diff: patch,
         diffTruncated: evidence?.truncated ?? review?.truncated,
+        binding,
+        ...(last?.id ? { attemptId: last.id } : {}),
         ...(shots.length ? { screenshots: shots.map(image => ({ path: image.path,
           ...(image.caption ? { caption: image.caption } : {}) })) } : {}),
         minutes: 120 })
@@ -901,6 +913,9 @@ export class Runtime extends Service implements SourceHost {
     return proposeStaffing(this.ctx, this.store, input)
   }
   createProject(input: ProjectPlanInput, actor: string): Project {
+    // Planning seats and saving the project are one transaction: a save or audit failure must not leave seats behind
+    // for a project that was never created.
+    return this.store.atomic(() => {
     // The panel says an omitted repository falls back to the configured execution repository; make the saved project
     // carry that path so PR/merge and worktree checks see the same repository the executor will use.
     const repository = input.repository?.trim() || this.store.settings().executor.repository.trim()
@@ -910,6 +925,7 @@ export class Runtime extends Service implements SourceHost {
     this.governance.audit({ kind: 'config', actor, action: 'project-plan',
       detail: `${project.id} ${project.title}: ${project.type}/${project.risk}, PM selected ${project.team.length} roles, DRI ${project.dri}${project.blockers.length ? `, blockers ${project.blockers.length}` : ''}` })
     return project
+    })
   }
   /**
    * One program covering several repositories: each target becomes a normal single-repository project.

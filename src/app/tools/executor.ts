@@ -69,7 +69,7 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
       description: 'Submit real screenshots as approval evidence: the rendered UI after a UI change, or a run\'s screen on a declared device. A file list or diff is not a screenshot.',
       schema: z.object({
         screenshots: z.array(z.object({
-          path: z.string().trim().min(1).max(600).describe('Workspace screenshot: shots/home.png (PNG/JPEG/WebP).'),
+          path: z.string().trim().min(1).max(600).describe('Workspace screenshot: shots/home.png (PNG/JPEG).'),
           caption: z.string().trim().max(160).optional().describe('What it proves, e.g. “审批页：改动”.'),
         }).strict()).min(1).max(8).describe('Real screenshots, one per changed surface.'),
       }).strict(),

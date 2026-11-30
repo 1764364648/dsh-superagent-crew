@@ -146,7 +146,8 @@ Two lines are machine-read and must appear verbatim, each on its own line, when 
 
 A defect cannot be closed without both lines. A green QA run alone does not close it: the orchestrator keeps the
 defect in `verification` and the QA/release gate keeps refusing until the cause and the regression case are on
-record. If the fixer cannot state a cause, say `根因：未确认` and name the missing evidence instead of inventing one.
+record. If the fixer cannot state a cause, name what is blocking and what evidence is missing, and leave the defect owed;
+never write `未确认`/`无`/`TODO` to get past the check.
 
 ## Attribution
 

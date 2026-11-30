@@ -181,7 +181,9 @@ export function governanceView(input: {
         .some(event => event.node === 'quality' && event.status === 'done')
       // UI work and a run on a declared device must hand over the real screen; the panel shows it beside the diff.
       const needShots = screenshotRequirement(ticket, latest?.files ?? review?.files ?? [])
-      const shotCount = store.get(KV.governance.screenshots(ticket.id))?.images.length ?? 0
+      const shotRecord = store.get(KV.governance.screenshots(ticket.id))
+      // A screenshot is evidence for one attempt; an old screenshot must not make the current attempt look covered.
+      const shotCount = shotRecord && latest && shotRecord.assignmentId === latest.assignmentId ? shotRecord.images.length : 0
       const checks: MergeCheck[] = [
         { key: 'ended', label: '工单已结束', ok: !!ticket.ended, detail: ticket.ended ? ticket.ended.at : '仍开放' },
         { key: 'report', label: '最新报告 ready', ok: report === 'ready', detail: report ?? '没有报告' },

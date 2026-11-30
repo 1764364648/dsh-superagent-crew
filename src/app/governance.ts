@@ -60,6 +60,10 @@ export interface Approval {
   requiredApprovals?: number
   approvals?: { actor: string; at: string; note?: string }[]
   expired?: boolean
+  /** The attempt/head/patch this checkpoint authorizes; a new attempt or patch makes an older card stale. */
+  binding?: string
+  /** The attempt whose screenshots this card carries, so a newer screen is not attached to an older diff. */
+  attemptId?: string
 }
 /** Real screenshots a ticket's worker submitted; copies kept outside the worktree so a merge or prune cannot lose them. */
 export interface ScreenshotEvidence {
@@ -676,7 +680,10 @@ export class Governance {
     this.store.set(KV.governance.screenshots(ticket), record)
     // A checkpoint already waiting for this ticket gets the screenshots too, so the person reviewing it sees them without a reopen.
     for (const approval of this.approvals()) {
-      if (approval.ticket !== ticket || approval.state !== 'pending') continue
+      if (approval.ticket !== ticket || approval.state !== 'pending' || approval.subject !== 'merge') continue
+      // Screenshots belong to one attempt. A card raised for an older attempt must not be refreshed with a newer
+      // screen while still showing the old diff; mergeCheck withdraws it and raises a fresh card instead.
+      if (!assignmentId || approval.attemptId !== assignmentId) continue
       this.store.set(KV.governance.approval(approval.id), { ...approval,
         screenshots: merged.map(image => ({ path: image.path, ...(image.caption ? { caption: image.caption } : {}) })).slice(0, 8) })
     }
@@ -710,10 +717,23 @@ export class Governance {
   /** Raise a human checkpoint with a reason, optional evidence, optionally the actual diff, and real screenshots. */
   requestCheckpoint(input: { ticket: string; subject: Approval['subject']; detail: string; evidence?: string;
     diff?: string; diffTruncated?: boolean; screenshots?: { path: string; caption?: string }[];
-    requiredApprovals?: number; minutes?: number }): Approval {
+    requiredApprovals?: number; minutes?: number; binding?: string; attemptId?: string }): Approval {
     const existing = this.approvals().find(item => item.kind === 'checkpoint' && item.ticket === input.ticket
       && item.subject === input.subject && item.state === 'pending' && !item.expired)
-    if (existing) return existing
+    if (existing && (!input.binding || !existing.binding || existing.binding === input.binding)) {
+      const next: Approval = { ...existing, detail: input.detail.slice(0, 2000),
+        ...(input.evidence ? { evidence: input.evidence.slice(0, 4000) } : {}),
+        ...(input.diff?.trim() ? { diff: input.diff.slice(0, 20_000) } : {}),
+        ...(input.diff?.trim() && (input.diffTruncated || input.diff.length > 20_000) ? { diffTruncated: true } : {}),
+        ...(input.screenshots?.length ? { screenshots: input.screenshots.slice(0, 8).map(image => ({ path: image.path,
+          ...(image.caption ? { caption: image.caption.slice(0, 160) } : {}) })) } : {}),
+        ...(input.binding ? { binding: input.binding } : {}), ...(input.attemptId ? { attemptId: input.attemptId } : {}) }
+      this.store.set(KV.governance.approval(existing.id), next)
+      this.audit({ kind: 'checkpoint', actor: 'executor', action: 'updated', ticket: input.ticket,
+        detail: `${input.subject}: pending card ${existing.id} refreshed in place` })
+      return next
+    }
+    if (existing) this.withdrawCheckpoint(existing.id, '同一工单的改动或 attempt 已变，旧审批卡作废，重新发起人审')
     const minutes = Math.max(1, Math.min(24 * 60, input.minutes ?? 60))
     const approval: Approval = { id: `ap-${randomUUID().slice(0, 10)}`, at: now(), ticket: input.ticket,
       command: `${input.subject}: ${input.detail}`.slice(0, 4000), category: `checkpoint:${input.subject}`,
@@ -724,7 +744,8 @@ export class Governance {
       ...(input.screenshots?.length ? { screenshots: input.screenshots.slice(0, 8).map(image => ({ path: image.path,
         ...(image.caption ? { caption: image.caption.slice(0, 160) } : {}) })) } : {}),
       expiresAt: new Date(Date.now() + minutes * 60_000).toISOString(),
-      requiredApprovals: Math.max(1, Math.min(5, input.requiredApprovals ?? 1)), approvals: [] }
+      requiredApprovals: Math.max(1, Math.min(5, input.requiredApprovals ?? 1)), approvals: [],
+      ...(input.binding ? { binding: input.binding } : {}), ...(input.attemptId ? { attemptId: input.attemptId } : {}) }
     this.store.set(KV.governance.approval(approval.id), approval)
     this.audit({ kind: 'checkpoint', actor: 'executor', action: 'request', ticket: input.ticket,
       detail: `${input.subject}: ${input.detail.slice(0, 240)} (${approval.requiredApprovals} approver(s), until ${approval.expiresAt})` })
