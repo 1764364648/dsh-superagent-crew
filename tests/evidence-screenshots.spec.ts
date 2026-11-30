@@ -372,7 +372,12 @@ it('refuses a UI ready report when no diff could be captured, instead of deferri
   // No UI file and no captured diff: the ticket's own words still make the screen mandatory.
   await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
     .rejects.toThrow(/Ready needs a screenshot/)
-  expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!.ok).toBe(false)
+  // A screenshot alone must not turn the same empty diff into a ready report: there is still nothing to merge.
+  const shot = screenshot(h, ticket.id, 'no-diff.png')
+  await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '按钮' }] })
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+    .rejects.toThrow(/还没有可审的代码改动/)
+  expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'diff')!.ok).toBe(false)
 })
 
 it('asks no interface screenshot of an Android app nobody declared a device for, but still asks it of desktop work', () => {

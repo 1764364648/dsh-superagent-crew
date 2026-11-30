@@ -23,7 +23,7 @@ import { SourceRegistry } from '../sources/registry.ts'
 import { Commands } from '../infra/commands.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, executionRoot, ticketEnvironment, type Variable } from './execution-environment.ts'
-import { MAX_SCREENSHOT_BYTES, isScreenshotPath, screenshotImageOk, screenshotRequirement } from './evidence.ts'
+import { MAX_SCREENSHOT_BYTES, describesUiWork, isScreenshotPath, screenshotImageOk, screenshotRequirement } from './evidence.ts'
 import { KNOWN_WORKER_TOOLS, governanceView, type DoctorCheck, type DoctorReport, type GovernanceView, type MergeCheck } from './views/governance.ts'
 import { listGroups, listWakers, profileOf } from './wakers.ts'
 import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjectTicket, blockProjectItem, cancelProject, decideProjectGate as decideProjectGateModel, finishProjectItem, getProject,
@@ -556,6 +556,7 @@ export class Runtime extends Service implements SourceHost {
     const record = await captureChatReview((argv, cwd, signal) => runAsWorker(this.ctx.subprocess, argv, cwd, signal), directory,
       this.lifetime, new Date().toISOString(), undefined, tree || undefined).catch(() => undefined)
     if (record) this.store.set(KV.chat.review(ticket.id), record)
+    else this.store.delete(KV.chat.review(ticket.id))
   }
   /** Run one git command in a workspace, returning trimmed stdout or throwing with stderr. */
   private async git(directory: string, args: string[]): Promise<string> {
@@ -698,9 +699,17 @@ export class Runtime extends Service implements SourceHost {
     // A UI-only attempt has no attempt-level files until the review is captured, which normally happens at ticket end.
     // Capture it here so a ready report sees the same diff the merge gate will see instead of passing without a screen.
     if (!this.filesForReview(ticketId).length) await this.captureTicketReview(ticket)
+    // Ready must carry a reviewable diff, even for a UI-only ticket: a screenshot without code cannot be merged, and
+    // passing ready here would only move the failure to the merge gate after the work is already handed in.
+    const files = this.filesForReview(ticketId)
+    // A UI ticket with no diff and no declared device cannot be merged; fail at hand-in instead of after the worker
+    // can no longer submit. A declared test resource is different: its screenshot is the evidence of the run.
+    if (!files.length && !(ticket.execution?.testResources ?? []).length && describesUiWork(ticket)) {
+      return '还没有可审的代码改动：先把改动留在工单工作树，再交截图和 ready'
+    }
     // The ready report must apply the same file list the merge gate sees, otherwise UI-only work whose diff lives in
     // the ticket-level review is allowed to report ready without a screenshot and only fails later at merge.
-    const requirement = screenshotRequirement(ticket, this.filesForReview(ticketId))
+    const requirement = screenshotRequirement(ticket, files)
     if (!requirement) return undefined
     // Screenshots from an earlier assignment say nothing about the current hand-in: after a rework they are stale.
     const record = this.governance.screenshots(ticketId)
@@ -744,6 +753,9 @@ export class Runtime extends Service implements SourceHost {
     // patch; without this capture the binding recorded now would differ from the one mergeCheck computes later.
     const last = ticket.assignments.at(-1)
     if (last) await this.captureAttempt(ticketId, last.id, 'end')
+    // A UI-only attempt can have no attempt-level files; capture the ticket review before binding so the screen the
+    // worker is handing in is bound to the same diff ready and merge will validate.
+    if (!this.filesForReview(ticketId).length) await this.captureTicketReview(ticket)
     const record = this.governance.saveScreenshots(ticketId, saved, last?.id, note,
       this.checkpointBinding(ticketId))
     const requirement = screenshotRequirement(ticket, this.filesForReview(ticketId))
@@ -880,6 +892,14 @@ export class Runtime extends Service implements SourceHost {
     const directory = ticket.execution?.directory ?? ''
     const repository = this.store.settings().executor.repository
     if (!directory || !repository) throw new Error('Ticket has no worktree or repository')
+    // The gate checked evidence from an earlier capture. Recompute the whole tree (including staged/ignored files)
+    // immediately before committing, so a file added after the review cannot ride along in `git add -A`.
+    const reviewed = ticket.assignments.length ? this.governance.attempt(ticketId, ticket.assignments.at(-1)!.id)?.tree ?? '' : ''
+    const head = await this.git(directory, ['rev-parse', 'HEAD']).catch(() => '')
+    const currentTree = head ? await this.workingTree(directory, head) : ''
+    if (!reviewed || !currentTree || currentTree !== reviewed) {
+      throw new Error('Workspace changed after the reviewed tree; submit a new screenshot and ready again before merging')
+    }
     const repoStatus = await this.git(repository, ['status', '--porcelain'])
     if (repoStatus) throw new Error('Target repository has uncommitted changes; clean it before merging')
     // A worker commonly leaves edits uncommitted; commit them so the merge carries all of the reviewed diff.
@@ -1687,15 +1707,7 @@ export class Runtime extends Service implements SourceHost {
   }
   /** Reads the worker's worktree with git and stores the review, so the ticket page survives the worker's session ending. */
   private async captureReview(ticket: Ticket): Promise<void> {
-    const directory = ticket.execution?.directory
-    if (!directory) return
-    try {
-      const review = await captureChatReview((argv, cwd, signal) =>
-        runAsWorker(this.ctx.subprocess, argv, cwd, AbortSignal.any([signal, this.lifetime])), directory, this.lifetime)
-      if (review) this.store.set(KV.chat.review(ticket.id), review)
-    } catch (error) {
-      this.ctx.logger.warn('dsh-superagent could not capture a ticket diff: %s', String(error))
-    }
+    await this.captureTicketReview(ticket)
   }
   /** The shared ticket list as a chief-of-staff chat sees it: open tickets, their latest report brief, and open questions. */
   private chatStatus() {

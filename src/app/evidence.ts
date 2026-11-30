@@ -136,9 +136,25 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
         }
       }
     }
+    // A solid or 1×1 image padded to 8 KB is not a screenshot of an interface. For a packed low-bit image the bytes
+    // are not pixel values (a valid two-colour 1-bit UI can contain only 0x55/0xAA), so sample the decoded samples.
     const distinct = new Set<number>()
-    for (let i = 0; i < pixels.length; i += Math.max(1, Math.floor(pixels.length / 4096))) distinct.add(pixels[i]!)
-    if (distinct.size < 8) return `PNG 内容过于单一（只有 ${distinct.size} 种字节值），不像一张界面截图`
+    const total = width * height
+    const step = Math.max(1, Math.floor(total / 4096))
+    if (bitDepth < 8) {
+      const max = (1 << bitDepth) - 1
+      for (let pixel = 0; pixel < total; pixel += step) {
+        const y = Math.floor(pixel / width)
+        const bit = (pixel % width) * bitDepth
+        const value = (pixels[y * strideBytes + Math.floor(bit / 8)]! >> (8 - bitDepth - bit % 8)) & max
+        distinct.add(value)
+      }
+      if (distinct.size < 2) return `PNG 内容过于单一（只有 ${distinct.size} 种像素值），不像一张界面截图`
+    } else {
+      for (let i = 0; i < pixels.length; i += Math.max(1, Math.floor(pixels.length / 4096))) distinct.add(pixels[i]!)
+      const floor = colorType === 3 ? 2 : 8
+      if (distinct.size < floor) return `PNG 内容过于单一（只有 ${distinct.size} 种字节值），不像一张界面截图`
+    }
     return undefined
   }
   if (ext !== 'jpg' && ext !== 'jpeg') return '截图只接受 PNG/JPEG；WebP 不再作为证据格式'
@@ -218,6 +234,10 @@ export const uiChanges = (files: readonly { path: string }[]): string[] =>
 /** Whether this ticket works on an Android app, judged by its changed paths and by what the ticket says it is. */
 export const androidWork = (files: readonly { path: string }[], text: string): boolean =>
   files.some(file => ANDROID_PATH.test(file.path)) || ANDROID_WORD.test(text)
+
+/** Whether the ticket's own wording describes interface work (used to fail closed when no diff could be captured). */
+export const describesUiWork = (ticket: Pick<Ticket, 'title' | 'execution'>): boolean =>
+  UI_WORD.test(`${ticket.title} ${ticket.execution?.assignment ?? ''}`)
 
 /**
  * Why this ticket must submit screenshots, or undefined when it need not. A declared test resource always requires one,

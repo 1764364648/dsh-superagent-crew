@@ -393,6 +393,16 @@ it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文
   const packedIdat = pngChunk('IDAT', deflateSync(packedRows))
   expect(screenshotImageOk('shot.png', Buffer.concat([oneBit, oneEntry, packedIdat, iend, Buffer.alloc(9000)])))
     .toContain('调色板索引')
+  // A valid two-colour 1-bit UI is legitimate: packed bytes 0x55/0xAA are not "only two byte values" in a bad sense.
+  const twoEntries = pngChunk('PLTE', Buffer.from([0, 0, 0, 255, 255, 255]))
+  const twoRows = Buffer.alloc(64 * 9)
+  for (let row = 0; row < 64; row += 1) {
+    twoRows[row * 9] = 0
+    twoRows.fill(row % 2 ? 0x55 : 0xaa, row * 9 + 1, row * 9 + 9)
+  }
+  const twoIdat = pngChunk('IDAT', deflateSync(twoRows))
+  expect(screenshotImageOk('shot.png', Buffer.concat([oneBit, twoEntries, twoIdat, iend, Buffer.alloc(9000)])))
+    .toBeUndefined()
   // A real PNG with a 70 KB ancillary chunk before IDAT is a normal large screenshot; it must not be called truncated.
   const textData = Buffer.from('k\0' + 'x'.repeat(69_990))
   const text = pngChunk('tEXt', textData)
