@@ -1905,7 +1905,9 @@ export function markDefectsFixed(project: Project, actor = 'System', handIn?: st
     const scoped = defectSection(handIn, defect.id) ?? (owed.length === 1 ? handIn : undefined)
     if (!scoped && owed.length > 1) { unreported.push(defect.id); continue }
     const cause = parseDefectCause(scoped)
-    const regression = parseRegressionCase(scoped) ?? parseRegressionCase(regressionCase)
+    // With several defects, only the section that names this id may supply its regression case; a separate argument
+    // is a single-defect convenience, never a paragraph to mine for someone else's case.
+    const regression = parseRegressionCase(scoped) ?? (owed.length === 1 ? parseRegressionCase(regressionCase) : undefined)
     defect.status = 'fixed'
     defect.fixedBy = actor
     defect.fixedAt = now()

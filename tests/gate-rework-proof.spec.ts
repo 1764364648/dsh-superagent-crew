@@ -118,6 +118,8 @@ it('质量不合格自动返工：缺陷建单、修复待验证、绿证关闭�
   // 3) 实现岗干完 = 缺陷转"待验证"，不是直接关闭；每张缺陷按编号各解析自己那一段
   const fixed = markDefectsFixed(getProject(store, project.id)!, '实现工程师',
     'D-1\n根因：变速换算未按当前倍速重算\n回归用例：node repeat.cjs 断言 3600×→1× 首帧 ±1 秒\n\n'
+    + 'D-2\n根因：切换倍速时未重算上一帧时间戳',
+    'D-1\n根因：变速换算未按当前倍速重算\n回归用例：node repeat.cjs 断言 3600×→1× 首帧 ±1 秒\n\n'
     + 'D-2\n根因：切换倍速时未重算上一帧时间戳')
   saveProject(store, fixed)
   const afterFix = getProject(store, project.id)!
