@@ -54,6 +54,33 @@ it('honours the explicit check kind instead of reclassifying the command and mis
   expect((getProject(h.runtime.store, project.id)!.defects ?? [])[0]?.status).toBe('closed')
 })
 
+it('a red run clears recovery evidence even when no implementation item is done', async () => {
+  h = await startRuntime()
+  directory = mkdtempSync(join(tmpdir(), 'project-quality-red-empty-'))
+  let project = planProject(h.runtime.store, { requirement: '修复发票金额边界并补单测', type: 'bugfix', risk: 'low',
+    repository: directory }, 'Admin')
+  saveProject(h.runtime.store, project)
+  project = updateProjectVerification(h.runtime.store, project.id, { enforced: true, reviewPasses: 1, required: ['unit'] }, 'Admin')
+  recordReview(project, { verdict: 'passed', summary: '已复核', findings: [] }, '审查员', 1)
+  addProjectDefect(project, { title: '旧单元测试未通过：node -e "process.exit(1)"', severity: 'major',
+    command: 'node -e "process.exit(1)"', checkKind: 'unit', evidence: 'OLD FAIL' })
+  markDefectsFixed(project, '实现工程师', '根因：旧实现\n回归用例：node -e "process.exit(1)" 修复后应通过')
+  saveProject(h.runtime.store, project)
+  const reader = (text: string) => ({ readFrom: () => ({ text, nextOffset: text.length, lossy: false }) })
+  h.subprocess.spawn.mockImplementation(spec => {
+    const argv = [...spec.argv]
+    const failing = argv.join(' ').includes('process.exit(1)')
+    return { done: Promise.resolve({ exitCode: failing ? 1 : 0, signal: null }),
+      collected: { stdout: reader(failing ? 'boom' : ''), stderr: reader('') } }
+  })
+  await h.runtime.runProjectQuality(project.id, { checks: [{ kind: 'unit', command: 'node -e "process.exit(1)"' }] }, 'Admin')
+  const old = (getProject(h.runtime.store, project.id)!.defects ?? [])[0]!
+  // The rebase runs before requeue decides there is no done item to reopen; the stale recovery must not survive.
+  expect(old.status).toBe('reopened')
+  expect(old.rootCause).toBeUndefined()
+  expect(old.regressionCase).toBeUndefined()
+})
+
 it('a red quality run requeues the item and opens a fresh in-progress defect, not only a green run', async () => {
   h = await startRuntime()
   directory = mkdtempSync(join(tmpdir(), 'project-quality-red-'))
