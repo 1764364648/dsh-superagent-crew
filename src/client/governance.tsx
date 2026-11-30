@@ -1,9 +1,10 @@
-/** Governance page: startup doctor, budgets, configuration rollback, scorecards, attempts, approvals, audit, capabilities, and flows. */
+/** Governance console: project intake and delivery detail first, then approvals, health, capacity, policy, registry, runs, eval and audit. */
 import { Fragment, useState } from 'react'
 import { usePoll, type GovernanceView, type WorkforceView } from './api.ts'
+import { Block, Chip, ConsoleHead, Empty, Metric, Tag } from './console-kit.tsx'
 import { Button, Icon, Input } from './controls.tsx'
 import { usePanel } from './provider.tsx'
-import { ConfirmButton, LoadState, Section } from './widgets.tsx'
+import { ConfirmButton, LoadState } from './widgets.tsx'
 import type { ProjectPlanInput, ProjectStaffing } from '../app/projects.ts'
 
 const at = (value: string | undefined): string => value ? new Date(value).toLocaleString() : '—'
@@ -20,6 +21,13 @@ const gateState: Record<string, string> = { pending: '待过门', 'awaiting-revi
 const checksState: Record<string, string> = { passed: '检查已通过', pending: '等待检查', failed: '检查未通过' }
 const checkKinds = ['typecheck', 'build', 'unit', 'integration', 'sast', 'secret', 'dependency', 'mutation', 'property',
   'differential', 'fuzz', 'formal'] as const
+
+const toneOfProject = (status: string): 'ok' | 'live' | 'bad' | 'quiet' =>
+  status === 'completed' ? 'ok' : status === 'blocked' || status === 'cancelled' ? 'bad' : status === 'planned' ? 'quiet' : 'live'
+const toneOfGate = (status: string): 'ok' | 'live' | 'bad' | 'quiet' =>
+  status === 'passed' ? 'ok' : status === 'failed' ? 'bad' : status === 'pending' || status === 'waived' ? 'quiet' : 'live'
+const toneOfItem = (status: string): 'ok' | 'live' | 'bad' | 'quiet' =>
+  status === 'done' ? 'ok' : status === 'blocked' ? 'bad' : status === 'pending' ? 'quiet' : 'live'
 
 /** One rule per line: `text` or `path-glob | text`; blank lines and blank text are dropped. */
 const parseRuleLines = (text: string): { path?: string; text: string }[] => text.split('\n').map(line => line.trim())
@@ -67,6 +75,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   const [releaseRollback, setReleaseRollback] = useState('')
   const [releaseMonitor, setReleaseMonitor] = useState('')
   const [qualityCommands, setQualityCommands] = useState('')
+  const [defectNotes, setDefectNotes] = useState<Record<string, { rootCause: string; regressionCase: string }>>({})
   const [verificationEnabled, setVerificationEnabled] = useState(true)
   const [verificationMode, setVerificationMode] = useState<'auto' | 'single-model' | 'multi-model'>('auto')
   const [minReviewerModels, setMinReviewerModels] = useState('1')
@@ -117,6 +126,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
     } catch (failure) { notify(failure instanceof Error ? failure.message : String(failure)) }
     finally { setAddingWaker(false) }
   }
+
   const reviewerChannel = current?.team.find(member => member.role === 'reviewer')
   const advancedChanges = [
     typeChoice !== '', riskChoice !== '', maxParallel !== '3',
@@ -228,6 +238,15 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
     })
     act(() => call('POST governance/projects/:id/quality/run', { id, body: { checks } }))
   }
+  // 缺陷关单要根因和回归用例；面板上直接补，不必改数据库。
+  const savePrevention = (id: string, defectId: string) => {
+    const draft = defectNotes[defectId] ?? { rootCause: '', regressionCase: '' }
+    const body: { rootCause?: string; regressionCase?: string } = {}
+    if (draft.rootCause.trim()) body.rootCause = draft.rootCause.trim()
+    if (draft.regressionCase.trim()) body.regressionCase = draft.regressionCase.trim()
+    if (!body.rootCause && !body.regressionCase) { notify('根因和回归用例至少要填一项。'); return }
+    act(() => call('POST governance/projects/:id/defects/:defectId/prevention', { id, defectId, body }))
+  }
   const recordReview = (id: string) => {
     if (!reviewJson.trim()) { notify('先粘贴审查 JSON。'); return }
     try {
@@ -275,531 +294,568 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
     act(() => call('POST governance/projects/:id/release/rollback', { id, body: { evidence: releaseEvidence.trim() } }))
   }
   const cancel = (id: string) => act(() => call('DELETE governance/projects/:id', { id }))
-  return <Section title="软件公司 · 项目立项" count={data.projects.length} icon="lanes"
-    hint="提需求后先立项：系统判断项目类型和风险，从数字员工里编组，给出 DRI、任务 DAG 和评审门。确认后才派人。">
-    <div className="dt-gov-project-intake">
-      <div className="dt-gov-project-requirement-label">
-        <span>需求（必填）</span>
-        <span className="dt-gov-muted">写清要做什么、给谁用、什么算完成；其余都可留空。</span>
+  const doneCount = current ? current.workItems.filter(item => item.status === 'done').length : 0
+  return <>
+    <Block id="intake" title="项目立项" count={data.projects.length}
+      hint="提需求 → 判断类型与风险 → 从数字员工编组 → 给出 DRI、任务 DAG 与评审门。确认后才派人。"
+      side={<span className="ct-muted">先只编制、不派人</span>}>
+      <label className="ct-label"><span>需求（必填）</span>
+        <textarea className="dt-textarea" rows={4} maxLength={2000} value={requirement}
+          placeholder="例：给 LogLens 增加崩溃日志一键导出，导出前脱敏，安卓 8 以上可用。"
+          onChange={event => setRequirement(event.target.value)} /></label>
+      <div className="ct-form-grid">
+        <label className="ct-label"><span>项目名（可选）</span><Input value={title} maxLength={80} placeholder="留空自动取需求首句"
+          onChange={event => setTitle(event.target.value)} /></label>
+        <label className="ct-label"><span>仓库绝对路径（可选）</span><Input value={repository} maxLength={300}
+          placeholder="留空使用设置里的 execution.repository" onChange={event => setRepository(event.target.value)} /></label>
       </div>
-      <textarea className="dt-gov-textarea" rows={4} maxLength={2000} value={requirement}
-        placeholder="例：给 LogLens 增加崩溃日志一键导出，导出前脱敏，安卓 8 以上可用。"
-        onChange={event => setRequirement(event.target.value)} />
-      <div className="dt-gov-project-intake-basics">
-        <Input value={title} maxLength={80} placeholder="项目名（可选，留空自动取需求首句）" onChange={event => setTitle(event.target.value)} />
-        <Input value={repository} maxLength={300} placeholder="仓库绝对路径（可选；留空用设置里的 execution.repository）"
-          onChange={event => setRepository(event.target.value)} />
+      <div className="ct-inline">
+        <span className="ct-muted" style={{ flex: 1, minWidth: 220 }}>
+          项目经理模型只在已注册的 21 个岗位里挑人，不能编造岗位；服务端校验核心工序，模型失败才回退规则名册。
+        </span>
+        <Button variant="primary" size="sm" disabled={busy || !requirement.trim()} onClick={() => { void create() }}>
+          {busy ? '立项中…' : '立项并编制'}
+        </Button>
       </div>
-      <div className="dt-gov-project-intake-foot">
-        <span className="dt-gov-muted">项目经理模型会在已注册的 21 个岗位里，按这次需求决定要谁、为什么；岗位不能编造。服务端校验核心工序，模型失败才回退规则名册。先只编制、不派人；确认开工后才执行。</span>
-        <Button variant="outline" size="sm" disabled={busy || !requirement.trim()} onClick={() => void create()}>立项并编制</Button>
-      </div>
-
-      <details className="dt-gov-project-advanced">
-        <summary>
-          高级设置（可选）
-          {advancedChanges ? ` · 已自定义 ${advancedChanges} 项` : ' · 当前全部使用推荐默认'}
-        </summary>
-        <p className="dt-gov-muted">不改也能直接立项。这里只覆盖默认策略；高风险的安全岗、安全门和单人发布签字不会被关掉。</p>
-
-        <fieldset className="dt-gov-project-advanced-group">
-          <legend>识别与派工</legend>
-          <div className="dt-gov-project-advanced-grid">
+      <details className="ct-disclosure">
+        <summary>高级设置（可选）{advancedChanges ? ` · 已自定义 ${advancedChanges} 项` : ' · 全部使用推荐默认'}</summary>
+        <p className="ct-muted">不改也能直接立项；这里只覆盖默认策略。高风险的安全岗、安全门与单人发布签字不会被关掉。</p>
+        <div className="ct-form-grid">
+          <label className="ct-label"><span>项目类型</span>
             <select className="dt-select" value={typeChoice} onChange={event => setTypeChoice(event.target.value)}>
               <option value="">自动识别类型</option>
               <option value="feature">新功能</option><option value="bugfix">缺陷修复</option>
               <option value="architecture">架构改造</option><option value="ui">界面/体验</option>
               <option value="release">发布</option><option value="security">安全</option>
-            </select>
+            </select></label>
+          <label className="ct-label"><span>风险等级</span>
             <select className="dt-select" value={riskChoice} onChange={event => setRiskChoice(event.target.value)}>
               <option value="">自动评估风险</option><option value="low">低风险</option>
               <option value="medium">中风险</option><option value="high">高风险</option>
-            </select>
-            <label className="dt-gov-advanced-field"><span>并行上限（默认 3）</span>
-              <Input inputMode="numeric" value={maxParallel} onChange={event => setMaxParallel(event.target.value)} />
-            </label>
-            <div className="dt-gov-advanced-field"><span>发布签字人数</span>
-              <small className="dt-gov-muted">固定 1 人</small>
-            </div>
-          </div>
-        </fieldset>
-
-        <fieldset className="dt-gov-project-advanced-group">
-          <legend>盲审与证据</legend>
-          <div className="dt-gov-project-advanced-grid">
-            <label className="dt-gov-muted"><input type="checkbox" checked={verificationEnabled}
-              onChange={event => setVerificationEnabled(event.target.checked)} /> 强验证（可跨模型）</label>
+            </select></label>
+          <label className="ct-label"><span>并行上限（默认 3）</span>
+            <Input inputMode="numeric" value={maxParallel} onChange={event => setMaxParallel(event.target.value)} /></label>
+          <label className="ct-label"><span>发布签字人数</span><small>固定 1 人</small></label>
+          <label className="ct-check ct-span2"><input type="checkbox" checked={verificationEnabled}
+            onChange={event => setVerificationEnabled(event.target.checked)} /> 强验证（可跨模型）</label>
+          <label className="ct-label ct-span2"><span>验证模式</span>
             <select className="dt-select" value={verificationMode}
               onChange={event => setVerificationMode(event.target.value as typeof verificationMode)}>
               <option value="auto">自动：reviewer 显式配置第二个模型才跨模型</option>
               <option value="multi-model">强制多模型：reviewer 必须显式配置不同模型</option>
               <option value="single-model">单模型：只切断上下文</option>
-            </select>
-            <label className="dt-gov-advanced-field"><span>最少不同 reviewer 模型数（默认 1）</span>
-              <Input value={minReviewerModels} onChange={event => setMinReviewerModels(event.target.value)} />
-            </label>
-            <label className="dt-gov-advanced-field"><span>盲审遍数</span>
-              <select className="dt-select" value={reviewPasses} onChange={event => setReviewPasses(event.target.value as typeof reviewPasses)}>
-                <option value="auto">自动：高风险两遍，其余一遍</option>
-                <option value="2">两遍盲审</option>
-                <option value="1">一遍盲审</option>
-              </select>
-            </label>
-            <label className="dt-gov-advanced-field"><span>单块 diff 上限（默认 200 行）</span>
-              <Input value={maxDiffLines} onChange={event => setMaxDiffLines(event.target.value)} />
-            </label>
-            <label className="dt-gov-advanced-field"><span>整包 diff 总上限（默认 400 行）</span>
-              <Input value={maxReviewDiffLines} onChange={event => setMaxReviewDiffLines(event.target.value)} />
-            </label>
-            <label className="dt-gov-advanced-field"><span>变异分数阈值（默认 80%）</span>
-              <Input value={mutationThreshold} onChange={event => setMutationThreshold(event.target.value)} />
-            </label>
-            <label className="dt-gov-advanced-field"><span>必需证据（留空自动：typecheck、build、unit…）</span>
-              <Input value={requiredChecks} onChange={event => setRequiredChecks(event.target.value)} />
-            </label>
-            <label className="dt-gov-advanced-field"><span>盲审上下文文件数（默认 6，0=只给 diff）</span>
-              <Input value={maxContextFiles} onChange={event => setMaxContextFiles(event.target.value)} />
-            </label>
-            <label className="dt-gov-advanced-field"><span>上下文总字符上限（默认 48000）</span>
-              <Input value={maxContextChars} onChange={event => setMaxContextChars(event.target.value)} />
-            </label>
-            <label className="dt-gov-advanced-field"><span>SAST baseline 文件（默认 .dsh/sast-baseline.json）</span>
-              <Input value={sastBaseline} onChange={event => setSastBaseline(event.target.value)} />
-            </label>
-            <label className="dt-gov-advanced-field"><span>低置信度过滤阈值（默认 0，不过滤）</span>
-              <Input value={confidenceThreshold} onChange={event => setConfidenceThreshold(event.target.value)} />
-            </label>
-            <label className="dt-gov-advanced-field"><span>单遍审查 token 上限（默认 250000）</span>
-              <Input value={maxReviewTokens} onChange={event => setMaxReviewTokens(event.target.value)} />
-            </label>
-            <label className="dt-gov-advanced-field"><span>单遍审查分钟上限（默认 30）</span>
-              <Input value={maxReviewMinutes} onChange={event => setMaxReviewMinutes(event.target.value)} />
-            </label>
-            <label className="dt-gov-muted"><input type="checkbox" checked={allowRiskAcceptance}
-              onChange={event => setAllowRiskAcceptance(event.target.checked)} /> 允许高风险风险接受</label>
-          </div>
-        </fieldset>
-
-        <fieldset className="dt-gov-project-advanced-group">
-          <legend>规则与例外</legend>
-          <div className="dt-gov-project-advanced-grid dt-gov-project-advanced-wide">
-            <textarea className="dt-gov-textarea" value={reviewRules} rows={2}
-              placeholder={'团队规则，每行一条；可写成 glob | 规则。例：src/auth/** | 所有鉴权失败必须返回 403，不能回显用户是否存在'}
-              onChange={event => setReviewRules(event.target.value)} />
-            <textarea className="dt-gov-textarea" value={knownNonIssues} rows={2}
-              placeholder={'已确认的非问题，每行一条；格式：glob | 原因，或 glob | 问题关键词 | 原因。例：src/generated/** | 自动生成，不手改'}
-              onChange={event => setKnownNonIssues(event.target.value)} />
-          </div>
-        </fieldset>
-      </details>
-      <details className="dt-gov-project-advanced">
-        <summary>指定上场专家（可选） · {enabledWakers.length} 人 · 不选就由项目经理选</summary>
-        <p className="dt-gov-muted">勾选的人一定进队，项目经理只在剩下的岗位补人；一个员工最多占一个岗位。也可以在这里直接新建专家，现建现用。</p>
-        <div className="dt-gov-project-pinned-list">
-          {[...enabledWakers].sort((a, b) => Number(pinnedWakerIds.includes(b.id)) - Number(pinnedWakerIds.includes(a.id)))
-            .map(waker => <label key={waker.id} className="dt-gov-project-pinned">
-            <input type="checkbox" checked={pinnedWakerIds.includes(waker.id)}
-              onChange={event => setPinnedWakerIds(ids => event.target.checked ? [...new Set([...ids, waker.id])] : ids.filter(id => id !== waker.id))} />
-            <span>{waker.name}</span><em>{waker.role}</em>
-          </label>)}
-          {!enabledWakers.length && <span className="dt-gov-muted">还没有启用中的数字员工；在下面新建一个，或去“数字员工”页管理。</span>}
+            </select></label>
+          <label className="ct-label"><span>最少不同 reviewer 模型数</span>
+            <Input value={minReviewerModels} onChange={event => setMinReviewerModels(event.target.value)} /></label>
+          <label className="ct-label"><span>盲审遍数</span>
+            <select className="dt-select" value={reviewPasses} onChange={event => setReviewPasses(event.target.value as typeof reviewPasses)}>
+              <option value="auto">自动：高风险两遍，其余一遍</option>
+              <option value="2">两遍盲审</option><option value="1">一遍盲审</option>
+            </select></label>
+          <label className="ct-label"><span>单块 diff 上限（行）</span>
+            <Input value={maxDiffLines} onChange={event => setMaxDiffLines(event.target.value)} /></label>
+          <label className="ct-label"><span>整包 diff 总上限（行）</span>
+            <Input value={maxReviewDiffLines} onChange={event => setMaxReviewDiffLines(event.target.value)} /></label>
+          <label className="ct-label"><span>变异分数阈值（%）</span>
+            <Input value={mutationThreshold} onChange={event => setMutationThreshold(event.target.value)} /></label>
+          <label className="ct-label"><span>必需证据</span>
+            <Input value={requiredChecks} placeholder="留空自动：typecheck、build、unit…"
+              onChange={event => setRequiredChecks(event.target.value)} /></label>
+          <label className="ct-label"><span>盲审上下文文件数（0=只给 diff）</span>
+            <Input value={maxContextFiles} onChange={event => setMaxContextFiles(event.target.value)} /></label>
+          <label className="ct-label"><span>上下文总字符上限</span>
+            <Input value={maxContextChars} onChange={event => setMaxContextChars(event.target.value)} /></label>
+          <label className="ct-label"><span>SAST baseline 文件</span>
+            <Input value={sastBaseline} onChange={event => setSastBaseline(event.target.value)} /></label>
+          <label className="ct-label"><span>低置信度过滤阈值（0=不过滤）</span>
+            <Input value={confidenceThreshold} onChange={event => setConfidenceThreshold(event.target.value)} /></label>
+          <label className="ct-label"><span>单遍审查 token 上限</span>
+            <Input value={maxReviewTokens} onChange={event => setMaxReviewTokens(event.target.value)} /></label>
+          <label className="ct-label"><span>单遍审查分钟上限</span>
+            <Input value={maxReviewMinutes} onChange={event => setMaxReviewMinutes(event.target.value)} /></label>
+          <label className="ct-check ct-span2"><input type="checkbox" checked={allowRiskAcceptance}
+            onChange={event => setAllowRiskAcceptance(event.target.checked)} /> 允许高风险风险接受</label>
+          <label className="ct-label ct-span2"><span>团队规则（每行一条，可写 glob | 规则）</span>
+            <textarea className="dt-textarea" value={reviewRules} rows={2}
+              placeholder="src/auth/** | 所有鉴权失败必须返回 403，不能回显用户是否存在"
+              onChange={event => setReviewRules(event.target.value)} /></label>
+          <label className="ct-label ct-span2"><span>已确认的非问题（glob | 原因，或 glob | 关键词 | 原因）</span>
+            <textarea className="dt-textarea" value={knownNonIssues} rows={2}
+              placeholder="src/generated/** | 自动生成，不手改"
+              onChange={event => setKnownNonIssues(event.target.value)} /></label>
         </div>
-        <div className="dt-gov-project-add">
+      </details>
+      <details className="ct-disclosure">
+        <summary>指定上场专家（可选）· {enabledWakers.length} 人 · 不选就交给项目经理</summary>
+        <p className="ct-muted">勾选的人一定进队，项目经理只在剩下的岗位补人；一个人最多占一个岗位。</p>
+        <div className="ct-tags">
+          {[...enabledWakers].sort((a, b) => Number(pinnedWakerIds.includes(b.id)) - Number(pinnedWakerIds.includes(a.id)))
+            .map(waker => <label key={waker.id} className="ct-check" style={{ padding: '3px 8px', border: '1px solid var(--ct-line)', borderRadius: 6 }}>
+              <input type="checkbox" checked={pinnedWakerIds.includes(waker.id)}
+                onChange={event => setPinnedWakerIds(ids => event.target.checked ? [...new Set([...ids, waker.id])] : ids.filter(id => id !== waker.id))} />
+              <span>{waker.name}</span><span className="ct-muted">{waker.role}</span>
+            </label>)}
+          {!enabledWakers.length && <span className="ct-muted">还没有启用中的数字员工；在下面新建一个，或去「数字员工」页管理。</span>}
+        </div>
+        <div className="ct-form-grid">
           <Input value={newWakerName} maxLength={40} placeholder="新专家名字，例如 接口联调工程师"
             onChange={event => setNewWakerName(event.target.value)} />
           <Input value={newWakerRole} maxLength={40} placeholder="岗位，例如 后端 / 接口联调"
             onChange={event => setNewWakerRole(event.target.value)} />
-          <Button size="sm" variant="outline" disabled={addingWaker || !newWakerName.trim() || !newWakerRole.trim()}
-            onClick={() => { void addWaker() }}>{addingWaker ? '添加中…' : '添加并指定'}</Button>
         </div>
+        <Button size="sm" variant="outline" disabled={addingWaker || !newWakerName.trim() || !newWakerRole.trim()}
+          onClick={() => { void addWaker() }}>{addingWaker ? '添加中…' : '添加并指定上场'}</Button>
       </details>
-      <details className="dt-gov-project-advanced">
+      <details className="ct-disclosure">
         <summary>从已有需求导入，或建立多仓项目（可选）</summary>
-        <p className="dt-gov-muted">已经有 Issue、Jira/Linear 单，或者要一次编排多个仓库时再用；直接写需求立项不需要打开。</p>
-      <div className="dt-gov-project-issue">
-        <Input value={issueUrl} placeholder="或粘贴 GitHub Issue 链接，直接读标题/正文立项"
-          onChange={event => setIssueUrl(event.target.value)} />
-        <Button variant="ghost" size="sm" disabled={busy || !issueUrl.trim()} onClick={() => void createFromIssue()}>从 Issue 立项</Button>
-      </div>
-      <div className="dt-gov-project-issue">
-        <select className="dt-select" value={externalSource} onChange={event => setExternalSource(event.target.value === 'linear' ? 'linear' : 'jira')}>
-          <option value="jira">Jira</option><option value="linear">Linear</option>
-        </select>
-        <Input value={externalRef} placeholder="外部单号（可留空）" onChange={event => setExternalRef(event.target.value)} />
-        <Input value={externalTitle} placeholder="外部需求标题" onChange={event => setExternalTitle(event.target.value)} />
-      </div>
-      <textarea className="dt-gov-textarea" value={externalDescription} rows={2}
-        placeholder="粘贴 Jira / Linear 需求正文；外部适配器负责验签，这里只登记已归一化的需求。"
-        onChange={event => setExternalDescription(event.target.value)} />
-      <div className="dt-gov-project-intake-foot">
-        <span className="dt-gov-muted">也可以由 Jira webhook / Linear AgentSession 适配器调用 intake API，再进入正常立项与 DAG。</span>
-        <Button variant="ghost" size="sm" disabled={busy || !externalTitle.trim() || !externalDescription.trim()}
+        <p className="ct-muted">已有 Issue、Jira/Linear 单，或要一次编排多个仓库时再用。</p>
+        <div className="ct-inline">
+          <Input value={issueUrl} placeholder="粘贴 GitHub Issue 链接，直接读标题/正文立项"
+            onChange={event => setIssueUrl(event.target.value)} />
+          <Button variant="outline" size="sm" disabled={busy || !issueUrl.trim()} onClick={() => void createFromIssue()}>从 Issue 立项</Button>
+        </div>
+        <div className="ct-form-grid">
+          <label className="ct-label"><span>外部来源</span>
+            <select className="dt-select" value={externalSource} onChange={event => setExternalSource(event.target.value === 'linear' ? 'linear' : 'jira')}>
+              <option value="jira">Jira</option><option value="linear">Linear</option>
+            </select></label>
+          <label className="ct-label"><span>外部单号（可留空）</span>
+            <Input value={externalRef} onChange={event => setExternalRef(event.target.value)} /></label>
+          <label className="ct-label ct-span2"><span>标题</span>
+            <Input value={externalTitle} placeholder="外部需求标题" onChange={event => setExternalTitle(event.target.value)} /></label>
+          <label className="ct-label ct-span2"><span>正文</span>
+            <textarea className="dt-textarea" value={externalDescription} rows={2}
+              placeholder="粘贴 Jira / Linear 需求正文；这里只登记已归一化的需求。"
+              onChange={event => setExternalDescription(event.target.value)} /></label>
+        </div>
+        <Button variant="outline" size="sm" disabled={busy || !externalTitle.trim() || !externalDescription.trim()}
           onClick={() => void createExternal()}>从 Jira/Linear 立项</Button>
-      </div>
-      <div className="dt-gov-program-intake">
-        <div className="dt-gov-project-intake-options">
-          <Input value={programTitle} placeholder="多仓项目名（例：支付链路升级）" onChange={event => setProgramTitle(event.target.value)} />
-          <select className="dt-select" value={programMode} onChange={event => setProgramMode(event.target.value === 'parallel' ? 'parallel' : 'sequential')}>
-            <option value="sequential">多仓串行（前一个仓库发布完再动下一个）</option>
-            <option value="parallel">多仓并行（所有仓库同时开工）</option>
-          </select>
+        <hr className="ct-divider" />
+        <div className="ct-form-grid">
+          <label className="ct-label"><span>多仓项目名</span>
+            <Input value={programTitle} placeholder="例：支付链路升级" onChange={event => setProgramTitle(event.target.value)} /></label>
+          <label className="ct-label"><span>推进方式</span>
+            <select className="dt-select" value={programMode} onChange={event => setProgramMode(event.target.value === 'parallel' ? 'parallel' : 'sequential')}>
+              <option value="sequential">多仓串行（前一仓发布完再动下一仓）</option>
+              <option value="parallel">多仓并行（所有仓库同时开工）</option>
+            </select></label>
+          <label className="ct-label ct-span2"><span>仓库与需求（每行一条：仓库绝对路径 | 需求）</span>
+            <textarea className="dt-textarea" value={programTargets} rows={3}
+              placeholder={'D:\\work\\pay-api | 新增退款回调，兼容旧签名\nD:\\work\\pay-web | 展示退款进度，失败可重试'}
+              onChange={event => setProgramTargets(event.target.value)} /></label>
         </div>
-        <textarea className="dt-gov-textarea" value={programTargets} rows={3}
-          placeholder={'每个仓库一行：仓库绝对路径 | 该仓库的需求\nD:\\work\\pay-api | 新增退款回调，兼容旧签名\nD:\\work\\pay-web | 展示退款进度，失败可重试'}
-          onChange={event => setProgramTargets(event.target.value)} />
-        <div className="dt-gov-project-intake-foot">
-          <span className="dt-gov-muted">每个仓库仍走独立的项目 DAG、PR 和发布门；串行模式由上一仓完成后自动拉起下一仓。</span>
-          <Button variant="outline" size="sm" disabled={busy || !programTargets.trim()} onClick={() => void createProgram()}>建立多仓项目</Button>
-        </div>
-      </div>
+        <div className="ct-inline"><span className="ct-muted" style={{ flex: 1, minWidth: 220 }}>每个仓库仍走独立 DAG、PR 与发布门；串行模式由上一仓完成后自动拉起下一仓。</span>
+          <Button variant="outline" size="sm" disabled={busy || !programTargets.trim()} onClick={() => void createProgram()}>建立多仓项目</Button></div>
       </details>
-    </div>
-    {current ? <div className="dt-gov-project-shell"><div className="dt-gov-project">
-      <aside className="dt-gov-project-list">
-        {data.projects.map(project => <button type="button" key={project.id} data-active={project.id === current.id}
-          onClick={() => setSelected(project.id)}>
-          <strong>{project.title}</strong>
-          <span>{project.type} · {project.risk} · {projectState[project.status] ?? project.status}</span>
-          {project.program && <span className="dt-gov-program-tag">多仓 · {project.program.title} · #{project.program.order}</span>}
-        </button>)}
-      </aside>
-      <div className="dt-gov-project-detail">
-        <header className="dt-gov-project-head">
-          <div><h3>{current.title}</h3><p>{current.rationale}</p>
-            {current.staffing && <p className="dt-gov-muted">
+    </Block>
+
+    <Block id="project" title={current ? current.title : '项目详情'} count={current ? `${doneCount}/${current.workItems.length}` : undefined}
+      hint={current ? '编制的队伍、任务 DAG、评审门与发布证据都在这一页。' : '还没有项目。'}
+      tone={current && current.status === 'blocked' ? 'bad' : undefined}
+      side={current ? <Chip tone={toneOfProject(current.status)} label={projectState[current.status] ?? current.status} plain /> : undefined}>
+      {current ? <>
+        {data.projects.length > 1 && <div className="ct-projects">{data.projects.map(project => {
+          const done = project.workItems.filter(item => item.status === 'done').length
+          return <button type="button" key={project.id} className="ct-project-card" data-active={project.id === current.id || undefined}
+            onClick={() => setSelected(project.id)}>
+            <span className="ct-project-name">{project.title}</span>
+            <span className="ct-project-meta">{project.type} · 风险 {project.risk} · {projectState[project.status] ?? project.status}</span>
+            {project.program && <Tag>{`多仓 #${project.program.order}`}</Tag>}
+            <div className="ct-meter" aria-hidden><span style={{ width: `${project.workItems.length ? done / project.workItems.length * 100 : 0}%` }} /></div>
+            <span className="ct-project-meta"><span className="ct-mono">{done}/{project.workItems.length}</span> 任务完成</span>
+          </button>
+        })}</div>}
+        <div className="ct-project-head">
+          <div style={{ minWidth: 0 }}>
+            <p className="ct-project-rationale">{current.rationale}</p>
+            {current.staffing && <p className="ct-muted" style={{ margin: '4px 0 0' }}>
               {current.staffing.source === 'model' ? `模型选岗 · ${current.staffing.model ?? '已配置模型'}` : '规则兜底'}
-              {current.staffing.rationale ? `：${current.staffing.rationale}` : ''}
-            </p>}
+              {current.staffing.rationale ? `：${current.staffing.rationale}` : ''}</p>}
+          </div>
+          <div className="ct-inline">
             {current.intake?.source === 'github-issue' && <Button variant="ghost" size="sm" disabled={busy}
               onClick={() => refreshIntake(current.id)}>复查 Issue 需求</Button>}
             {current.program && <Button variant="ghost" size="sm" disabled={busy}
-              onClick={() => startProgram(current.program!.id)}>推进多仓项目</Button>}</div>
-          <span className="dt-gov-project-state" data-state={current.status}>{projectState[current.status] ?? current.status}</span>
-        </header>
-        <div className="dt-gov-kpis">
-          <div className="dt-gov-kpi"><b>{current.type}</b><span>项目类型</span><em>风险 {current.risk}</em></div>
-          <div className="dt-gov-kpi"><b>{current.dri}</b><span>DRI</span><em>技术交付负责人</em></div>
-          <div className="dt-gov-kpi"><b>{current.team.length}</b><span>岗位</span><em>{current.team.filter(member => !member.missing).length} 已到位</em></div>
-          <div className="dt-gov-kpi"><b>{current.workItems.filter(item => item.status === 'done').length}/{current.workItems.length}</b><span>任务</span><em>并行上限 {current.maxParallel ?? 3}</em></div>
-          <div className="dt-gov-kpi"><b>{current.metrics ? `¥${current.metrics.cost.toFixed(2)}` : '—'}</b><span>项目成本</span>
-            <em>{current.metrics ? `${current.metrics.tokens.toLocaleString()} tokens · ${current.metrics.durationMinutes} 分钟` : '暂无消耗'}</em></div>
+              onClick={() => startProgram(current.program!.id)}>推进多仓项目</Button>}
+          </div>
         </div>
-        {current.status === 'planned' && current.blockers.length === 0 && <div className="dt-gov-project-start-cue">
-          <div><b>项目经理已编好队，尚未开工。</b>
-            <span>按需求选了 {current.team.length} 个岗位 · {current.workItems.length} 个任务 · {current.gates.length} 道门禁；确认后才派工，高风险的安全门和单人发布签字已经写进门禁。</span></div>
-          {current.repository
-            ? <Button size="sm" disabled={busy} onClick={() => void start(current.id)}>确认开工</Button>
-            : <span className="dt-gov-project-start-cue-blocked">还不能开工：没有执行仓库。先在“设置 → 执行”填 execution.repository，或重新立项时填仓库绝对路径。</span>}
+        <div className="ct-project-meta">
+          <span className="ct-mono">{current.id}</span>
+          <span>·</span>
+          <span>仓库 <span className="ct-mono">{current.repository ?? '未设置'}</span></span>
+          <span>·</span>
+          <span>入口 {current.intake?.source ?? '面板立项'}</span>
+          {typeof current.maxParallel === 'number' && <><span>·</span><span>并行上限 {current.maxParallel}</span></>}
+        </div>
+        <div className="ct-kpis">
+          <Metric value={current.type} label="项目类型" note={`风险 ${current.risk}`} />
+          <Metric value={current.dri} label="DRI" note="技术交付负责人" />
+          <Metric value={current.team.length} label="岗位" note={`${current.team.filter(member => !member.missing).length} 已到位`} />
+          <Metric value={`${doneCount}/${current.workItems.length}`} label="任务完成" note={`并行上限 ${current.maxParallel ?? 3}`} />
+          <Metric value={current.metrics ? cny(current.metrics.cost) : '—'} label="项目成本"
+            note={current.metrics ? `${count(current.metrics.tokens)} tokens · ${current.metrics.durationMinutes} 分钟` : '暂无消耗'} />
+        </div>
+        {current.status === 'planned' && current.blockers.length === 0 && <div className="ct-note" data-tone="live">
+          <b>项目经理已编好队，尚未开工。</b> 按需求选了 {current.team.length} 个岗位 · {current.workItems.length} 个任务 ·
+          {' '}{current.gates.length} 道门禁；确认后才派工，高风险的安全门与单人发布签字已写进门禁。{' '}
+          {current.repository ? <Button size="sm" disabled={busy} onClick={() => void start(current.id)}>确认开工</Button>
+            : <span>还不能开工：没有执行仓库。先在「设置 → 执行」填 execution.repository，或重新立项时填绝对路径。</span>}
         </div>}
-        {current.blockers.length > 0 && <p className="dt-gov-fix">阻塞：{current.blockers.join('；')}。去“数字员工”页启用或补人后重新立项。</p>}
-        {current.drift && <p className="dt-gov-fix">需求漂移（{current.drift.field === 'title' ? '标题' : '正文'}）：Issue 在立项后改过，先人工确认是否重排任务。<br />
-          原：{current.drift.previous.slice(0, 120)}<br />新：{current.drift.current.slice(0, 120)}</p>}
-        {current.integration?.error && <p className="dt-gov-fix">自动 push / PR 失败：{current.integration.error}
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void retryIntegration(current.id)}>重试集成</Button></p>}
-        <h4>项目经理选定的专家</h4>
-        <p className="dt-gov-muted">岗位由项目经理按需求和风险决定；你不指定时不用挑人。你指定的人必上，项目经理只在剩下的岗位补人；只有被选中的岗位才会生成执行专家，未选岗位不会凑数。</p>
-        <div className="dt-gov-project-team">{current.team.map(member => <span key={member.role}
-          className="dt-gov-project-member" data-missing={member.missing} data-pinned={member.profileId && current.pinnedWakerIds?.includes(member.profileId) ? 'true' : undefined}>
-          <b>{member.roleName}</b>
-          <em>{member.profileId && current.pinnedWakerIds?.includes(member.profileId)
-            ? `你指定上场 · ${member.profileName ?? member.role}`
-            : member.profileName ? `项目经理已指派 · ${member.profileName}` : '项目经理未安排'}</em>
-          {member.model && <small>{member.model.provider}/${member.model.model}${member.model.family ? ` · ${member.model.family}${member.model.variant ? `/${member.model.variant}` : ''}` : ''}{member.modelSource === 'explicit' ? ' · 显式' : member.modelSource === 'inherited' ? ' · 继承默认' : ' · 来源未记录'}</small>}</span>)}</div>
-        <h4>质量/安全工具证据</h4>
-        {current.qualityRun ? <div className="dt-gov-project-release">
-          <div className="dt-gov-project-pr-head"><span data-state={current.qualityRun.status}>
-            {current.qualityRun.status === 'passed' ? '检查通过' : '检查失败'}</span>
-            <em>{new Date(current.qualityRun.at).toLocaleString()}</em></div>
-          {current.qualityRun.checks.map((check, index) => <p key={`${check.command}-${index}`} data-state={check.ok ? 'passed' : 'failed'}>
-            <b>{check.ok ? '✓' : '×'} {check.kind ?? 'check'} · {check.command}{check.mutationScore !== undefined ? ` · 变异 ${check.mutationScore}%` : ''}</b>
-            <span>{check.output.slice(-600) || '无输出'}</span></p>)}
-        </div> : <p className="dt-gov-muted">跑测试、lint、SAST 或依赖扫描，把工具输出绑到 QA/代码审查门；人仍然要在门禁上签字。</p>}
-        <div className="dt-gov-project-release-form">
-          <textarea className="dt-gov-textarea" rows={2} value={qualityCommands}
-            placeholder="每行一条，推荐写成 kind: command。例：typecheck: pnpm typecheck / unit: pnpm test / sast: semgrep --config auto . / mutation: npx stryker run"
-            onChange={event => setQualityCommands(event.target.value)} />
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => runQuality(current.id)}>运行质量检查</Button>
-        </div>
-        <h4>强验证与模型独立性</h4>
-        {current.verification ? <div className="dt-gov-project-release">
-          <p className="dt-gov-muted">
-            策略：{current.verification.policy.enforced ? '已强制' : '仅记录'} ·
-            模式 {current.verification.policy.mode === 'multi-model' ? '强制多模型' : current.verification.policy.mode === 'auto' ? '自动' : '单模型'} ·
-            reviewer 通道 {reviewerChannel?.model ? `${reviewerChannel.model.provider}/${reviewerChannel.model.model}${reviewerChannel.model.family ? ` · ${reviewerChannel.model.family}${reviewerChannel.model.variant ? `/${reviewerChannel.model.variant}` : ''}` : ''}（${reviewerChannel.modelSource === 'explicit' ? '显式' : reviewerChannel.modelSource === 'inherited' ? '继承默认' : '来源未记录'}）` : '未配置'} ·
-            最少不同 reviewer 模型 {current.verification.policy.minReviewerModels ?? 1} · 盲审 {current.verification.policy.reviewPasses} 遍 ·
-            diff 上限 {current.verification.policy.maxReviewDiffLines ?? 400} 行 · 变异阈值 {current.verification.policy.mutationThreshold}% ·
-            必需证据 {current.verification.policy.required.join(' / ')} ·
-            上下文 {current.verification.policy.maxContextFiles ?? 6} 个文件 / {current.verification.policy.maxContextChars ?? 48000} 字符 ·
-            团队规则 {current.verification.policy.rules?.length ?? 0} 条 · 已知非问题 {current.verification.policy.knownNonIssues?.length ?? 0} 条
-          </p>
-          <Button variant="outline" size="sm" disabled={busy} onClick={applyPolicy}>把上面的上下文 / 规则 / 预算应用到当前项目</Button>
-          {(() => {
-            const author = current.team.find(member => member.role === 'implementer')
-            const reviewer = reviewerChannel
-            const familyOf = (model: { family?: string; provider: string } | undefined): string | undefined =>
-              model ? (model.family || model.provider).toLowerCase() : undefined
-            const notes: string[] = []
-            if (current.verification.policy.mode !== 'single-model' && author?.model && reviewer?.model
-              && familyOf(author.model) === familyOf(reviewer.model)) {
-              notes.push('reviewer 与实现同家族：同家族不同型号的盲审独立性有限，条件允许时优先换厂商')
-            }
-            if ((current.risk === 'high' || current.type === 'security')
-              && current.verification.policy.reviewPasses === 2
-              && (current.verification.policy.minReviewerModels ?? 1) < 2) {
-              notes.push('高风险两遍盲审当前可由同一个 reviewer 模型完成；这是建议，不是强制，只有你显式设成 2 才要求第二个 reviewer 模型')
-            }
-            return notes.length ? <p className="dt-gov-fix">{notes.join('；')}</p> : null
-          })()}
-          {current.verification.metrics && <p className="dt-gov-muted">
-            审查指标：完成 {current.verification.metrics.completedPasses} 遍 / 失败 {current.verification.metrics.failedPasses} 遍 ·
-            阻塞发现 {current.verification.metrics.blockingFindings} 条（去重 {current.verification.metrics.uniqueBlockingFindings}）·
-            已修复 {current.verification.metrics.resolvedBlockingFindings} 条 ·
-            reviewer 模型 {current.verification.metrics.reviewerModels} 个 ·
-            同家族 {current.verification.metrics.sameFamilyPasses} 遍 / 跨家族 {current.verification.metrics.crossFamilyPasses} 遍 ·
-            ignored {current.verification.metrics.ignoredFindings} 条 · 低置信度 {current.verification.metrics.lowConfidenceFindings} 条 ·
-            tokens {current.verification.metrics.reviewTokens.toLocaleString()} / {current.verification.metrics.reviewMinutes} 分钟 ·
-            超预算 {current.verification.metrics.overBudgetPasses} 遍 · 未记录预算 {current.verification.metrics.budgetMissingPasses} 遍 ·
-            disagreement {current.verification.metrics.disagreementRate === null ? '—' : `${current.verification.metrics.disagreementRate}%`} ·
-            rescue {current.verification.metrics.rescueRate === null ? '—' : `${current.verification.metrics.rescueRate}%`}
-          </p>}
-          {current.verification.pendingReview && <p className="dt-gov-muted">
-            待审包：{current.verification.pendingReview.diffLines} 行 / {current.verification.pendingReview.chunks} 块 /
-            {current.verification.pendingReview.files.length} 个文件{current.verification.pendingReview.contextFiles ? ` / ${current.verification.pendingReview.contextFiles} 个上下文文件` : ''}{current.verification.pendingReview.truncated ? '（已截断，门禁会阻塞）' : ''}
-          </p>}
-          <div className="dt-gov-project-checks">{current.verification.checks.map(check =>
-            <span key={`${check.kind}-${check.at}`} data-state={check.ok ? 'passed' : 'failed'}>
-              {check.kind} · {check.ok ? '✓' : '×'}{check.mutationScore !== undefined ? ` · 变异 ${check.mutationScore}%` : ''}
-            </span>)}</div>
-          {current.verification.reviews.map(review => <p key={`review-${review.pass}`} data-state={review.status === 'passed' ? 'passed' : 'failed'}>
-            <b>第 {review.pass} 遍 · {review.checklist} · {review.status === 'passed' ? '通过' : '未通过'} · {review.coverage === 'complete' ? '覆盖完整' : '覆盖不完整'}
-              {review.model ? ` · ${review.model.provider}/${review.model.model}${review.model.family ? ` · ${review.model.family}${review.model.variant ? `/${review.model.variant}` : ''}` : ''}` : ' · 无模型指纹'}</b>
-            <span>{review.summary}</span>
-            {review.findings.map(finding =>
-              <div key={finding.id} className="dt-gov-review-finding">
-                <small>
-                  [{finding.severity}]{finding.ignored ? '（非阻塞）' : ''} {finding.file}{finding.line ? `:${finding.line}` : ''} · {finding.issue}
-                  {finding.confidence !== undefined ? ` · 置信度 ${finding.confidence}` : ''}
-                  {finding.rule ? ` · 规则 ${finding.rule}` : ''}
-                  {finding.resolved ? ' · 已修复' : ''}
-                  {finding.ignoreReason ? ` · ${finding.ignoreReason}` : ''}
-                  {finding.triageNote ? ` · 备注 ${finding.triageNote}` : ''}
-                </small>
-                {!finding.resolved && !finding.ignored && <span className="dt-gov-review-actions">
-                  <Button variant="ghost" size="sm" disabled={busy}
-                    onClick={() => triageFinding(current.id, review.pass as 1 | 2, finding.id, 'resolved')}>已修复</Button>
-                  <Button variant="ghost" size="sm" disabled={busy}
-                    onClick={() => triageFinding(current.id, review.pass as 1 | 2, finding.id, 'ignored')}>接受为非问题</Button>
-                </span>}
-                {(finding.resolved || finding.ignored) && <span className="dt-gov-review-actions">
-                  <Button variant="ghost" size="sm" disabled={busy}
-                    onClick={() => triageFinding(current.id, review.pass as 1 | 2, finding.id, 'open')}>重新打开</Button>
-                </span>}
-              </div>)}
-            {current.pullRequest && <Button variant="outline" size="sm" disabled={busy}
-              onClick={() => postReviewComments(current.id, review.pass as 1 | 2)}>发到 PR</Button>}
-          </p>)}
-          {current.verification.riskAcceptance && <p className="dt-gov-fix">
-            风险接受 1/1：{current.verification.riskAcceptance.actor} · {current.verification.riskAcceptance.reason}
-          </p>}
-        </div> : <p className="dt-gov-muted">老项目没有验证状态；新建项目默认开启。模型只交 findings，门禁仍要工具证据 + 人签字。</p>}
-        <div className="dt-gov-project-release-form">
-          <textarea className="dt-gov-textarea" rows={3} value={reviewJson}
-            placeholder='人工登记审查 JSON：{"pass":1,"checklist":"correctness","verdict":"passed","summary":"...","model":{"provider":"...","model":"..."},"findings":[]}'
-            onChange={event => setReviewJson(event.target.value)} />
-          <Button variant="outline" size="sm" disabled={busy || !reviewJson.trim()} onClick={() => recordReview(current.id)}>登记审查结果</Button>
-        </div>
-        {current.risk === 'high' && current.verification?.policy.allowRiskAcceptance
-          && !current.verification.riskAcceptance
-          && <div className="dt-gov-project-release-form">
-            <Input value={riskReason} placeholder="高风险可记录一次风险接受：写原因 + 补偿措施（至少 10 字）"
-              onChange={event => setRiskReason(event.target.value)} />
-            <Button variant="ghost" size="sm" disabled={busy || riskReason.trim().length < 10} onClick={() => acceptRisk(current.id)}>记录风险接受</Button>
-          </div>}
-        <h4>评审门</h4>
-        <div className="dt-gov-project-gates">{current.gates.map(gate => <div key={gate.id}
-          className="dt-gov-project-gate" data-state={gate.status}>
-          <b>{gate.label}</b><em>{gateState[gate.status] ?? gate.status}</em>
-          {gate.blockers && gate.blockers.length > 0 && <small data-state="failed">未完成：{gate.blockers.join('；')}</small>}
-          {(gate.requiredApprovals ?? 1) > 1 && <small>多签 {(gate.approvals ?? []).length}/{gate.requiredApprovals}：{(gate.approvals ?? []).map(item => item.actor).join('、') || '尚无签字'}</small>}
-          {gate.evidence && <small>{gate.decision === 'failed' ? '不通过' : '通过'}：{gate.evidence}</small>}
-          {(gate.status === 'awaiting-review' || gate.status === 'awaiting-owner') && <div className="dt-gov-gate-judge">
-            <Input value={gateEvidence[gate.id] ?? ''} placeholder="证据或理由（拒绝必填；同意可留空）"
+        {current.blockers.length > 0 && <p className="ct-note" data-tone="bad">
+          阻塞：{current.blockers.join('；')}。去「数字员工」页启用或补人后重新立项。</p>}
+        {current.drift && <p className="ct-note" data-tone="live">需求漂移（{current.drift.field === 'title' ? '标题' : '正文'}）：Issue 在立项后改过，先人工确认是否重排任务。
+          <br />原：{current.drift.previous.slice(0, 120)}<br />新：{current.drift.current.slice(0, 120)}</p>}
+        {current.integration?.error && <p className="ct-note" data-tone="bad">自动 push / PR 失败：{current.integration.error}
+          {' '}<Button variant="ghost" size="sm" disabled={busy} onClick={() => void retryIntegration(current.id)}>重试集成</Button></p>}
+
+        <h3 className="ct-h2">项目经理选定的专家</h3>
+        <p className="ct-muted" style={{ margin: 0 }}>你指定的人必上，项目经理只在剩下的岗位补人；未被选中的岗位不会凑数。</p>
+        <div className="ct-team">{current.team.map(member => <div key={member.role} className="ct-seat"
+          data-missing={member.missing ? 'true' : undefined}
+          data-pinned={member.profileId && current.pinnedWakerIds?.includes(member.profileId) ? 'true' : undefined}>
+          <span className="ct-seat-role">{member.roleName}</span>
+          <span className="ct-seat-name">{member.profileName ?? '未安排'}</span>
+          <span className="ct-seat-note">{member.profileId && current.pinnedWakerIds?.includes(member.profileId) ? '你指定上场'
+            : member.profileName ? '项目经理指派' : member.missing ? '无可用员工' : '未指派'}</span>
+          {member.model && <span className="ct-seat-model">{member.model.provider}/{member.model.model}{member.model.family ? ` · ${member.model.family}${member.model.variant ? `/${member.model.variant}` : ''}` : ''}{member.modelSource === 'inherited' ? ' · 继承' : ''}</span>}
+        </div>)}</div>
+
+        <hr className="ct-divider" />
+        <h3 className="ct-h2">评审门</h3>
+        <div className="ct-gates">{current.gates.map(gate => <div key={gate.id} className="ct-gate" data-state={gate.status}>
+          <div className="ct-gate-head"><span className="ct-gate-title">{gate.label}</span>
+            <Chip tone={toneOfGate(gate.status)} label={gateState[gate.status] ?? gate.status} plain /></div>
+          {gate.blockers && gate.blockers.length > 0 && <p className="ct-gate-note" style={{ color: 'var(--dsw-alias-state-error-primary)' }}>
+            未完成：{gate.blockers.join('；')}</p>}
+          {(gate.requiredApprovals ?? 1) > 1 && <p className="ct-gate-note">
+            多签 {(gate.approvals ?? []).length}/{gate.requiredApprovals}：{(gate.approvals ?? []).map(item => item.actor).join('、') || '尚无签字'}</p>}
+          {gate.evidence && <p className="ct-gate-note">{gate.decision === 'failed' ? '不通过' : '通过'}：{gate.evidence}</p>}
+          {(gate.status === 'awaiting-review' || gate.status === 'awaiting-owner') && <div className="ct-gate-judge">
+            <Input value={gateEvidence[gate.id] ?? ''} placeholder="证据或理由（拒绝必填）"
               onChange={event => setGateEvidence({ ...gateEvidence, [gate.id]: event.target.value })} />
             <Button size="sm" variant="outline" disabled={busy} onClick={() => judgeGate(current.id, gate.id, 'approved')}>通过</Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => judgeGate(current.id, gate.id, 'denied')}>不通过</Button>
           </div>}
         </div>)}</div>
-        <h4>GitHub PR 检查</h4>
-        {current.pullRequest ? <div className="dt-gov-project-pr">
-          <div className="dt-gov-project-pr-head">
-            <a href={current.pullRequest.url} target="_blank" rel="noreferrer">
-              {current.pullRequest.repository}#{current.pullRequest.number}
-            </a>
-            <span data-state={current.pullRequest.checksStatus}>{checksState[current.pullRequest.checksStatus] ?? current.pullRequest.checksStatus}</span>
-            <em>{current.pullRequest.state} · {current.pullRequest.headRefName ?? '—'} → {current.pullRequest.baseRefName ?? '—'}</em>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => void refreshPullRequest(current.id)}>重新校验</Button>
-            <span className="dt-gov-muted">上次校验 {new Date(current.pullRequest.checkedAt).toLocaleString()}</span>
-          </div>
-          <div className="dt-gov-project-checks">{current.pullRequest.checks.map(check =>
-            <span key={`${check.name}-${check.url ?? ''}`} data-state={check.status} title={check.detail}>{check.name} · {check.status}</span>)}
-            {current.pullRequest.checks.length === 0 && <span data-state="pending">还没有 check 结果</span>}</div>
-        </div> : <div className="dt-gov-project-pr-form">
-          <Input value={prUrl} placeholder="https://github.com/owner/repo/pull/1" onChange={event => setPrUrl(event.target.value)} />
-          <Button variant="outline" size="sm" disabled={busy || !prUrl.trim()} onClick={() => void attachPullRequest(current.id)}>校验 PR 检查</Button>
-        </div>}
-        <h4>发布执行</h4>
-        {current.releaseRun ? <div className="dt-gov-project-release">
-          <div className="dt-gov-project-pr-head">
-            <span data-state={current.releaseRun.status}>{current.releaseRun.status === 'succeeded' ? '发布成功' : current.releaseRun.status === 'running' ? '发布中' : '发布失败'}</span>
-            <em>{current.releaseRun.environment ?? 'production'} · {new Date(current.releaseRun.at).toLocaleString()}</em>
-            {current.releaseRun.rolledBackAt && <em>已回滚 {new Date(current.releaseRun.rolledBackAt).toLocaleString()}</em>}
-          </div>
-          {current.releaseRun.commands.map(entry => <p key={entry.command} data-state={entry.ok ? 'passed' : 'failed'}>
-            <b>{entry.ok ? '✓' : '×'} {entry.command}</b><span>{entry.output.slice(-600) || '无输出'}</span></p>)}
-          {current.releaseRun.monitor.map(entry => <p key={`m-${entry.command}`} data-state={entry.ok ? 'passed' : 'failed'}>
-            <b>监控 {entry.ok ? '✓' : '×'} {entry.command}</b><span>{entry.output.slice(-600) || '无输出'}</span></p>)}
-          {current.releaseRun.error && <p className="dt-gov-fix">{current.releaseRun.error}</p>}
-        </div> : <p className="dt-gov-muted">发布门通过后，在这里填发布命令；不填命令就按“人工确认已发布”记录。</p>}
-        {current.status === 'awaiting-release' && <div className="dt-gov-project-release-form">
-          <textarea className="dt-gov-textarea" rows={3} value={releaseCommands}
-            placeholder="每行一条发布命令，例如 npm run deploy；留空表示人工确认已发布"
-            onChange={event => setReleaseCommands(event.target.value)} />
-          <Input value={releaseEnvironment} placeholder="环境，例如 production / staging" onChange={event => setReleaseEnvironment(event.target.value)} />
-          <textarea className="dt-gov-textarea" rows={2} value={releaseRollback}
-            placeholder="每行一条回滚命令，发布失败时使用" onChange={event => setReleaseRollback(event.target.value)} />
-          <textarea className="dt-gov-textarea" rows={2} value={releaseMonitor}
-            placeholder="每行一条发布后监控命令，例如冒烟测试 / 健康检查" onChange={event => setReleaseMonitor(event.target.value)} />
-          <Input value={releaseEvidence} placeholder="发布说明 / 审批依据（必填）" onChange={event => setReleaseEvidence(event.target.value)} />
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => runRelease(current.id)}>执行发布</Button>
-        </div>}
-        {current.releaseRun?.status === 'failed' && (current.releasePlan?.rollback?.length ?? 0) > 0 && <div className="dt-gov-project-release-form">
-          <Input value={releaseEvidence} placeholder="回滚原因（必填）" onChange={event => setReleaseEvidence(event.target.value)} />
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => rollbackRelease(current.id)}>执行回滚</Button>
-        </div>}
-        <h4>任务 DAG</h4>
-        <table className="dt-table dt-gov-project-items">
-          <thead><tr><th>#</th><th>任务</th><th>岗位 / 负责人</th><th>流程节点 / skill</th><th>前置</th><th>状态</th><th /></tr></thead>
-          <tbody>{current.workItems.map((item, index) => <tr key={item.id}>
-            <td>{index + 1}</td>
-            <td><strong>{item.title}</strong><br /><span className="dt-gov-muted">{item.objective}</span></td>
-            <td>{item.roleName}<br /><span className="dt-gov-muted">{item.owner?.profileName ?? '空缺'}</span></td>
-            <td><span className="dt-gov-muted">{item.flowNode ?? '—'}</span><br /><span className="dt-gov-muted">{item.flowSkill ?? (item.flowNode === 'release' ? '人签字' : '—')}</span></td>
-            <td>{item.dependsOn.length ? item.dependsOn.join(', ') : '—'}</td>
-            <td><span className="dt-gov-project-item-state" data-state={item.status}>{itemState[item.status] ?? item.status}</span></td>
-            <td className="dt-gov-row-actions">{item.status === 'blocked' && <Button size="sm" variant="outline"
-              disabled={busy} onClick={() => void reopen(current.id, item.id)}>重开</Button>}
-              {item.ticketId && <Button size="sm" variant="ghost"
-              onClick={() => navigate({ page: 'execution', id: item.ticketId! })}>工单</Button>}</td>
-          </tr>)}</tbody>
-        </table>
-        <div className="dt-gov-project-actions">
-          {current.status !== 'completed' && current.status !== 'cancelled' && current.status !== 'awaiting-owner' &&
-            current.status !== 'awaiting-review' &&
-            <Button variant="outline" size="sm" disabled={busy || current.status === 'blocked'} onClick={() => void start(current.id)}>启动可并行任务</Button>}
-          {current.status === 'awaiting-owner' && <>
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => void release(current.id, 'approved')}>批准发布</Button>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => void release(current.id, 'denied')}>拒绝发布</Button>
-          </>}
-          {current.status !== 'completed' && current.status !== 'cancelled' &&
-            <ConfirmButton label="取消项目" title="取消项目" message={`取消「${current.title}」？在途工单会被停止，未开始任务不再派发。`}
-              onConfirm={() => cancel(current.id)} />}
+
+        <hr className="ct-divider" />
+        <h3 className="ct-h2">任务 DAG</h3>
+        <div className="ct-scroll">
+          <table className="ct-table ct-dag">
+            <thead><tr><th>#</th><th>任务</th><th>岗位 / 负责人</th><th>流程节点 / skill</th><th>前置</th><th>状态</th></tr></thead>
+            <tbody>{current.workItems.map((item, index) => <tr key={item.id}>
+              <td className="ct-idx">{index + 1}</td>
+              <td><div className="ct-dag-title">{item.title}</div><div className="ct-dag-text">{item.objective}</div></td>
+              <td><div className="ct-dag-title">{item.roleName}</div><div className="ct-dag-text">{item.owner?.profileName && item.owner.profileName !== item.roleName ? item.owner.profileName : '项目经理指派'}</div></td>
+              <td><div className="ct-dag-title">{item.flowNode ?? '—'}</div><div className="ct-dag-text">{item.flowSkill ?? (item.flowNode === 'release' ? '人签字' : '—')}</div></td>
+              <td className="ct-mono ct-dag-deps" style={{ fontSize: 11 }} title={item.dependsOn.join(', ')}>{item.dependsOn.length ? item.dependsOn.join(', ') : '—'}</td>
+              <td><Chip tone={toneOfItem(item.status)} label={itemState[item.status] ?? item.status} plain />
+                {item.status === 'blocked' && <Button size="sm" variant="outline"
+                  disabled={busy} onClick={() => void reopen(current.id, item.id)}>重开</Button>}
+                {item.ticketId && <Button size="sm" variant="ghost"
+                  onClick={() => navigate({ page: 'execution', id: item.ticketId! })}>工单</Button>}</td>
+            </tr>)}</tbody>
+          </table>
         </div>
-        <h4>项目事件</h4>
-        <div className="dt-gov-project-events">{[...current.events].slice(-10).reverse().map((event, index) =>
-          <p key={`${event.at}-${index}`}><time>{new Date(event.at).toLocaleString()}</time>
-            <b>{event.actor}</b> {event.action} · {event.detail}</p>)}
-          {current.events.length === 0 && <p className="dt-gov-muted">还没有事件</p>}</div>
-        <p className="dt-hint">普通项目由内部代码审查、QA 和发布门过，不逐个 PR 找人批；只有高风险发布需要你确认一次。代码作者不能自审。</p>
-      </div>
-    </div></div> : <p className="dt-hint">还没有项目。先提一个需求，系统会给出建议团队和任务 DAG。</p>}
-  </Section>
+
+        <div className="ct-split2">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+            <h3 className="ct-h2">质量 / 安全工具证据</h3>
+            {current.qualityRun ? <div className="ct-list">
+              <div className="ct-inline"><Chip tone={current.qualityRun.status === 'passed' ? 'ok' : 'bad'}
+                label={current.qualityRun.status === 'passed' ? '检查通过' : '检查失败'} plain />
+                <span className="ct-muted">{at(current.qualityRun.at)}</span></div>
+              {current.qualityRun.checks.map((check, index) => <div className="ct-list-row" key={`${check.command}-${index}`}>
+                <div className="ct-inline"><Chip tone={check.ok ? 'ok' : 'bad'} label={check.ok ? '通过' : '失败'} plain />
+                  <span className="ct-strong">{check.kind ?? 'check'} · {check.command}</span>
+                  {check.mutationScore !== undefined && <span className="ct-muted">变异 {check.mutationScore}%</span>}</div>
+                <pre className="ct-patch">{check.output.slice(-600) || '无输出'}</pre>
+              </div>)}
+            </div> : <p className="ct-muted" style={{ margin: 0 }}>跑测试、lint、SAST 或依赖扫描，把工具输出绑到 QA/代码审查门；人仍要在门禁上签字。</p>}
+            <div className="ct-inline"><textarea className="dt-textarea" rows={2} value={qualityCommands} style={{ flex: 1, minWidth: 220 }}
+              placeholder="每行一条，推荐 kind: command。例：typecheck: pnpm typecheck / unit: pnpm test / sast: semgrep --config auto ."
+              onChange={event => setQualityCommands(event.target.value)} />
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => runQuality(current.id)}>运行质量检查</Button></div>
+
+            <h3 className="ct-h2">缺陷单与防复发</h3>
+            {current.defects?.length ? <div className="ct-list">
+              {current.defects.map(defect => <div className="ct-list-row" key={defect.id}>
+                <div className="ct-inline"><Chip tone={defect.status === 'closed' ? 'ok' : 'bad'}
+                  label={defect.status === 'closed' ? '已关闭' : defect.status === 'fixed' ? '待验证'
+                    : defect.status === 'in-progress' ? '修复中' : defect.status === 'reopened' ? '复验未通过'
+                    : defect.status === 'verification' ? '验证中' : '待修复'} plain />
+                  <span className="ct-strong">{defect.title}</span>
+                  <Tag mono>{defect.id}</Tag><Tag>{defect.severity}</Tag>
+                  {defect.rounds ? <Tag>复验 {defect.rounds}</Tag> : null}{defect.recurring ? <Tag lead>复发 {defect.recurring}</Tag> : null}</div>
+                <div className="ct-muted">根因：{defect.rootCause ? defect.rootCause.slice(0, 120) : '缺'} · 回归用例：{defect.regressionCase ? defect.regressionCase.slice(0, 120) : '缺'}</div>
+                {defect.status !== 'closed' && defect.status !== 'deferred' && <div className="ct-form-grid" style={{ marginTop: 6 }}>
+                  <Input placeholder="根因（一句话）" value={defectNotes[defect.id]?.rootCause ?? ''}
+                    onChange={event => setDefectNotes(notes => ({ ...notes,
+                      [defect.id]: { rootCause: event.target.value, regressionCase: notes[defect.id]?.regressionCase ?? '' } }))} />
+                  <div className="ct-inline"><Input placeholder="回归用例：命令 + 断言" value={defectNotes[defect.id]?.regressionCase ?? ''}
+                    onChange={event => setDefectNotes(notes => ({ ...notes,
+                      [defect.id]: { rootCause: notes[defect.id]?.rootCause ?? '', regressionCase: event.target.value } }))} />
+                    <Button variant="outline" size="sm" disabled={busy} onClick={() => savePrevention(current.id, defect.id)}>记入</Button></div>
+                </div>}
+              </div>)}
+              {(current.preventionRules ?? []).map(rule => <div className="ct-list-row" key={rule.id}>
+                <div className="ct-inline"><Chip tone={rule.recurred ? 'bad' : 'ok'} label={rule.recurred ? `已复发 ${rule.recurred} 次` : '尚未复发'} plain />
+                  <Tag mono>{rule.id}</Tag><span className="ct-strong">防复发</span></div>
+                <div className="ct-muted">根因 {rule.cause.slice(0, 100)} → 回归 {rule.regressionCase.slice(0, 100)}</div>
+              </div>)}
+            </div> : <p className="ct-muted" style={{ margin: 0 }}>没有缺陷单。</p>}
+
+            <h3 className="ct-h2">强验证与模型独立性</h3>
+            {current.verification ? <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <dl className="ct-dl">
+                <dt>策略</dt><dd>{current.verification.policy.enforced ? '已强制' : '仅记录'} · 模式 {current.verification.policy.mode === 'multi-model' ? '强制多模型'
+                  : current.verification.policy.mode === 'auto' ? '自动' : '单模型'}</dd>
+                <dt>reviewer 通道</dt><dd>{reviewerChannel?.model ? `${reviewerChannel.model.provider}/${reviewerChannel.model.model}`
+                  : '未配置'}（{reviewerChannel?.modelSource === 'explicit' ? '显式' : reviewerChannel?.modelSource === 'inherited' ? '继承默认' : '未记录'}）</dd>
+                <dt>盲审</dt><dd>{current.verification.policy.reviewPasses} 遍 · 最少不同 reviewer 模型 {current.verification.policy.minReviewerModels ?? 1}</dd>
+                <dt>预算</dt><dd>diff {current.verification.policy.maxReviewDiffLines ?? 400} 行 · 变异阈值 {current.verification.policy.mutationThreshold}% ·
+                  {' '}上下文 {current.verification.policy.maxContextFiles ?? 6} 文件 / {current.verification.policy.maxContextChars ?? 48000} 字符</dd>
+                <dt>规则</dt><dd>团队规则 {current.verification.policy.rules?.length ?? 0} 条 · 已知非问题 {current.verification.policy.knownNonIssues?.length ?? 0} 条 ·
+                  {' '}必需证据 {current.verification.policy.required.join(' / ')}</dd>
+              </dl>
+              <div className="ct-inline"><Button variant="outline" size="sm" disabled={busy} onClick={applyPolicy}>把高级设置里的上下文 / 规则 / 预算应用到当前项目</Button></div>
+              {(() => {
+                const author = current.team.find(member => member.role === 'implementer')
+                const reviewer = reviewerChannel
+                const familyOf = (model: { family?: string; provider: string } | undefined): string | undefined =>
+                  model ? (model.family || model.provider).toLowerCase() : undefined
+                const notes: string[] = []
+                if (current.verification.policy.mode !== 'single-model' && author?.model && reviewer?.model
+                  && familyOf(author.model) === familyOf(reviewer.model)) {
+                  notes.push('reviewer 与实现同家族：同家族不同型号的盲审独立性有限，条件允许时优先换厂商')
+                }
+                if ((current.risk === 'high' || current.type === 'security')
+                  && current.verification.policy.reviewPasses === 2
+                  && (current.verification.policy.minReviewerModels ?? 1) < 2) {
+                  notes.push('高风险两遍盲审当前可由同一个 reviewer 模型完成；这是建议，不是强制')
+                }
+                return notes.length ? <p className="ct-note" data-tone="live">{notes.join('；')}</p> : null
+              })()}
+              {current.verification.metrics && <p className="ct-muted">
+                完成 {current.verification.metrics.completedPasses} 遍 / 失败 {current.verification.metrics.failedPasses} 遍 · 阻塞发现 {current.verification.metrics.blockingFindings} 条
+                （去重 {current.verification.metrics.uniqueBlockingFindings}）· 已修复 {current.verification.metrics.resolvedBlockingFindings} 条 ·
+                reviewer 模型 {current.verification.metrics.reviewerModels} 个 · 同家族 {current.verification.metrics.sameFamilyPasses} 遍 /
+                跨家族 {current.verification.metrics.crossFamilyPasses} 遍 · ignored {current.verification.metrics.ignoredFindings} 条 ·
+                低置信度 {current.verification.metrics.lowConfidenceFindings} 条 · tokens {count(current.verification.metrics.reviewTokens)} /
+                {' '}{current.verification.metrics.reviewMinutes} 分钟 · 超预算 {current.verification.metrics.overBudgetPasses} 遍 ·
+                未记录预算 {current.verification.metrics.budgetMissingPasses} 遍 · disagreement {current.verification.metrics.disagreementRate === null ? '—'
+                  : `${current.verification.metrics.disagreementRate}%`} · rescue {current.verification.metrics.rescueRate === null ? '—'
+                  : `${current.verification.metrics.rescueRate}%`}
+              </p>}
+              {current.verification.pendingReview && <p className="ct-muted">
+                待审包：{current.verification.pendingReview.diffLines} 行 / {current.verification.pendingReview.chunks} 块 /
+                {' '}{current.verification.pendingReview.files.length} 个文件{current.verification.pendingReview.contextFiles
+                  ? ` / ${current.verification.pendingReview.contextFiles} 个上下文文件` : ''}{current.verification.pendingReview.truncated ? '（已截断，门禁会阻塞）' : ''}
+              </p>}
+              <div className="ct-checks">{current.verification.checks.map(check =>
+                <span key={`${check.kind}-${check.at}`} className="ct-check-pill" data-state={check.ok ? 'passed' : 'failed'}>
+                  {check.kind} {check.ok ? '✓' : '×'}{check.mutationScore !== undefined ? ` · 变异 ${check.mutationScore}%` : ''}
+                </span>)}</div>
+              {current.verification.reviews.map(review => <div key={`review-${review.pass}`} className="ct-list-row">
+                <div className="ct-inline"><Chip tone={review.status === 'passed' ? 'ok' : 'bad'} label={`第 ${review.pass} 遍 ${review.status === 'passed' ? '通过' : '未通过'}`} plain />
+                  <span className="ct-muted">{review.checklist} · {review.coverage === 'complete' ? '覆盖完整' : '覆盖不完整'}
+                    {review.model ? ` · ${review.model.provider}/${review.model.model}` : ' · 无模型指纹'}</span></div>
+                <p style={{ margin: '4px 0 0' }}>{review.summary}</p>
+                {review.findings.map(finding => <div key={finding.id} style={{ marginTop: 6, paddingLeft: 10, borderLeft: '2px solid var(--ct-line-strong)' }}>
+                  <div className="ct-muted">[{finding.severity}]{finding.ignored ? '（非阻塞）' : ''} {finding.file}{finding.line ? `:${finding.line}` : ''} · {finding.issue}
+                    {finding.confidence !== undefined ? ` · 置信度 ${finding.confidence}` : ''}{finding.rule ? ` · 规则 ${finding.rule}` : ''}
+                    {finding.resolved ? ' · 已修复' : ''}{finding.ignoreReason ? ` · ${finding.ignoreReason}` : ''}
+                    {finding.triageNote ? ` · 备注 ${finding.triageNote}` : ''}</div>
+                  {!finding.resolved && !finding.ignored && <div className="ct-inline">
+                    <Button variant="ghost" size="sm" disabled={busy}
+                      onClick={() => triageFinding(current.id, review.pass as 1 | 2, finding.id, 'resolved')}>已修复</Button>
+                    <Button variant="ghost" size="sm" disabled={busy}
+                      onClick={() => triageFinding(current.id, review.pass as 1 | 2, finding.id, 'ignored')}>接受为非问题</Button>
+                  </div>}
+                  {(finding.resolved || finding.ignored) && <div className="ct-inline">
+                    <Button variant="ghost" size="sm" disabled={busy}
+                      onClick={() => triageFinding(current.id, review.pass as 1 | 2, finding.id, 'open')}>重新打开</Button>
+                  </div>}
+                </div>)}
+                {current.pullRequest && <div className="ct-inline"><Button variant="outline" size="sm" disabled={busy}
+                  onClick={() => postReviewComments(current.id, review.pass as 1 | 2)}>发到 PR</Button></div>}
+              </div>)}
+              {current.verification.riskAcceptance && <p className="ct-note">风险接受 1/1：{current.verification.riskAcceptance.actor} · {current.verification.riskAcceptance.reason}</p>}
+              <div className="ct-inline"><textarea className="dt-textarea" rows={3} value={reviewJson} style={{ flex: 1, minWidth: 240 }}
+                placeholder='人工登记审查 JSON：{"pass":1,"checklist":"correctness","verdict":"passed","summary":"...","findings":[]}'
+                onChange={event => setReviewJson(event.target.value)} />
+                <Button variant="outline" size="sm" disabled={busy || !reviewJson.trim()} onClick={() => recordReview(current.id)}>登记审查结果</Button></div>
+              {current.risk === 'high' && current.verification?.policy.allowRiskAcceptance && !current.verification.riskAcceptance
+                && <div className="ct-inline"><Input value={riskReason} placeholder="高风险可记录一次风险接受：原因 + 补偿措施（至少 10 字）"
+                  onChange={event => setRiskReason(event.target.value)} />
+                  <Button variant="outline" size="sm" disabled={busy || riskReason.trim().length < 10} onClick={() => acceptRisk(current.id)}>记录风险接受</Button></div>}
+            </div> : <p className="ct-muted" style={{ margin: 0 }}>老项目没有验证状态；新建项目默认开启。模型只交 findings，门禁仍要工具证据 + 人签字。</p>}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+            <h3 className="ct-h2">GitHub PR 检查</h3>
+            {current.pullRequest ? <div className="ct-list">
+              <div className="ct-inline"><a className="ct-link" href={current.pullRequest.url} target="_blank" rel="noreferrer">
+                {current.pullRequest.repository}#{current.pullRequest.number}</a>
+                <Chip tone={current.pullRequest.checksStatus === 'passed' ? 'ok' : current.pullRequest.checksStatus === 'failed' ? 'bad' : 'live'}
+                  label={checksState[current.pullRequest.checksStatus] ?? current.pullRequest.checksStatus} plain />
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => void refreshPullRequest(current.id)}>重新校验</Button></div>
+              <div className="ct-muted">{current.pullRequest.state} · {current.pullRequest.headRefName ?? '—'} → {current.pullRequest.baseRefName ?? '—'}
+                {' '}· 上次校验 {at(current.pullRequest.checkedAt)}</div>
+              <div className="ct-checks">{current.pullRequest.checks.map(check =>
+                <span key={`${check.name}-${check.url ?? ''}`} className="ct-check-pill" data-state={check.status} title={check.detail}>{check.name} · {check.status}</span>)}
+                {current.pullRequest.checks.length === 0 && <span className="ct-check-pill" data-state="pending">还没有 check 结果</span>}</div>
+            </div> : <div className="ct-inline">
+              <Input value={prUrl} placeholder="https://github.com/owner/repo/pull/1" onChange={event => setPrUrl(event.target.value)} />
+              <Button variant="outline" size="sm" disabled={busy || !prUrl.trim()} onClick={() => void attachPullRequest(current.id)}>校验 PR 检查</Button>
+            </div>}
+
+            <h3 className="ct-h2">发布执行</h3>
+            {current.releaseRun ? <div className="ct-list">
+              <div className="ct-inline"><Chip tone={current.releaseRun.status === 'succeeded' ? 'ok' : current.releaseRun.status === 'running' ? 'live' : 'bad'}
+                label={current.releaseRun.status === 'succeeded' ? '发布成功' : current.releaseRun.status === 'running' ? '发布中' : '发布失败'} plain />
+                <span className="ct-muted">{current.releaseRun.environment ?? 'production'} · {at(current.releaseRun.at)}
+                  {current.releaseRun.rolledBackAt ? ` · 已回滚 ${at(current.releaseRun.rolledBackAt)}` : ''}</span></div>
+              {current.releaseRun.commands.map(entry => <div className="ct-list-row" key={entry.command}>
+                <Chip tone={entry.ok ? 'ok' : 'bad'} label={`${entry.ok ? '✓' : '×'} ${entry.command}`} plain />
+                <pre className="ct-patch">{entry.output.slice(-600) || '无输出'}</pre>
+              </div>)}
+              {current.releaseRun.monitor.map(entry => <div className="ct-list-row" key={`m-${entry.command}`}>
+                <Chip tone={entry.ok ? 'ok' : 'bad'} label={`监控 ${entry.command}`} plain />
+                <pre className="ct-patch">{entry.output.slice(-600) || '无输出'}</pre>
+              </div>)}
+              {current.releaseRun.error && <p className="ct-note" data-tone="bad">{current.releaseRun.error}</p>}
+            </div> : <p className="ct-muted" style={{ margin: 0 }}>发布门通过后，在这里填发布命令；不填命令就按「人工确认已发布」记录。</p>}
+            {current.status === 'awaiting-release' && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <textarea className="dt-textarea" rows={3} value={releaseCommands}
+                placeholder="每行一条发布命令，例如 npm run deploy；留空表示人工确认已发布"
+                onChange={event => setReleaseCommands(event.target.value)} />
+              <Input value={releaseEnvironment} placeholder="环境，例如 production / staging" onChange={event => setReleaseEnvironment(event.target.value)} />
+              <textarea className="dt-textarea" rows={2} value={releaseRollback}
+                placeholder="每行一条回滚命令，发布失败时使用" onChange={event => setReleaseRollback(event.target.value)} />
+              <textarea className="dt-textarea" rows={2} value={releaseMonitor}
+                placeholder="每行一条发布后监控命令，例如冒烟测试 / 健康检查" onChange={event => setReleaseMonitor(event.target.value)} />
+              <div className="ct-inline"><Input value={releaseEvidence} placeholder="发布说明 / 审批依据（必填）" onChange={event => setReleaseEvidence(event.target.value)} />
+                <Button variant="outline" size="sm" disabled={busy} onClick={() => runRelease(current.id)}>执行发布</Button></div>
+            </div>}
+            {current.releaseRun?.status === 'failed' && (current.releasePlan?.rollback?.length ?? 0) > 0 && <div className="ct-inline">
+              <Input value={releaseEvidence} placeholder="回滚原因（必填）" onChange={event => setReleaseEvidence(event.target.value)} />
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => rollbackRelease(current.id)}>执行回滚</Button>
+            </div>}
+
+            <h3 className="ct-h2">项目事件</h3>
+            <div className="ct-events">{[...current.events].slice(-10).reverse().map((event, index) =>
+              <div className="ct-event" key={`${event.at}-${index}`}><time>{at(event.at)}</time>
+                <span><b>{event.actor}</b> {event.action} · {event.detail}</span></div>)}
+              {current.events.length === 0 && <p className="ct-muted" style={{ margin: 0 }}>还没有事件</p>}</div>
+
+            <div className="ct-inline">
+              {current.status !== 'completed' && current.status !== 'cancelled' && current.status !== 'awaiting-owner' &&
+                current.status !== 'awaiting-review' &&
+                <Button variant="outline" size="sm" disabled={busy || current.status === 'blocked'} onClick={() => void start(current.id)}>启动可并行任务</Button>}
+              {current.status === 'awaiting-owner' && <>
+                <Button variant="outline" size="sm" disabled={busy} onClick={() => void release(current.id, 'approved')}>批准发布</Button>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => void release(current.id, 'denied')}>拒绝发布</Button>
+              </>}
+              {current.status !== 'completed' && current.status !== 'cancelled' &&
+                <ConfirmButton label="取消项目" title="取消项目" message={`取消「${current.title}」？在途工单会被停止，未开始任务不再派发。`}
+                  onConfirm={() => cancel(current.id)} />}
+            </div>
+          </div>
+        </div>
+      </> : <Empty icon="lanes" text="还没有项目。先提一个需求，系统会给出建议团队和任务 DAG。" />}
+    </Block>
+  </>
 }
 
 function Status({ value }: { value: 'ok' | 'warn' | 'error' }) {
-  return <span className="dt-gov-status" data-state={value}>{value === 'ok' ? '✓' : value === 'warn' ? '!' : '×'}</span>
+  return <Chip tone={value === 'ok' ? 'ok' : value === 'warn' ? 'live' : 'bad'}
+    label={value === 'ok' ? '通过' : value === 'warn' ? '注意' : '失败'} plain />
 }
 
 function Doctor({ data }: { data: GovernanceView }) {
   const { t } = usePanel()
-  return <Section title={t('governance.doctor')} count={`${data.doctor.checks.filter(check => check.status === 'ok').length}/${data.doctor.checks.length}`}
-    hint={t('governance.sub')} icon="shield">
-    <div className="dt-gov-doctor" data-state={data.doctor.overall}>
-      {data.doctor.checks.map(check => <article className="dt-gov-check" key={check.id} data-state={check.status}>
-        <header><Status value={check.status} /><strong>{check.title}</strong><span className="dt-gov-area">{check.area}</span></header>
-        <p>{check.detail}</p>
-        {check.fix && check.status !== 'ok' && <p className="dt-gov-fix">{t('governance.fix')}: {check.fix}</p>}
+  return <Block id="doctor" title={t('governance.doctor')} count={`${data.doctor.checks.filter(check => check.status === 'ok').length}/${data.doctor.checks.length}`}
+    hint={t('governance.sub')} tone={data.doctor.overall === 'error' ? 'bad' : undefined}>
+    <div className="ct-cards">
+      {data.doctor.checks.map(check => <article className="ct-card" key={check.id}>
+        <div className="ct-card-head"><div className="ct-card-id"><div className="ct-card-name">{check.title}</div>
+          <div className="ct-card-role">{check.area}</div></div><Status value={check.status} /></div>
+        <p className="ct-card-brief" style={{ WebkitLineClamp: 4 }}>{check.detail}</p>
+        {check.fix && check.status !== 'ok' && <p className="ct-note" data-tone="live">{t('governance.fix')}: {check.fix}</p>}
       </article>)}
     </div>
-  </Section>
+  </Block>
 }
 
-function Models({ data }: { data: GovernanceView }) {
-  const { t } = usePanel()
-  const fallback = data.models.default
-  return <Section title={t('governance.models')} icon="settings">
-    <table className="dt-table">
-      <tbody>
-        <tr><th>{t('governance.defaultModel')}</th><td>{fallback.provider} / {fallback.model}</td></tr>
-        <tr><th>{t('governance.routable')}</th><td>{data.models.routableProviders.join(', ') || '—'}</td></tr>
-        <tr><th>熔断器</th><td>{data.circuits.length === 0 ? '无失败记录' : data.circuits.map(item =>
-          `${item.provider}: ${item.failures} 次${item.open ? '（熔断中）' : ''}`).join('；')}</td></tr>
-        {data.models.failures.map(failure => <tr key={failure.id}><th>{failure.name}</th><td>{failure.message}</td></tr>)}
-      </tbody>
-    </table>
-  </Section>
-}
-
-function Budget({ data }: { data: GovernanceView }) {
+function Capacity({ data }: { data: GovernanceView }) {
   const { t } = usePanel()
   const usage = data.usage.month
   const cost = (usage.inputTokens * data.usage.inputPrice + usage.outputTokens * data.usage.outputPrice) / 1_000_000
-  return <Section title={t('governance.budget')} icon="clock">
-    <div className="dt-gov-kpis">
-      <div className="dt-gov-kpi"><b>{count(usage.totalTokens)}</b><span>{t('governance.monthTokens')}</span>
-        <em>{percent(usage.totalTokens, data.usage.monthLimit)} / {count(data.usage.monthLimit)}</em></div>
-      <div className="dt-gov-kpi"><b>{cny(cost)}</b><span>{t('governance.cost')}</span>
-        <em>{t('governance.ticketLimit')} {count(data.usage.ticketLimit)}</em></div>
-      <div className="dt-gov-kpi"><b>{count(usage.inputTokens)}</b><span>{t('governance.inputTokens')}</span><em>{cny(data.usage.inputPrice)} / M</em></div>
-      <div className="dt-gov-kpi"><b>{count(usage.outputTokens)}</b><span>{t('governance.outputTokens')}</span><em>{cny(data.usage.outputPrice)} / M</em></div>
+  const fallback = data.models.default
+  return <Block id="capacity" title={`${t('governance.models')} · ${t('governance.budget')}`} hint={t('governance.tokensEstimate')}>
+    <div className="ct-strip" style={{ gridTemplateColumns: 'repeat(4, minmax(0,1fr))' }}>
+      <Metric value={count(usage.totalTokens)} label={t('governance.monthTokens')} note={`${percent(usage.totalTokens, data.usage.monthLimit)} / ${count(data.usage.monthLimit)}`} />
+      <Metric value={cny(cost)} label={t('governance.cost')} note={`${t('governance.ticketLimit')} ${count(data.usage.ticketLimit)}`} />
+      <Metric value={count(usage.inputTokens)} label={t('governance.inputTokens')} note={`${cny(data.usage.inputPrice)} / M`} />
+      <Metric value={count(usage.outputTokens)} label={t('governance.outputTokens')} note={`${cny(data.usage.outputPrice)} / M`} />
     </div>
-    <p className="dt-hint">{t('governance.tokensEstimate')}</p>
-  </Section>
+    <dl className="ct-dl">
+      <dt>{t('governance.defaultModel')}</dt><dd className="ct-mono">{fallback.provider} / {fallback.model}</dd>
+      <dt>{t('governance.routable')}</dt><dd>{data.models.routableProviders.join(', ') || '—'}</dd>
+      <dt>熔断器</dt><dd>{data.circuits.length === 0 ? '无失败记录' : data.circuits.map(item =>
+        `${item.provider}: ${item.failures} 次${item.open ? '（熔断中）' : ''}`).join('；')}</dd>
+      {data.models.failures.map(failure => <Fragment key={failure.id}><dt>{failure.name}</dt><dd>{failure.message}</dd></Fragment>)}
+    </dl>
+  </Block>
 }
 
 function Config({ data, restore }: { data: GovernanceView; restore: (revision: number) => Promise<unknown> }) {
   const { t } = usePanel()
-  return <Section title={t('governance.config')} count={`r${data.config.revision}`} icon="history">
-    {data.config.snapshots.length === 0 ? <p className="dt-hint">{t('governance.noData')}</p> : <table className="dt-table">
-      <thead><tr><th>{t('governance.snapshot')}</th><th>{t('governance.action')}</th><th>{t('governance.at')}</th><th /></tr></thead>
-      <tbody>{data.config.snapshots.map(snapshot => <tr key={snapshot.revision}>
-        <td><strong>r{snapshot.revision}</strong>{snapshot.revision === data.config.revision && <span className="dt-gov-tag">{t('governance.current')}</span>}</td>
-        <td>{snapshot.action}<br /><span className="dt-gov-muted">{snapshot.actor}</span></td>
-        <td>{at(snapshot.at)}</td>
-        <td><ConfirmButton label={t('governance.restore')} title={t('governance.restore')}
-          message={`${t('governance.restore')} r${snapshot.revision}?`} onConfirm={() => restore(snapshot.revision)} /></td>
-      </tr>)}</tbody>
-    </table>}
-  </Section>
+  return <Block id="config" title={t('governance.config')} count={`r${data.config.revision}`}
+    hint="每次设置变更留一个版本；回滚只回退配置，不动在途工单。">
+    {data.config.snapshots.length === 0 ? <Empty icon="history" text={t('governance.noData')} /> : <div className="ct-scroll">
+      <table className="ct-table ct-config">
+        <thead><tr><th>{t('governance.snapshot')}</th><th>{t('governance.action')}</th>
+          <th>{t('governance.at')}</th><th /></tr></thead>
+        <tbody>{data.config.snapshots.map(snapshot => <tr key={snapshot.revision}>
+          <td><span className="ct-strong ct-mono">r{snapshot.revision}</span>
+            {snapshot.revision === data.config.revision && <Tag lead>{t('governance.current')}</Tag>}</td>
+          <td><span className="ct-ellipsis ct-mono" style={{ fontSize: 11.5 }} title={snapshot.action}>{snapshot.action}</span>
+            <span className="ct-muted" style={{ fontSize: 11 }}>{snapshot.actor}</span></td>
+          <td className="ct-muted" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>{at(snapshot.at)}</td>
+          <td><ConfirmButton label={t('governance.restore')} title={t('governance.restore')}
+            message={`${t('governance.restore')} r${snapshot.revision}?`} onConfirm={() => restore(snapshot.revision)} /></td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+  </Block>
 }
 
 function Registry({ data, retire, sweep }: { data: GovernanceView; retire: (id: string) => Promise<unknown>; sweep: () => Promise<unknown> }) {
   const active = data.agents.filter(agent => agent.status === 'active').length
   const orphan = data.agents.filter(agent => agent.status === 'orphaned').length
-  return <Section title="Agent 注册表" count={`${data.agents.length} · 活跃 ${active}`} icon="user">
-    {data.agents.length === 0 ? <p className="dt-hint">还没有已登记的 worker；下一条工单创建时会自动登记。</p> : <table className="dt-table">
-      <thead><tr><th>Agent</th><th>状态</th><th>Owner</th><th>版本</th><th>模型</th><th>工具/数据范围</th><th>最后心跳</th><th /></tr></thead>
-      <tbody>{data.agents.map(agent => <tr key={agent.id}>
-        <td><strong>{agent.name}</strong><br /><span className="dt-gov-muted">{agent.ticket.slice(0, 12)}</span></td>
-        <td><span className="dt-gov-agent-state" data-state={agent.status}>{agent.status}</span></td>
-        <td>{agent.owner}</td><td>{agent.version}</td><td>{agent.model}</td>
-        <td>{agent.tools.length ? agent.tools.join(', ') : '角色默认'}<br /><span className="dt-gov-muted">{agent.dataScopes.join(', ') || '—'}</span></td>
-        <td>{at(agent.lastSeen)}</td>
-        <td>{agent.status === 'active' && <Button size="sm" variant="ghost" onClick={() => void retire(agent.id)}>退役</Button>}</td>
-      </tr>)}</tbody>
-    </table>}
-    <div className="dt-gov-totals">孤儿 {orphan} 个；孤儿只标记，不自动回收，也不允许其继续执行。
-      <Button size="sm" variant="ghost" onClick={() => void sweep()}>扫描孤儿</Button></div>
-  </Section>
+  return <Block id="registry" title="Agent 注册表" count={`${data.agents.length} · 活跃 ${active}`}
+    side={<Button size="sm" variant="ghost" onClick={() => void sweep()}>扫描孤儿</Button>}
+    hint={`孤儿 ${orphan} 个：只标记，不自动回收，也不允许继续执行。`}>
+    {data.agents.length === 0 ? <Empty icon="user" text="还没有已登记的 worker；下一条工单创建时会自动登记。" /> : <div className="ct-scroll">
+      <table className="ct-table ct-registry">
+        <thead><tr><th>Agent</th><th>状态</th><th>模型 / 版本</th><th>工具 / 数据范围</th><th>最后心跳</th><th /></tr></thead>
+        <tbody>{data.agents.map(agent => <tr key={agent.id}>
+          <td><span className="ct-strong ct-ellipsis">{agent.name}</span>
+            <div className="ct-muted ct-mono" style={{ fontSize: 11 }}>{agent.ticket.slice(0, 14)} · {agent.owner}</div></td>
+          <td><Chip tone={agent.status === 'active' ? 'ok' : 'quiet'} label={agent.status} plain /></td>
+          <td><div className="ct-mono" style={{ fontSize: 11.5 }}>{agent.model}</div>
+            <div className="ct-muted ct-mono" style={{ fontSize: 10.5 }} title={agent.version}>{agent.version.slice(0, 8)}</div></td>
+          <td><div className="ct-tags">{(agent.tools.length ? agent.tools : ['角色默认']).slice(0, 5).map(tool => <Tag key={tool} mono>{tool}</Tag>)}
+            {agent.tools.length > 5 && <Tag mono>{`+${agent.tools.length - 5}`}</Tag>}</div>
+            <div className="ct-ellipsis ct-muted" style={{ marginTop: 3, fontSize: 11 }} title={agent.dataScopes.join(', ')}>{agent.dataScopes.join(', ') || '—'}</div></td>
+          <td className="ct-muted" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>{at(agent.lastSeen)}</td>
+          <td>{agent.status === 'active' && <Button size="sm" variant="ghost" onClick={() => void retire(agent.id)}>退役</Button>}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+  </Block>
 }
 
 function Policies({ data, save }: { data: GovernanceView; save: (rules: GovernanceView['policy']['rules']) => Promise<unknown> }) {
@@ -809,94 +865,99 @@ function Policies({ data, save }: { data: GovernanceView; save: (rules: Governan
     try { setError(''); await save(JSON.parse(text) as GovernanceView['policy']['rules']) }
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
   }
-  return <Section title="Policy-as-code" count={data.policy.version} icon="shield">
-    <div className="dt-gov-kpis">
-      <div className="dt-gov-kpi"><b>{data.policy.rules.length}</b><span>规则</span><em>首个命中生效</em></div>
-      <div className="dt-gov-kpi"><b>{data.policy.rules.filter(rule => rule.effect === 'deny').length}</b><span>Deny</span><em>直接拒绝</em></div>
-      <div className="dt-gov-kpi"><b>{data.policy.rules.filter(rule => rule.effect === 'approval').length}</b><span>Approval</span><em>人审一次</em></div>
-      <div className="dt-gov-kpi"><b>{data.policy.updatedAt ? at(data.policy.updatedAt) : '默认'}</b><span>更新时间</span><em>{data.policy.actor}</em></div>
+  return <Block id="policy" title="Policy-as-code" count={data.policy.version}
+    hint="规则在任何 worker 工具调用前执行：工具名、路径、域名、参数正则。首个命中生效。">
+    <div className="ct-kpis" style={{ gridTemplateColumns: 'repeat(4, minmax(0,1fr))' }}>
+      <Metric value={data.policy.rules.length} label="规则" note="首个命中生效" />
+      <Metric value={data.policy.rules.filter(rule => rule.effect === 'deny').length} label="Deny" note="直接拒绝" />
+      <Metric value={data.policy.rules.filter(rule => rule.effect === 'approval').length} label="Approval" note="人审一次" />
+      <Metric value={data.policy.updatedAt ? at(data.policy.updatedAt) : '默认'} label="更新时间" note={data.policy.actor} />
     </div>
-    <p className="dt-hint">规则在任何 worker 工具调用前执行：工具名、路径、域名、参数正则。保存后版本哈希会变化，旧审批不会套用到新策略。</p>
-    <textarea className="dt-gov-textarea dt-gov-policy" value={text} rows={14} spellCheck={false}
+    <textarea className="dt-textarea ct-mono" value={text} rows={14} spellCheck={false} style={{ fontSize: 12 }}
       onChange={event => setText(event.target.value)} />
-    {error && <p className="dt-gov-fix">{error}</p>}
-    <Button variant="outline" size="sm" onClick={() => void apply()}>保存策略</Button>
-  </Section>
+    {error && <p className="ct-note" data-tone="bad">{error}</p>}
+    <div className="ct-inline"><span className="ct-muted" style={{ flex: 1 }}>保存后版本哈希变化，旧审批不会套用到新策略。</span>
+      <Button variant="outline" size="sm" onClick={() => void apply()}>保存策略</Button></div>
+  </Block>
 }
 
 function Brake({ data, set }: { data: GovernanceView; set: (active: boolean, reason: string) => Promise<unknown> }) {
   const [reason, setReason] = useState('')
-  return <Section title="全局刹车" count={data.killSwitch.active ? '已启用' : '正常'} icon="shield">
-    <div className="dt-gov-totals" data-state={data.killSwitch.active ? 'error' : 'ok'}>
-      {data.killSwitch.active ? `已停止：${data.killSwitch.reason || '操作者停止'}（${data.killSwitch.actor} · ${at(data.killSwitch.at)}）`
-        : '未启用。启用后新工单不派发，所有 worker 工具调用被拒绝。'}
-    </div>
-    {data.killSwitch.active
-      ? <Button variant="outline" size="sm" onClick={() => void set(false, '')}>解除刹车</Button>
-      : <div className="dt-gov-knowledge-form"><Input value={reason} placeholder="刹车原因（可选）" onChange={event => setReason(event.target.value)} />
+  return <Block id="brake" title="全局刹车" count={data.killSwitch.active ? '已启用' : '正常'}
+    tone={data.killSwitch.active ? 'bad' : undefined}
+    hint={data.killSwitch.active ? '新工单不派发，所有 worker 工具调用被拒绝。' : '未启用。启用后新工单不派发，所有 worker 工具调用被拒绝。'}>
+    {data.killSwitch.active ? <div className="ct-inline">
+      <Chip tone="bad" label={`已停止：${data.killSwitch.reason || '操作者停止'}（${data.killSwitch.actor} · ${at(data.killSwitch.at)}）`} plain />
+      <Button variant="outline" size="sm" onClick={() => void set(false, '')}>解除刹车</Button></div>
+      : <div className="ct-inline"><Input value={reason} placeholder="刹车原因（可选）" onChange={event => setReason(event.target.value)} />
         <Button variant="outline" size="sm" onClick={() => void set(true, reason)}>启用刹车</Button></div>}
-  </Section>
+  </Block>
 }
 
 function Traces({ data }: { data: GovernanceView }) {
-  return <Section title="OpenTelemetry 追踪" count={data.traces.length} icon="lanes">
-    <p className="dt-hint">每个工单一个 traceId；关键动作是 span，导出为 OTLP/JSON，可直接接 collector。</p>
-    {data.traces.length === 0 ? <p className="dt-hint">还没有 trace。</p> : <table className="dt-table">
-      <thead><tr><th>Trace</th><th>工单</th><th>Spans</th><th>最后活动</th><th>状态</th></tr></thead>
-      <tbody>{data.traces.map(trace => <tr key={trace.traceId}>
-        <td><code className="dt-gov-muted">{trace.traceId.slice(0, 12)}</code></td>
-        <td>{trace.ticket.slice(0, 12)}</td><td>{trace.spans}</td><td>{at(trace.lastAt)}</td>
-        <td><span className="dt-gov-agent-state" data-state={trace.status === 'error' ? 'orphaned' : 'active'}>{trace.status}</span></td>
-      </tr>)}</tbody>
-    </table>}
-  </Section>
+  return <Block id="traces" title="OpenTelemetry 追踪" count={data.traces.length}
+    hint="每个工单一个 traceId；关键动作是 span，导出为 OTLP/JSON，可直接接 collector。">
+    {data.traces.length === 0 ? <Empty icon="lanes" text="还没有 trace。" /> : <div className="ct-scroll">
+      <table className="ct-table">
+        <thead><tr><th>Trace</th><th>工单</th><th>Spans</th><th>最后活动</th><th>状态</th></tr></thead>
+        <tbody>{data.traces.map(trace => <tr key={trace.traceId}>
+          <td><code className="ct-muted">{trace.traceId.slice(0, 12)}</code></td>
+          <td className="ct-mono">{trace.ticket.slice(0, 12)}</td><td className="ct-mono">{trace.spans}</td><td className="ct-muted">{at(trace.lastAt)}</td>
+          <td><Chip tone={trace.status === 'error' ? 'bad' : 'ok'} label={trace.status} plain /></td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+  </Block>
 }
 
 function Scores({ data }: { data: GovernanceView }) {
   const { t } = usePanel()
-  return <Section title={t('governance.scores')} count={data.scores.rows.length} icon="user">
-    {data.scores.rows.length === 0 ? <p className="dt-hint">{t('governance.noData')}</p> : <table className="dt-table">
-      <thead><tr><th>{t('governance.role')}</th><th>{t('governance.assigned')}</th><th>{t('governance.completed')}</th>
-        <th>失败</th><th>丢弃</th><th>停止</th><th>返工</th><th>一次通过</th><th>审查通过</th>
-        <th>{t('governance.tokens')}</th><th>{t('governance.cost')}</th><th>成功率</th><th>单次成本</th><th>{t('governance.avgMinutes')}</th></tr></thead>
-      <tbody>{data.scores.rows.map(row => <tr key={`${row.kind}:${row.id}`}>
-        <td><strong>{row.name}</strong><br /><span className="dt-gov-muted">{row.role}</span></td>
-        <td>{row.assigned}</td><td>{row.completed}</td><td>{row.failed}</td><td>{row.dropped}</td><td>{row.stopped}</td>
-        <td>{row.rework} <span className="dt-gov-muted">({row.reworkRate}%)</span></td><td>{row.firstPass}</td>
-        <td>{row.reviewPass} <span className="dt-gov-muted">({row.reviewPassRate}%)</span></td>
-        <td>{count(row.tokens)}</td><td>{cny(row.cost)}</td><td>{row.successRate}%</td><td>{row.costPerSuccess === null ? '—' : cny(row.costPerSuccess)}</td>
-        <td>{minutes(row.averageMinutes)}</td>
-      </tr>)}</tbody>
-    </table>}
-    <div className="dt-gov-totals">{t('governance.assigned')} {data.scores.totals.assigned} · {t('governance.completed')} {data.scores.totals.completed} ·
+  return <Block id="scores" title={t('governance.scores')} count={data.scores.rows.length}
+    hint="按岗位与执行者分开统计：返工率、一次通过、审查通过、单次成功成本。">
+    {data.scores.rows.length === 0 ? <Empty icon="user" text={t('governance.noData')} /> : <div className="ct-scroll">
+      <table className="ct-table ct-scores">
+        <thead><tr><th>{t('governance.role')}</th><th>{t('governance.assigned')}</th>
+          <th>{t('governance.completed')}</th><th>失败</th><th>返工</th><th>一次通过</th>
+          <th>审查通过</th><th>{t('governance.tokens')}</th><th>{t('governance.cost')}</th></tr></thead>
+        <tbody>{data.scores.rows.map(row => <tr key={`${row.kind}:${row.id}`}>
+          <td><span className="ct-strong ct-ellipsis">{row.name}</span>
+            <div className="ct-muted" style={{ fontSize: 11, overflowWrap: 'anywhere' }}>
+              {row.role}{row.dropped ? ` · 丢弃 ${row.dropped}` : ''}{row.stopped ? ` · 停止 ${row.stopped}` : ''} · 成功 {row.successRate}%
+              {row.costPerSuccess === null ? '' : ` · 单次 ${cny(row.costPerSuccess)}`}{row.averageMinutes ? ` · 均时 ${minutes(row.averageMinutes)}` : ''}</div></td>
+          <td className="ct-mono">{row.assigned}</td><td className="ct-mono">{row.completed}</td><td className="ct-mono">{row.failed}</td>
+          <td className="ct-mono">{row.rework} <span className="ct-muted">({row.reworkRate}%)</span></td><td className="ct-mono">{row.firstPass}</td>
+          <td className="ct-mono">{row.reviewPass} <span className="ct-muted">({row.reviewPassRate}%)</span></td>
+          <td className="ct-mono">{count(row.tokens)}</td><td className="ct-mono">{cny(row.cost)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+    <div className="ct-muted">{t('governance.assigned')} {data.scores.totals.assigned} · {t('governance.completed')} {data.scores.totals.completed} ·
       {' '}失败 {data.scores.totals.failed} · 丢弃 {data.scores.totals.dropped} · 停止 {data.scores.totals.stopped} ·
       {' '}返工 {data.scores.totals.rework} · 成功率 {data.scores.totals.successRate}% ·
       {' '}{t('governance.tokens')} {count(data.scores.totals.tokens)} · {t('governance.cost')} {cny(data.scores.totals.cost)} ·
       {' '}单次成功成本 {data.scores.totals.costPerSuccess === null ? '—' : cny(data.scores.totals.costPerSuccess)}</div>
-  </Section>
+  </Block>
 }
 
 function Attempts({ data, open, check, merge, revert, evalFrom }: { data: GovernanceView; open: (id: string) => void;
   check: (id: string) => Promise<unknown>; merge: (id: string) => Promise<unknown>; revert: (id: string) => Promise<unknown>;
   evalFrom: (id: string) => Promise<unknown> }) {
   const { t } = usePanel()
-  return <Section title={t('governance.attempts')} count={data.attempts.length} icon="review">
-    {data.attempts.length === 0 ? <p className="dt-hint">{t('governance.noAttempt')}</p> : data.attempts.map(ticket =>
-      <div className="dt-gov-attempt" key={ticket.ticketId}>
-        <header>
-          <button type="button" className="dt-gov-ticket-link" onClick={() => open(ticket.ticketId)}>{ticket.title}</button>
-          <span className="dt-gov-muted">{ticket.ticketId.slice(0, 12)} · {count(ticket.tokens)} tokens</span>
-          <span className="dt-gov-merge" data-allowed={ticket.merge.allowed || undefined}>
-            {t('governance.mergeGate')}: {ticket.merge.allowed ? t('governance.mergeAllowed') : t('governance.mergeBlocked')}
-          </span>
-        </header>
-        <p className="dt-gov-muted">{t('governance.mergeReason')}: {ticket.merge.reason}
+  return <Block id="attempts" title={t('governance.attempts')} count={data.attempts.length}
+    hint="一次任务多次尝试的完整证据：报告、diff、合并门禁与真实合并结果。">
+    {data.attempts.length === 0 ? <Empty icon="review" text={t('governance.noAttempt')} /> : data.attempts.map(ticket =>
+      <div className="ct-card" key={ticket.ticketId} style={{ marginBottom: 12 }}>
+        <div className="ct-inline">
+          <button type="button" className="ct-open ct-strong" onClick={() => open(ticket.ticketId)}>{ticket.title}</button>
+          <span className="ct-muted ct-mono">{ticket.ticketId.slice(0, 12)} · {count(ticket.tokens)} tokens</span>
+          <Chip tone={ticket.merge.allowed ? 'ok' : 'bad'} label={`${t('governance.mergeGate')}: ${ticket.merge.allowed ? t('governance.mergeAllowed') : t('governance.mergeBlocked')}`} plain />
+        </div>
+        <p className="ct-muted" style={{ margin: 0 }}>{t('governance.mergeReason')}: {ticket.merge.reason}
           {ticket.merge.directory && <> · {t('governance.worktreePath')}: <code>{ticket.merge.directory}</code></>}
-          {ticket.merge.branch && <> · {t('governance.worktreeBranch')}: <code>{ticket.merge.branch}</code></>}
-        </p>
-        <div className="dt-gov-checks">{ticket.merge.checks.map(item => <span key={item.key} className="dt-gov-check-pill"
+          {ticket.merge.branch && <> · {t('governance.worktreeBranch')}: <code>{ticket.merge.branch}</code></>}</p>
+        <div className="ct-checks">{ticket.merge.checks.map(item => <span key={item.key} className="ct-check-pill"
           data-state={item.ok ? 'ok' : 'bad'} title={item.detail}>{item.ok ? '✓' : '×'} {item.label}</span>)}</div>
-        <div className="dt-gov-row-actions">
+        <div className="ct-inline">
           <Button size="sm" variant="outline" onClick={() => void check(ticket.ticketId)}>重新检查门禁</Button>
           <ConfirmButton label={ticket.merge.merged ? '再次合并' : '合并到仓库'} title="合并工单"
             message={`将 ${ticket.ticketId.slice(0, 12)} 合并到当前仓库分支？`} onConfirm={() => merge(ticket.ticketId)} />
@@ -904,91 +965,114 @@ function Attempts({ data, open, check, merge, revert, evalFrom }: { data: Govern
             message={`回滚 ${ticket.merge.mergeCommit?.slice(0, 12) ?? ''}？`} onConfirm={() => revert(ticket.ticketId)} />}
           <Button size="sm" variant="ghost" onClick={() => void evalFrom(ticket.ticketId)}>加入评测集</Button>
         </div>
-        <table className="dt-table">
-          <thead><tr><th>#</th><th>{t('governance.state')}</th><th>{t('governance.duration')}</th><th>Tokens</th><th>{t('governance.report')}</th>
-            <th>{t('governance.diff')}</th></tr></thead>
-          <tbody>{ticket.attempts.map(attempt => <tr key={attempt.id}>
-            <td>#{attempt.index}</td><td>{attempt.state}</td>
-            <td>{attempt.durationMs === null ? '—' : `${Math.round(attempt.durationMs / 60_000)}m`}</td>
-            <td>{count(attempt.tokens)}<br /><span className="dt-gov-muted">{cny(attempt.cost)}</span></td>
-            <td>{attempt.report ? <>{attempt.report.state}<br /><span className="dt-gov-muted">{attempt.report.summary.slice(0, 140)}</span></> : '—'}</td>
-            <td>{attempt.diff ? <>
-              <strong>{attempt.diff.files} files</strong>{attempt.diff.truncated ? ' (truncated)' : ''}
-              <br /><span className="dt-gov-muted">{attempt.diff.base?.slice(0, 8) ?? '?'}..{attempt.diff.head?.slice(0, 8) ?? '?'}</span>
-              <div className="dt-gov-muted">{attempt.diff.paths.slice(0, 6).join(', ')}</div>
-              <details><summary>patch</summary><pre className="dt-gov-patch">{attempt.diff.patch.slice(0, 2000)}</pre></details>
-              {attempt.dirtyAtStart && <div className="dt-gov-muted">起点有未提交改动；未跟踪 {attempt.untracked?.length ?? 0}</div>}
-            </> : '—'}</td>
-          </tr>)}</tbody>
-        </table>
+        <div className="ct-scroll">
+          <table className="ct-table ct-attempts">
+            <thead><tr><th>#</th><th>{t('governance.state')}</th><th>{t('governance.duration')}</th>
+              <th>Tokens</th><th>{t('governance.report')}</th><th>{t('governance.diff')}</th></tr></thead>
+            <tbody>{ticket.attempts.map(attempt => <tr key={attempt.id}>
+              <td className="ct-mono">#{attempt.index}</td><td><Chip tone={attempt.state === 'done' ? 'ok' : attempt.state === 'failed' ? 'bad' : 'live'} label={attempt.state} plain /></td>
+              <td className="ct-mono">{attempt.durationMs === null ? '—' : `${Math.round(attempt.durationMs / 60_000)}m`}</td>
+              <td className="ct-mono">{count(attempt.tokens)}<div className="ct-muted">{cny(attempt.cost)}</div></td>
+              <td>{attempt.report ? <><div className="ct-strong">{attempt.report.state}</div><div className="ct-muted">{attempt.report.summary.slice(0, 140)}</div></> : '—'}</td>
+              <td>{attempt.diff ? <>
+                <div className="ct-strong">{attempt.diff.files} files{attempt.diff.truncated ? ' (truncated)' : ''}</div>
+                <div className="ct-muted ct-mono">{attempt.diff.base?.slice(0, 8) ?? '?'}..{attempt.diff.head?.slice(0, 8) ?? '?'}</div>
+                <div className="ct-muted">{attempt.diff.paths.slice(0, 6).join(', ')}</div>
+                <details><summary>patch</summary><pre className="ct-patch">{attempt.diff.patch.slice(0, 2000)}</pre></details>
+                {attempt.dirtyAtStart && <div className="ct-muted">起点有未提交改动；未跟踪 {attempt.untracked?.length ?? 0}</div>}
+              </> : '—'}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
       </div>)}
-  </Section>
+  </Block>
 }
 
 function Evals({ data, run, remove, promote }: { data: GovernanceView; run: (id: string) => Promise<unknown>;
   remove: (id: string) => Promise<unknown>; promote: (id: string) => Promise<unknown> }) {
   const { t } = usePanel()
-  return <Section title="Agent 评测集" count={data.evals.length} icon="hash">
-    {data.evals.length === 0 ? <p className="dt-hint">用任意已结束工单的“加入评测集”建立回归样本。</p> : <table className="dt-table">
-      <thead><tr><th>案例</th><th>最近结果</th><th>Judge</th><th>灰度/晋升</th><th>基线</th><th>运行</th><th /></tr></thead>
-      <tbody>{data.evals.map(item => <tr key={item.id}>
-        <td><strong>{item.title}</strong>{item.adversarial && <span className="dt-gov-tag">对抗</span>}<br />
-          <span className="dt-gov-muted">{item.tags.join(', ')}</span></td>
-        <td>{item.last ? `${item.last.success ? '通过' : '失败'} · ${item.last.report ?? '—'} · ${count(item.last.tokens)} tokens · ${item.last.attempts}次`
-          : item.runTicket ? `运行中 ${item.runTicket.slice(0, 12)}` : '未运行'}</td>
-        <td>{item.last?.judge ? <><strong>{item.last.judge.score}</strong> / {item.last.judge.threshold}
-          <div className="dt-gov-muted">{item.last.judge.passed ? '通过' : '未通过'}</div></> : '—'}
-          {item.last?.judge?.checks.some(check => !check.ok) && <div className="dt-gov-muted">
-            {item.last.judge.checks.filter(check => !check.ok).map(check => check.label).join('；')}</div>}</td>
-        <td>{item.canary ?? 100}%{item.promotion && <div className="dt-gov-muted">
-          {item.promotion.passed ? '已晋升' : '未晋升'}：{item.promotion.reason}</div>}</td>
-        <td>{item.baseline ? `${item.baseline.success ? '通过' : '失败'} · ${count(item.baseline.tokens)} tokens` : '—'}
-          {item.regression && <div className="dt-gov-muted">回归：失败或 token 超基线 30%</div>}</td>
-        <td>{item.runs.length}</td>
-        <td className="dt-gov-row-actions"><Button size="sm" variant="outline" disabled={!!item.runTicket}
-          onClick={() => void run(item.id)}>运行</Button>
-          <Button size="sm" variant="ghost" disabled={!item.last?.judge} onClick={() => void promote(item.id)}>晋升门禁</Button>
-          <Button size="sm" variant="ghost" onClick={() => void remove(item.id)}>{t('governance.delete')}</Button></td>
-      </tr>)}</tbody>
-    </table>}
-  </Section>
+  return <Block id="evals" title="Agent 评测集" count={data.evals.length}
+    hint="用任意已结束工单的「加入评测集」建立回归样本；Judge 分数决定能否晋升门禁。">
+    {data.evals.length === 0 ? <Empty icon="hash" text="还没有评测样本。" /> : <div className="ct-scroll">
+      <table className="ct-table" data-fixed style={{ minWidth: 980 }}>
+        <thead><tr><th style={{ width: '20%' }}>案例</th><th style={{ width: '20%' }}>最近结果</th><th style={{ width: '12%' }}>Judge</th>
+          <th style={{ width: '14%' }}>灰度 / 晋升</th><th style={{ width: '14%' }}>基线</th><th style={{ width: '6%' }}>运行</th>
+          <th style={{ width: '14%' }} /></tr></thead>
+        <tbody>{data.evals.map(item => <tr key={item.id}>
+          <td><span className="ct-strong">{item.title}</span>{item.adversarial && <div><Tag lead>对抗</Tag></div>}
+            <div className="ct-muted">{item.tags.join(', ')}</div></td>
+          <td>{item.last ? `${item.last.success ? '通过' : '失败'} · ${item.last.report ?? '—'} · ${count(item.last.tokens)} tokens · ${item.last.attempts}次`
+            : item.runTicket ? `运行中 ${item.runTicket.slice(0, 12)}` : '未运行'}</td>
+          <td>{item.last?.judge ? <><span className="ct-strong ct-mono">{item.last.judge.score}</span> <span className="ct-muted">/ {item.last.judge.threshold}</span>
+            <div className="ct-muted">{item.last.judge.passed ? '通过' : '未通过'}</div></> : '—'}
+            {item.last?.judge?.checks.some(check => !check.ok) && <div className="ct-muted">
+              {item.last.judge.checks.filter(check => !check.ok).map(check => check.label).join('；')}</div>}</td>
+          <td>{item.canary ?? 100}%{item.promotion && <div className="ct-muted">
+            {item.promotion.passed ? '已晋升' : '未晋升'}：{item.promotion.reason}</div>}</td>
+          <td>{item.baseline ? `${item.baseline.success ? '通过' : '失败'} · ${count(item.baseline.tokens)} tokens` : '—'}
+            {item.regression && <div className="ct-muted">回归：失败或 token 超基线 30%</div>}</td>
+          <td className="ct-mono">{item.runs.length}</td>
+          <td className="ct-nowrap"><Button size="sm" variant="outline" disabled={!!item.runTicket}
+            onClick={() => void run(item.id)}>运行</Button>{' '}
+            <Button size="sm" variant="ghost" disabled={!item.last?.judge} onClick={() => void promote(item.id)}>晋升门禁</Button>{' '}
+            <Button size="sm" variant="ghost" onClick={() => void remove(item.id)}>{t('governance.delete')}</Button></td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+  </Block>
 }
 
 function Approvals({ data, decide }: { data: GovernanceView; decide: (id: string, state: 'approved' | 'denied') => Promise<unknown> }) {
   const { t } = usePanel()
   const pending = data.approvals.filter(item => item.state === 'pending')
-  return <Section title={t('governance.approvals')} count={pending.length} icon="shield">
-    {pending.length === 0 ? <p className="dt-hint">{t('governance.emptyApprovals')}</p> : <table className="dt-table">
-      <thead><tr><th>{t('governance.command')}</th><th>{t('governance.category')}</th><th>{t('governance.ticket')}</th><th>{t('governance.at')}</th><th /></tr></thead>
-      <tbody>{pending.map(item => <tr key={item.id}>
-        <td><code className="dt-gov-command">{item.command}</code>
-          {item.detail && <div className="dt-gov-muted">{item.detail}</div>}
-          {item.evidence && <div className="dt-gov-muted">证据：{item.evidence}</div>}</td>
-        <td>{item.category}<br /><span className="dt-gov-muted">签署 {item.approvals?.length ?? 0}/{item.requiredApprovals ?? 1}
-          {item.expiresAt ? ` · 到期 ${at(item.expiresAt)}` : ''}</span></td>
-        <td>{item.ticket.slice(0, 12)}</td><td>{at(item.at)}</td>
-        <td className="dt-gov-row-actions"><Button size="sm" variant="outline" onClick={() => void decide(item.id, 'approved')}>{t('governance.approve')}</Button>
-          <Button size="sm" variant="ghost" onClick={() => void decide(item.id, 'denied')}>{t('governance.deny')}</Button></td>
-      </tr>)}</tbody>
-    </table>}
-  </Section>
+  return <Block id="approvals" title={t('governance.approvals')} count={pending.length}
+    hint="敏感命令在真正执行前停在这里；逐行 diff 与截图是审批依据。">
+    {pending.length === 0 ? <Empty icon="shield" text={t('governance.emptyApprovals')} /> : <div className="ct-list">
+      {pending.map(item => <div className="ct-list-row" key={item.id}>
+        <div className="ct-inline"><code className="ct-strong ct-mono" style={{ fontSize: 12 }}>{item.command}</code>
+          <Tag>{item.category}</Tag><Tag mono>{item.ticket.slice(0, 12)}</Tag><span className="ct-muted">{at(item.at)}</span>
+          <span className="ct-muted">签署 {item.approvals?.length ?? 0}/{item.requiredApprovals ?? 1}{item.expiresAt ? ` · 到期 ${at(item.expiresAt)}` : ''}</span></div>
+        {item.detail && <div className="ct-muted">{item.detail}</div>}
+        {item.evidence && <div className="ct-muted">证据：{item.evidence}</div>}
+        {item.diff && <details><summary className="ct-muted">逐行改动（+ 新增 / − 删除）{item.diffTruncated ? ' · 已截断' : ''}</summary>
+          <pre className="ct-patch">{item.diff}</pre></details>}
+        {item.screenshots?.length ? <div className="ct-shots">
+          {item.screenshots.map((shot, index) => {
+            const href = `/orchestrator/evidence/${encodeURIComponent(item.ticket)}/${index}`
+            return <a key={`${shot.path}:${index}`} href={href} target="_blank" rel="noreferrer">
+              <figure><img src={href} alt={shot.caption ?? `截图 ${index + 1}`} loading="lazy" />
+                <figcaption>{shot.caption ?? `截图 ${index + 1}`}</figcaption></figure></a>
+          })}
+        </div> : null}
+        <div className="ct-inline" style={{ marginTop: 8 }}>
+          <Button size="sm" variant="outline" onClick={() => void decide(item.id, 'approved')}>{t('governance.approve')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => void decide(item.id, 'denied')}>{t('governance.deny')}</Button>
+        </div>
+      </div>)}
+    </div>}
+  </Block>
 }
 
 function Audit({ data, reseal }: { data: GovernanceView; reseal: () => Promise<unknown> }) {
   const { t } = usePanel()
-  return <Section title={t('governance.audit')} count={data.audit.length} icon="list">
-    <div className="dt-gov-totals">操作者：{data.actor} · 哈希链：{data.auditIntegrity.ok ? `完整 ${data.auditIntegrity.checked} 条`
-      : `断裂于 #${data.auditIntegrity.brokenAt ?? '?'}（${data.auditIntegrity.reason ?? '未知'}）`}
-      {!data.auditIntegrity.ok && <Button size="sm" variant="outline" onClick={() => void reseal()}>重新封存</Button>}</div>
-    {data.audit.length === 0 ? <p className="dt-hint">{t('governance.noData')}</p> : <table className="dt-table">
-      <thead><tr><th>#</th><th>{t('governance.at')}</th><th>{t('governance.category')}</th><th>{t('governance.action')}</th><th>{t('governance.detail')}</th><th>Hash</th></tr></thead>
-      <tbody>{data.audit.slice().reverse().map(event => <tr key={event.seq}>
-        <td>{event.seq}</td><td>{at(event.at)}</td><td>{event.kind}</td><td>{event.action}<br /><span className="dt-gov-muted">{event.actor}</span></td>
-        <td>{event.detail}{event.ticket && <div className="dt-gov-muted">{event.ticket.slice(0, 12)}</div>}</td>
-        <td><code className="dt-gov-muted">{event.hash?.slice(0, 10) ?? 'legacy'}</code></td>
-      </tr>)}</tbody>
-    </table>}
-  </Section>
+  return <Block id="audit" title={t('governance.audit')} count={data.audit.length}
+    tone={data.auditIntegrity.ok ? undefined : 'bad'}
+    hint={`操作者 ${data.actor} · 哈希链：${data.auditIntegrity.ok ? `完整 ${data.auditIntegrity.checked} 条`
+      : `断裂于 #${data.auditIntegrity.brokenAt ?? '?'}（${data.auditIntegrity.reason ?? '未知'}）`}`}
+    side={!data.auditIntegrity.ok ? <Button size="sm" variant="outline" onClick={() => void reseal()}>重新封存</Button> : undefined}>
+    {data.audit.length === 0 ? <Empty icon="list" text={t('governance.noData')} /> : <div className="ct-scroll">
+      <table className="ct-table ct-audit">
+        <thead><tr><th>#</th><th>{t('governance.at')}</th><th>{t('governance.category')}</th>
+          <th>{t('governance.action')}</th><th>{t('governance.detail')}</th><th>Hash</th></tr></thead>
+        <tbody>{data.audit.slice().reverse().map(event => <tr key={event.seq}>
+          <td className="ct-mono">{event.seq}</td><td className="ct-muted">{at(event.at)}</td><td>{event.kind}</td>
+          <td><span className="ct-strong">{event.action}</span><div className="ct-muted">{event.actor}</div></td>
+          <td>{event.detail}{event.ticket && <div className="ct-muted ct-mono">{event.ticket.slice(0, 12)}</div>}</td>
+          <td><code className="ct-muted">{event.hash?.slice(0, 10) ?? 'legacy'}</code></td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+  </Block>
 }
 
 function Capabilities({ data, remove, confirm, reload }: { data: GovernanceView; remove: (id: string) => Promise<unknown>;
@@ -1010,71 +1094,106 @@ function Capabilities({ data, remove, confirm, reload }: { data: GovernanceView;
     finally { setBusy(false) }
   }
   return <>
-    <Section title={t('governance.capabilities')} count={data.capabilities.skills.length + data.capabilities.tools.length} icon="hash">
-      <div className="dt-gov-cap-grid">
-        <div><h3>{t('governance.skills')}</h3><table className="dt-table"><tbody>
-          {data.capabilities.skills.map(skill => <tr key={skill.name}><th><code>{skill.name}</code></th><td>{skill.owners.join(', ')}</td></tr>)}
-        </tbody></table></div>
-        <div><h3>{t('governance.tools')}</h3><table className="dt-table"><tbody>
-          {data.capabilities.tools.map(tool => <tr key={tool.name}><th><code>{tool.name}</code></th>
-            <td>{tool.owners.length ? tool.owners.join(', ') : <span className="dt-gov-muted">—</span>}</td></tr>)}
-        </tbody></table></div>
+    <Block id="capabilities" title={t('governance.capabilities')} count={data.capabilities.skills.length + data.capabilities.tools.length}
+      hint="哪些技能与工具，分别由哪些岗位持有；记忆层按岗位隔离。">
+      <div className="ct-split2">
+        <div>
+          <h3 className="ct-h2">{t('governance.skills')}</h3>
+          <table className="ct-table"><tbody>
+            {data.capabilities.skills.map(skill => <tr key={skill.name}><th style={{ width: '45%' }}><code className="ct-mono">{skill.name}</code></th>
+              <td className="ct-muted">{skill.owners.join(', ')}</td></tr>)}
+          </tbody></table>
+        </div>
+        <div>
+          <h3 className="ct-h2">{t('governance.tools')}</h3>
+          <table className="ct-table"><tbody>
+            {data.capabilities.tools.map(tool => <tr key={tool.name}><th style={{ width: '45%' }}><code className="ct-mono">{tool.name}</code></th>
+              <td className="ct-muted">{tool.owners.length ? tool.owners.join(', ') : '—'}</td></tr>)}
+          </tbody></table>
+        </div>
       </div>
-      <h3>{t('governance.memory')}</h3>
-      {data.capabilities.memory.length === 0 ? <p className="dt-hint">{t('governance.noData')}</p> : <table className="dt-table">
-        <tbody>{data.capabilities.memory.map(item => <tr key={item.id}><th>{item.name}<br /><span className="dt-gov-muted">{item.role}</span></th>
+      <h3 className="ct-h2">{t('governance.memory')}</h3>
+      {data.capabilities.memory.length === 0 ? <p className="ct-muted" style={{ margin: 0 }}>{t('governance.noData')}</p> : <table className="ct-table">
+        <tbody>{data.capabilities.memory.map(item => <tr key={item.id}><th style={{ width: 180 }}>{item.name}<div className="ct-muted">{item.role}</div></th>
           <td>{item.memory}</td></tr>)}</tbody>
       </table>}
-    </Section>
-    <Section title={t('governance.knowledge')} count={data.capabilities.knowledge.length} icon="inbox">
-      {data.capabilities.knowledge.length === 0 ? <p className="dt-hint">{t('governance.emptyKnowledge')}</p> : <table className="dt-table">
-        <thead><tr><th>{t('governance.knowledgeTitle')}</th><th>{t('governance.detail')}</th><th /></tr></thead>
-        <tbody>{data.capabilities.knowledge.map(item => <tr key={item.id}><td><strong>{item.title}</strong><br />
-          <span className="dt-gov-muted">{item.tags.join(', ')} · {item.status === 'candidate' ? '候选' : '已确认'} · 引用 {item.uses ?? 0}</span></td>
-          <td>{item.body}</td>
-          <td className="dt-gov-row-actions">{item.status === 'candidate' && <Button size="sm" variant="outline"
-            onClick={() => void confirm(item.id)}>确认入库</Button>}
-          <Button size="sm" variant="ghost" icon={<Icon name="trash" size={14} />} onClick={() => void remove(item.id)}>{t('governance.delete')}</Button></td>
-        </tr>)}</tbody>
-      </table>}
-      <div className="dt-gov-knowledge-form">
-        <Input value={title} placeholder={t('governance.knowledgeTitle')} onChange={event => setTitle(event.target.value)} />
-        <Input value={tags} placeholder={t('governance.knowledgeTags')} onChange={event => setTags(event.target.value)} />
-        <textarea className="dt-gov-textarea" value={body} placeholder={t('governance.knowledgeBody')} rows={3}
-          onChange={event => setBody(event.target.value)} />
-        <Button variant="outline" size="sm" disabled={busy || !title.trim() || !body.trim()} onClick={() => void add()}>{t('governance.add')}</Button>
+    </Block>
+    <Block id="knowledge" title={t('governance.knowledge')} count={data.capabilities.knowledge.length}
+      hint="候选条目先进候选区，确认后才参与检索；被引用的次数会显示出来。">
+      {data.capabilities.knowledge.length === 0 ? <Empty icon="inbox" text={t('governance.emptyKnowledge')} /> : <div className="ct-scroll">
+        <table className="ct-table" data-fixed style={{ minWidth: 760 }}>
+          <thead><tr><th style={{ width: '32%' }}>{t('governance.knowledgeTitle')}</th><th>{t('governance.detail')}</th><th style={{ width: 150 }} /></tr></thead>
+          <tbody>{data.capabilities.knowledge.map(item => <tr key={item.id}><td><span className="ct-strong">{item.title}</span>
+            <div className="ct-muted">{item.tags.join(', ')} · {item.status === 'candidate' ? '候选' : '已确认'} · 引用 {item.uses ?? 0}</div></td>
+            <td>{item.body}</td>
+            <td className="ct-nowrap">{item.status === 'candidate' && <Button size="sm" variant="outline"
+              onClick={() => void confirm(item.id)}>确认入库</Button>}{' '}
+              <Button size="sm" variant="ghost" icon={<Icon name="trash" size={14} />} onClick={() => void remove(item.id)}>{t('governance.delete')}</Button></td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+      <div className="ct-form-grid">
+        <label className="ct-label"><span>{t('governance.knowledgeTitle')}</span><Input value={title} onChange={event => setTitle(event.target.value)} /></label>
+        <label className="ct-label"><span>{t('governance.knowledgeTags')}</span><Input value={tags} onChange={event => setTags(event.target.value)} /></label>
+        <label className="ct-label ct-span2"><span>{t('governance.knowledgeBody')}</span>
+          <textarea className="dt-textarea" value={body} rows={3} onChange={event => setBody(event.target.value)} /></label>
       </div>
-    </Section>
+      <div className="ct-inline"><span style={{ flex: 1 }} /><Button variant="outline" size="sm" disabled={busy || !title.trim() || !body.trim()}
+        onClick={() => void add()}>{t('governance.add')}</Button></div>
+    </Block>
   </>
 }
 
 function Flows({ data, open }: { data: GovernanceView; open: (id: string) => void }) {
   const { t } = usePanel()
-  return <Section title={t('governance.flows')} count={data.flows.length} icon="lanes">
-    <p className="dt-hint">接单、点将、执行、审查、质量、收尾各有一个主流程 skill；bug 修复再挂 flow-debug，威胁建模与安全审查再挂 flow-security；发布由人签字并执行真实命令，不挂 skill。</p>
-    {data.flows.length === 0 ? <p className="dt-hint">{t('governance.noData')}</p> : data.flows.map(flow =>
-      <div className="dt-gov-flow" key={flow.ticketId}>
-        <header><button type="button" className="dt-gov-ticket-link" onClick={() => open(flow.ticketId)}>{flow.title}</button>
-          <span className="dt-gov-muted">{flow.state}</span>
-          {flow.execution && <span className="dt-gov-muted">当前节点 {flow.execution.node} · {flow.execution.skills.join(', ') || '人签字'}</span>}</header>
-        <div className="dt-gov-flow-track">{flow.nodes.map((node, index) => {
+  return <Block id="flows" title={t('governance.flows')} count={data.flows.length}
+    hint="接单、点将、执行、审查、质量、收尾各有一个主流程 skill；bug 修复挂 flow-debug，安全挂 flow-security；发布由人签字。">
+    {data.flows.length === 0 ? <Empty icon="lanes" text={t('governance.noData')} /> : <div className="ct-list">
+      {data.flows.map(flow => <div className="ct-list-row" key={flow.ticketId} style={{ borderBottom: '1px solid var(--ct-line)', paddingBottom: 10 }}>
+        <div className="ct-inline">
+          <button type="button" className="ct-open ct-strong" onClick={() => open(flow.ticketId)}>{flow.title}</button>
+          <Tag>{flow.state}</Tag>
+          {flow.execution && <span className="ct-muted">当前节点 {flow.execution.node} · {flow.execution.skills.join(', ') || '人签字'}</span>}
+        </div>
+        <div className="ct-flow" style={{ marginTop: 6 }}>{flow.nodes.map((node, index) => {
           const nodeSkills = node.skills ?? (node.skill ? [node.skill] : [])
           return <Fragment key={node.key}>
-            {index > 0 && <span className="dt-gov-flow-arrow">→</span>}
-            <span className="dt-gov-node" data-state={node.status} data-skill-state={node.skillState}
-              title={[node.at ? at(node.at) : '', nodeSkills.length ? `${nodeSkills.join(' + ')} · ${node.skillState}` : ''].filter(Boolean).join(' · ') || undefined}>{node.label}
-              {nodeSkills.length > 0 && <small className="dt-gov-muted"> · {nodeSkills.join(' + ')}</small>}</span>
+            {index > 0 && <span className="ct-arrow">→</span>}
+            <span className="ct-node" data-state={node.status} data-skill-state={node.skillState}
+              title={[node.at ? at(node.at) : '', nodeSkills.length ? `${nodeSkills.join(' + ')} · ${node.skillState}` : ''].filter(Boolean).join(' · ') || undefined}>
+              {node.label}{nodeSkills.length > 0 && <span className="ct-muted"> · {nodeSkills.join(' + ')}</span>}
+            </span>
           </Fragment>
         })}</div>
       </div>)}
-  </Section>
+    </div>}
+  </Block>
 }
+
+const SECTIONS = [
+  { id: 'intake', label: '项目立项' },
+  { id: 'project', label: '项目详情' },
+  { id: 'approvals', label: '敏感审批' },
+  { id: 'doctor', label: '启动自检' },
+  { id: 'capacity', label: '容量与成本' },
+  { id: 'config', label: '配置版本' },
+  { id: 'registry', label: 'Agent 注册表' },
+  { id: 'policy', label: '策略与刹车' },
+  { id: 'traces', label: '追踪' },
+  { id: 'scores', label: '绩效' },
+  { id: 'attempts', label: '批次与合并' },
+  { id: 'evals', label: '评测' },
+  { id: 'capabilities', label: '能力与知识' },
+  { id: 'flows', label: '流程' },
+  { id: 'audit', label: '审计' },
+] as const
 
 export function GovernancePage() {
   const { t, call, navigate, notify } = usePanel()
   const { data, error, reload } = usePoll(() => call('GET governance'), [])
   const [busy, setBusy] = useState(false)
   const [actor, setActor] = useState(() => { try { return localStorage.getItem('dsh-orchestrator-actor') || 'Admin' } catch { return 'Admin' } })
+  const [active, setActive] = useState<string>('intake')
   const act = async (work: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true)
@@ -1103,32 +1222,59 @@ export function GovernancePage() {
     try { localStorage.setItem('dsh-orchestrator-actor', value.trim() || 'Admin') } catch { /* Storage may be disabled. */ }
   }
   const open = (id: string) => navigate({ page: 'execution', id })
-  return <div className="dt-governance">
-    <div className="dt-board-head">
-      <div className="dt-board-lead"><h1 className="dt-board-title">{t('governance.title')}</h1>
-        <p className="dt-board-sub">{t('governance.sub')}</p></div>
-      <div className="dt-board-head-side">
-        <span className="dt-gov-muted">操作者</span>
-        <Input value={actor} onChange={event => changeActor(event.target.value)} aria-label="操作者" />
-        <span className="dt-gov-muted">{t('governance.at')} {at(data?.at)}</span>
-        <Button variant="ghost" size="sm" icon={<Icon name="refresh" />} disabled={busy} onClick={() => void act(async () => undefined)}>
-          {t('governance.refresh')}</Button></div>
-    </div>
+  const jump = (id: string) => {
+    setActive(id)
+    const target = document.getElementById(`gov-${id}`) ?? document.getElementById(id)
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+  const counts: Record<string, string> = data ? {
+    intake: String(data.projects.length),
+    project: data.projects.length ? '1' : '',
+    approvals: String(data.approvals.filter(item => item.state === 'pending').length),
+    doctor: `${data.doctor.checks.filter(check => check.status === 'ok').length}/${data.doctor.checks.length}`,
+    config: `r${data.config.revision}`,
+    registry: String(data.agents.length),
+    policy: String(data.policy.rules.length),
+    traces: String(data.traces.length),
+    scores: String(data.scores.rows.length),
+    attempts: String(data.attempts.length),
+    evals: String(data.evals.length),
+    capabilities: String(data.capabilities.skills.length + data.capabilities.tools.length),
+    flows: String(data.flows.length),
+    audit: String(data.audit.length),
+  } : {}
+  return <div className="ct-page">
+    <ConsoleHead title={t('governance.title')} sub={t('governance.sub')} side={<>
+      <span className="ct-muted">操作者</span>
+      <Input value={actor} onChange={event => changeActor(event.target.value)} aria-label="操作者" style={{ width: 120 }} />
+      <span className="ct-muted">{t('governance.at')} {at(data?.at)}</span>
+      <Button variant="ghost" size="sm" icon={<Icon name="refresh" />} disabled={busy} onClick={() => void act(async () => undefined)}>
+        {t('governance.refresh')}</Button>
+    </>} />
     <LoadState error={error} loading={!data} />
-    {data && <>
-      <Projects data={data} reload={reload} />
-      <Doctor data={data} />
-      <div className="dt-gov-two"><Models data={data} /><Budget data={data} /></div>
-      <div className="dt-gov-two"><Config data={data} restore={restore} /><Approvals data={data} decide={decide} /></div>
-      <Registry data={data} retire={retireAgent} sweep={sweepAgents} />
-      <Policies data={data} save={savePolicy} />
-      <div className="dt-gov-two"><Brake data={data} set={setBrake} /><Traces data={data} /></div>
-      <Scores data={data} />
-      <Attempts data={data} open={open} check={check} merge={merge} revert={revert} evalFrom={evalFrom} />
-      <Evals data={data} run={runEval} remove={removeEval} promote={promoteEval} />
-      <Capabilities data={data} remove={remove} confirm={confirm} reload={reload} />
-      <Flows data={data} open={open} />
-      <Audit data={data} reseal={reseal} />
-    </>}
+    {data && <div className="ct-gov-shell">
+      <nav className="ct-gov-index" aria-label="治理分区">
+        {SECTIONS.map(section => <button type="button" key={section.id} className="ct-index-btn" data-active={active === section.id || undefined}
+          onClick={() => jump(section.id)}>
+          <span>{section.label}</span><span className="ct-index-count">{counts[section.id] ?? ''}</span>
+        </button>)}
+      </nav>
+      <div className="ct-gov-stack">
+        <Projects data={data} reload={reload} />
+        <Approvals data={data} decide={decide} />
+        <Doctor data={data} />
+        <Capacity data={data} />
+        <Config data={data} restore={restore} />
+        <Registry data={data} retire={retireAgent} sweep={sweepAgents} />
+        <div className="ct-split2"><Policies data={data} save={savePolicy} /><Brake data={data} set={setBrake} /></div>
+        <Traces data={data} />
+        <Scores data={data} />
+        <Attempts data={data} open={open} check={check} merge={merge} revert={revert} evalFrom={evalFrom} />
+        <Evals data={data} run={runEval} remove={removeEval} promote={promoteEval} />
+        <Capabilities data={data} remove={remove} confirm={confirm} reload={reload} />
+        <Flows data={data} open={open} />
+        <Audit data={data} reseal={reseal} />
+      </div>
+    </div>}
   </div>
 }
