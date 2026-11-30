@@ -253,6 +253,9 @@ it('asks no interface screenshot of an Android app nobody declared a device for,
   expect(screenshotRequirement({ title: 'Windows 设置页图标换位置', execution: undefined }, desktop)).toMatch(/rendered interface/)
   // Words alone are enough even when the diff looks like web work.
   expect(screenshotRequirement({ title: '修复 Android APK 的启动页', execution: undefined }, desktop)).toBeUndefined()
+  // A captured backend file keeps its own rule even when the title contains a UI word like 分页.
+  expect(screenshotRequirement({ title: '修复分页接口超时', execution: undefined },
+    [{ path: 'src/server/page.ts' }])).toBeUndefined()
   // A UI ticket whose diff could not be captured must not drop the screenshot rule.
   expect(screenshotRequirement({ title: '审批页按钮圆角', execution: undefined }, [])).toMatch(/describes interface work/)
 })

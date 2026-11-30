@@ -236,7 +236,7 @@ export function screenshotRequirement(ticket: Pick<Ticket, 'execution' | 'title'
   if (!changed.length) {
     // A UI ticket with no captured files is indistinguishable from a failed capture. Passing it would let the
     // hand-in through and only fail at merge, after the worker can no longer submit a screen, so fail closed.
-    if (UI_WORD.test(text) && !androidWork(files, text)) {
+    if (!files.length && UI_WORD.test(text) && !androidWork(files, text)) {
       return 'This ticket describes interface work, but no changed files were captured; a real screenshot of the rendered interface is required evidence'
     }
     return undefined
