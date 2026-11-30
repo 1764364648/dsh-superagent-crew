@@ -122,7 +122,7 @@ export function WorkflowDock({ openPanel }: { openPanel: () => void }) {
       background: 'rgba(22,27,34,.96)', border: '1px solid rgba(240,246,252,.14)', boxShadow: '0 8px 24px rgba(0,0,0,.4)' }}>
       <span style={{ width: 8, height: 8, borderRadius: 99, background: error ? '#f85149' : '#3fb950' }} />
       <span style={{ flex: 1, fontSize: 13, fontWeight: 700, color: '#e6edf3' }}>Super Agent 工作流</span>
-      <span style={{ fontSize: 11, color: '#8b949e' }}>{error ? '离线' : `${running} 个在跑`}</span>
+      <span style={{ fontSize: 11, color: '#8b949e' }}>{error ? '离线' : `${data?.projects.length ?? 0} 个项目${running ? ` · ${running} 在跑` : ''}`}</span>
       <button type="button" onClick={() => setCollapsed(value => !value)} style={{ all: 'unset', cursor: 'pointer',
         color: '#8b949e', fontSize: 11 }}>{collapsed ? '展开' : '收起'}</button>
       <button type="button" onClick={() => setHidden(true)} aria-label="关闭工作流浮层" style={{ all: 'unset',
