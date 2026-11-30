@@ -370,6 +370,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/external-intake.ts` | External project intake: normalizes Jira issue webhooks (including Atlassian Document Format) and Linear AgentSession payloads into title, body, ref and URL; a relay may also send the already-normalized shape |
 | `src/app/stall-watch.ts` | `StallWatch`: open Tickets that run without changing for 45 minutes, reported once per episode |
 | `src/app/chat-progress.ts` | `ChatProgress`: changed worker reports relayed to the dispatching chat as one short line while `reply.onProgress` is on |
+| `src/app/project-narrator.ts` | `ProjectNarrator`: each project's real workflow transitions posted into the main chat as retained relay lines, with a durable per-project event cursor |
 | `src/app/chat-links.ts` | `chat-link:` records: the chat that owns each dispatched Ticket, whether its one brief was sent, and the restart-time rebuild and retry |
 | `src/app/chat-review.ts` | `captureChatReview`: `git diff` against the worktree's branch point, including commits and uncommitted edits, bounded for the ticket page |
 | `src/app/shards.ts` | Router shards: `stableHash`, `shardOf`, `shardSessionIds`, `triggerSessionId` and `shardLoads`, which pin a Thread's Triggers to one Router Session |
@@ -399,7 +400,6 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/views/records.ts` | The rows the views share: Triggers, Tickets, Threads, Decisions and Channel links, and `ownersOf`, the owners of follow-ups as one request reads them |
 | `src/app/views/tickets.ts` | The Ticket lists by stage, a Ticket's page, the Mandate basis facts and the Executor's load |
 | `src/app/views/workforce.ts` | The workforce page: Agent Teams availability, the default executor, Wakers and Groups with their assigned and working counts |
-| `src/app/views/projects-live.ts` | The compact live projection behind the frame-wide workflow dock: current step, staffed roles, gates and latest events |
 | `src/app/views/governance.ts` | The governance page: the startup doctor, scorecards, Attempt comparison, approvals, audit, capability center and flows |
 | `src/app/views/threads.ts` | The Thread lists, a Thread's timeline, the search and the Decision list |
 | `src/app/views/sources.ts` | The Source status: each Source instance's state, its last day's counts, and what it filtered and dropped in that day |
@@ -432,7 +432,6 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/sources/feishu-image.ts` | Reads a Feishu message's image as an attachment for the assessing Session |
 | `src/client/index.tsx` | The client plugin entry: the sidebar entry, the main panel and the page in DeepSeek Harness's Plugin Manager |
 | `src/client/app.tsx` | The panel: header, search, glossary, tabs and the page of the current route |
-| `src/client/workflow-dock.tsx` | The always-on frame dock: who is on stage, the current step, and the gate holding each project, from the compact live projection |
 | `src/client/provider.tsx` | What every page reads from its host: copy, calls, navigation, notices, the state poll, and `restart`, which reads the state quickly while dsh-superagent restarts |
 | `src/client/api.ts` | Calls and polls of the management API, typed by `src/app/api.ts`, and the Decision filters of the Eval status |
 | `src/client/route.ts` | The tabs, the settings groups, the typed routes that `parseRoute` reads, and the route memory with the settings group opened last |
@@ -481,6 +480,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/command-audit.spec.ts` | The audit of judged shell calls: order, rotation at the cap, and a failed write that never breaks the call |
 | `tests/stall-watch.spec.ts` | The stall watch: quiet time, running Tickets only, one report per silence episode, and a failing look |
 | `tests/chat-progress.spec.ts` | The progress relay: one line for the first report and each change, no repeats, silence while off, and a failed delivery |
+| `tests/project-narrator.spec.ts` | The workflow narrator: assignment on first sight, one line per real step with the next workflow named, no replays, and retry after a failed delivery |
 | `tests/chat-links.spec.ts` | Durable chat links: record before work, hydration after restart, rebuild from a chat Trigger, and only unsent briefs retried |
 | `tests/chat-review.spec.ts` | Diff review: committed and uncommitted edits against the branch point, an empty review, and a bounded patch |
 | `tests/feishu-read.spec.ts`, `tests/github-read.spec.ts` | Feishu and GitHub reads |

@@ -44,7 +44,9 @@ export const KV = {
   workers: { waker: family<unknown, [id: string]>('waker:'), group: family<unknown, [id: string]>('waker-group:'),
     fallback: record<unknown>('waker-fallback') },
   /** Projects: the company-mode intake, staffing plan, task DAG and gates, kept apart from individual tickets. */
-  projects: { project: family<Project, [id: string]>('project:') },
+  projects: { project: family<Project, [id: string]>('project:'),
+    /** How many of a project's event log entries the main-chat narrator has already posted. */
+    narrated: family<number, [id: string]>('project-narrated:') },
   /**
    * Governance: per-ticket and monthly model usage, configuration snapshots, the append-only audit trail, sensitive-command
    * approvals, and the capability center's knowledge entries.

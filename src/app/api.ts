@@ -11,7 +11,6 @@ import type { DecisionListView, SearchView, ThreadDetailView, ThreadListView } f
 import type { TicketBoardView, TicketListView } from './views/tickets.ts'
 import type { WorkforceView } from './views/workforce.ts'
 import type { GovernanceView } from './views/governance.ts'
-import type { LiveProjectsView } from './views/projects-live.ts'
 import type { Approval, AuditExport, EvalCase } from './governance.ts'
 import type { Project, ProjectPlanInput, ProjectRoleId, ProjectStaffing } from './projects.ts'
 
@@ -41,7 +40,6 @@ export interface Api {
   'GET workforce': { response: WorkforceView }
   'POST workforce/roles': { body: Record<string, never>; response: { created: string[]; seats: number } }
   'GET governance': { response: GovernanceView }
-  'GET governance/live': { query?: { limit?: number }; response: LiveProjectsView }
   'POST governance/projects/staffing': { body: Pick<ProjectPlanInput, 'requirement' | 'title' | 'type' | 'risk' | 'pinnedWakerIds'>;
     response: ProjectStaffing }
   'POST governance/projects': { body: ProjectPlanInput; response: Project }

@@ -56,6 +56,7 @@ import { Effects } from './effects.ts'
 import { Prompts } from './prompts.ts'
 import { StallWatch } from './stall-watch.ts'
 import { ChatProgress } from './chat-progress.ts'
+import { ProjectNarrator } from './project-narrator.ts'
 import { chatLinkOf, markBriefSent, rememberChatLink, restoreChatLinks } from './chat-links.ts'
 import { findingSummary, scanContent } from './guardrails.ts'
 import { Governance, type Approval, type AttemptEvidence, type EvalResult, type MergeRecord } from './governance.ts'
@@ -111,6 +112,8 @@ export class Runtime extends Service implements SourceHost {
   readonly stallWatch: StallWatch
   /** Relays worker state changes to the chat that dispatched the ticket while `reply.onProgress` is on. */
   readonly chatProgress: ChatProgress
+  /** Posts each project's real workflow transitions into the main chat, without waking it. */
+  readonly projectNarrator: ProjectNarrator
   readonly passes: Passes
   readonly ready: Promise<void>
   private readonly board = new HealthBoard()
@@ -271,6 +274,14 @@ export class Runtime extends Service implements SourceHost {
         enabled: () => !this.quiet && store.settings().chatRouter.enabled && store.settings().chatRouter.reply.onProgress,
         items: () => this.chatProgressItems(),
         send: (chatId, requestId, text) => sessions.prompt(chatId, requestId, text, 'queue'),
+        log: message => { ctx.logger.warn('dsh-superagent: %s', message) },
+      })
+      this.projectNarrator = new ProjectNarrator({
+        enabled: () => !this.quiet,
+        projects: () => listProjects(store),
+        cursor: projectId => store.get(KV.projects.narrated(projectId)),
+        saveCursor: (projectId, events) => store.set(KV.projects.narrated(projectId), events),
+        send: (projectId, sequence, text) => sessions.narrate(`project-narrator:${projectId}:${sequence}`, text),
         log: message => { ctx.logger.warn('dsh-superagent: %s', message) },
       })
       const policyChanged: EngineForSettings['policyChanged'] = (from, to, effects) => { this.engine.policyChanged(from, to, effects) }
@@ -440,6 +451,7 @@ export class Runtime extends Service implements SourceHost {
     this.effects.start()
     this.stallWatch.start()
     this.chatProgress.start()
+    this.projectNarrator.start()
     this.startProjectPullRequestPolling()
     this.runtimeHealth.set({ state: 'ready', detail: 'Orchestrator is ready', at: now() })
   }
@@ -2021,6 +2033,7 @@ export class Runtime extends Service implements SourceHost {
     this.closingFlag = true; const passes = this.passes.stop(); this.stopped.abort()
     this.stallWatch.stop()
     this.chatProgress.stop()
+    this.projectNarrator.stop()
     if (this.prPoll) { clearInterval(this.prPoll); this.prPoll = undefined }
     try {
       this.assessor.stop()

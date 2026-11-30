@@ -36,7 +36,6 @@ import { workforce } from './views/workforce.ts'
 import { WakerError, deleteGroup, deleteWaker, saveGroup, saveWaker, setFallback } from './wakers.ts'
 import type { Governance } from './governance.ts'
 import type { GovernanceView } from './views/governance.ts'
-import { liveProjects } from './views/projects-live.ts'
 import type { Project, ProjectPlanInput, ProjectRoleId, ProjectStaffing } from './projects.ts'
 import { PROJECT_ROLE_IDS, ensureProjectWorkforce } from './projects.ts'
 
@@ -274,8 +273,6 @@ function routes(runtime: HttpHost): Routes {
       return { created: created.map(waker => waker.name), seats: workforce(store, runtime.teamAvailable()).wakers.length }
     },
     'GET governance': ({ actor }) => runtime.governanceView(actor),
-    'GET governance/live': ({ query }) => liveProjects(runtime.store,
-      z.coerce.number().int().positive().max(30).catch(12).parse(query.limit)),
     'POST governance/projects/staffing': async ({ body }) => {
       const request = z.object({ requirement: z.string().trim().min(1).max(2000),
         title: z.string().trim().max(80).optional(), type: z.enum(['feature', 'bugfix', 'architecture', 'ui', 'release', 'security']).optional(),

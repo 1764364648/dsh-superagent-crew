@@ -4,7 +4,9 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
 import { scopeParentOf } from '@deepseek-ai/dsh-scope'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { dirname } from 'node:path'
+import { readdir, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { key, liveTicket, type Ticket } from '../core/index.ts'
 import { allowedChatTools, roleOfMeta, rosterOf, workerPresetOfMeta, type ChatRouterSettings, type TeamRole } from '../chat-router/config.ts'
@@ -251,6 +253,36 @@ export class Sessions {
   }
   /** The id of the message `prompt` delivers under `requestId`, which DSH's inbox events name it by. */
   promptedId(requestId: string): MessageId { return messageId(key(requestId)) }
+  /** Posts one workflow line into the chat the person is actually looking at, as a relay from the project manager, without waking it. */
+  async narrate(requestId: string, text: string): Promise<void> {
+    const id = await this.latestChat() ?? this.host.masterId
+    const result = await this.ctx.sessionController.resolveAgent(id as SessionId)
+    if ('error' in result) throw result.error
+    await this.agentDelivery.send(result.agent, key(requestId), text, { inject: text, form: 'relay' }, this.host.lifetime)
+  }
+  /**
+   * The most recently active conversation in the DSH UI, so workflow lines land where the person is reading rather than in
+   * the orchestrator's hidden router session. Worker and orchestrator sessions are excluded; their mtimes move on their own.
+   */
+  private async latestChat(): Promise<string | undefined> {
+    const root = join(homedir(), '.dsh', 'sessions')
+    let newest: { id: string; at: number } | undefined
+    let workspaces
+    try { workspaces = await readdir(root, { withFileTypes: true }) } catch { return undefined }
+    for (const workspace of workspaces) {
+      if (!workspace.isDirectory() || workspace.name.includes('home-web-state')) continue
+      let sessions
+      try { sessions = await readdir(join(root, workspace.name), { withFileTypes: true }) } catch { continue }
+      for (const session of sessions) {
+        if (!session.isDirectory() || !session.name.startsWith('session-')) continue
+        try {
+          const at = (await stat(join(root, workspace.name, session.name, 'session.v4.jsonl.zstd'))).mtimeMs
+          if (!newest || at > newest.at) newest = { id: session.name, at }
+        } catch {}
+      }
+    }
+    return newest?.id
+  }
   /** Enqueues a steering relay to the main Session; relays are durable and retried by `Effects` until delivered, at most once per `requestId`. */
   relay(requestId: string, text: string): void { this.host.effects.enqueue('relay', requestId, { text }) }
   /** Enqueues a durable background notice for injection into the main Session; a new notice with the same `name` replaces a still-waiting notice of that `name`. */
