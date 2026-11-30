@@ -730,8 +730,8 @@ export class Governance {
     // A card raised for one exact proposal may be refreshed in place only while that proposal is unchanged. A legacy
     // pending card without a binding cannot prove which diff it belongs to, so it is withdrawn rather than reused:
     // keeping its old signatures would let an approval for the previous diff authorize the new one.
-    const sameProposal = !input.binding || (!!existing?.binding && existing.binding === input.binding
-      && (!input.attemptId || existing.attemptId === input.attemptId))
+    const sameProposal = !!existing?.binding && !!input.binding && existing.binding === input.binding
+      && (!input.attemptId || existing.attemptId === input.attemptId)
     if (existing && sameProposal) {
       const next: Approval = { ...existing, detail: input.detail.slice(0, 2000),
         ...(input.evidence ? { evidence: input.evidence.slice(0, 4000) } : {}),
