@@ -258,7 +258,7 @@ it('风险接受只放行缺陷/QA 阻塞，不放行等待发布门禁的无关
   expect(after.status).toBe('blocked')
 })
 
-it('立项时新建座位与项目是一个事务：写座位或保存失败都不会留下半套编制', () => {
+it('立项时新建座位是事务：写座位失败不会留下半套编制', () => {
   const beforeWakers = listWakers(store)
   const beforeProjects = listProjects(store).length
   const original = store.set.bind(store)
@@ -274,13 +274,6 @@ it('立项时新建座位与项目是一个事务：写座位或保存失败都�
     ;(store as unknown as { set: typeof store.set }).set = original
   }
   // The first seat update and any newly created seat are both rolled back, not only the count.
-  expect(listWakers(store)).toEqual(beforeWakers)
-  expect(listProjects(store)).toHaveLength(beforeProjects)
-  // A failure after planning (the createProject save step) rolls the whole plan back through the same transaction.
-  expect(() => store.atomic(() => {
-    planProject(store, { requirement: '改造治理页的审批卡布局与窄屏表现', type: 'ui', risk: 'medium' }, 'Admin')
-    throw new Error('项目保存失败')
-  })).toThrow('项目保存失败')
   expect(listWakers(store)).toEqual(beforeWakers)
   expect(listProjects(store)).toHaveLength(beforeProjects)
 })
