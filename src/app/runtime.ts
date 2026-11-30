@@ -654,7 +654,11 @@ export class Runtime extends Service implements SourceHost {
     if (!ticket) return undefined
     const requirement = screenshotRequirement(ticket)
     if (!requirement) return undefined
-    return (this.governance.screenshots(ticketId)?.images.length ?? 0) > 0 ? undefined : requirement
+    // Screenshots from an earlier assignment say nothing about the current hand-in: after a rework they are stale.
+    const record = this.governance.screenshots(ticketId)
+    const last = ticket.assignments.at(-1)?.id
+    const images = !record || (record.assignmentId && last && record.assignmentId !== last) ? [] : record.images
+    return images.length > 0 ? undefined : requirement
   }
   /**
    * Copy screenshots a worker submitted out of its worktree into the state directory, then record them as this ticket's
@@ -711,7 +715,9 @@ export class Runtime extends Service implements SourceHost {
     // interface check reads the same file list the approver sees, so a ticket whose only diff is in the ticket-level
     // review is not silently exempt.
     const needShots = screenshotRequirement(ticket, filesForReview)
-    const shots = this.governance.screenshots(ticketId)?.images ?? []
+    const shotRecord = this.governance.screenshots(ticketId)
+    const shots = !shotRecord || (shotRecord.assignmentId && last?.id && shotRecord.assignmentId !== last.id)
+      ? [] : shotRecord.images
     // A merge checkpoint with no line-level diff is a card a person cannot judge ("0 个文件"): withdraw it here and
     // leave the gate shut, instead of parking an empty approval in the queue.
     if (raise && !patchText.trim()) {
