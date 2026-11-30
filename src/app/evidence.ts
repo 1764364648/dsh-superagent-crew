@@ -9,6 +9,8 @@ import type { Ticket } from '../core/index.ts'
 /** Paths that put a ticket on the interface side: front-end source trees and UI file types. */
 const UI_DIRECTORY = /(?:^|[\\/])(?:src[\\/]+client|client|web|ui|views|pages|components|public|static)[\\/]/i
 const UI_FILE = /\.(?:tsx|jsx|vue|svelte|css|scss|sass|less|html?|astro)$/i
+/** Words that say the ticket is interface work even before a diff exists; used to fail closed when no files were captured. */
+const UI_WORD = /界面|页面|前端|样式|布局|视觉|看板|面板|仪表盘|交互|截图|页|屏|\bui\b|\bux\b|front[- ]?end|dashboard/i
 /** Paths that belong to an Android app, and the words that name one in a ticket. */
 const ANDROID_PATH = /(?:^|[\\/])android[\\/]|AndroidManifest\.xml$|(?:^|[\\/])app[\\/]+src[\\/]+main[\\/]|\.(?:kt|kts|gradle)$/i
 const ANDROID_WORD = /android|安卓|apk|kotlin|jetpack|\badb\b|android studio|模拟器/i
@@ -229,8 +231,16 @@ export function screenshotRequirement(ticket: Pick<Ticket, 'execution' | 'title'
   if (declared.length) {
     return `The requester declared test resources (${declared.join('; ')}); a real screenshot of the run on that resource is required evidence`
   }
+  const text = `${ticket.title} ${ticket.execution?.assignment ?? ''}`
   const changed = uiChanges(files)
-  if (!changed.length) return undefined
-  if (androidWork(files, `${ticket.title} ${ticket.execution?.assignment ?? ''}`)) return undefined
+  if (!changed.length) {
+    // A UI ticket with no captured files is indistinguishable from a failed capture. Passing it would let the
+    // hand-in through and only fail at merge, after the worker can no longer submit a screen, so fail closed.
+    if (UI_WORD.test(text) && !androidWork(files, text)) {
+      return 'This ticket describes interface work, but no changed files were captured; a real screenshot of the rendered interface is required evidence'
+    }
+    return undefined
+  }
+  if (androidWork(files, text)) return undefined
   return `This ticket changes interface files (${changed.slice(0, 3).join(', ')}); a real screenshot of the rendered interface is required evidence`
 }

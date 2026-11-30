@@ -228,6 +228,22 @@ it('keeps a screenshot valid through the real submit→ready→merge sequence fo
   expect(h.runtime.governance.screenshots(ticket.id)?.binding).toBeTruthy()
 })
 
+it('refuses a UI ready report when no diff could be captured, instead of deferring the failure to merge', async () => {
+  h = await startRuntime()
+  const trigger = feishu('3', '@bot 把审批页按钮改成圆角')
+  h.runtime.receive(trigger)
+  await h.runtime.idle()
+  const result = await h.route({ kind: 'accept', trigger_id: trigger.id, title: '审批页按钮圆角', worktree_name: 'round-no-diff',
+    acknowledgement: '收到，改审批页按钮。' })
+  await h.runtime.idle()
+  const ticket = h.runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
+  expect(h.runtime.store.get(KV.chat.review(ticket.id))).toBeUndefined()
+  // No UI file and no captured diff: the ticket's own words still make the screen mandatory.
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+    .rejects.toThrow(/Ready needs a screenshot/)
+  expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!.ok).toBe(false)
+})
+
 it('asks no interface screenshot of an Android app nobody declared a device for, but still asks it of desktop work', () => {
   const android = [{ path: 'app/src/main/java/com/loglens/ui/SettingsScreen.kt' }]
   const desktop = [{ path: 'src/client/settings.tsx' }]
@@ -237,4 +253,6 @@ it('asks no interface screenshot of an Android app nobody declared a device for,
   expect(screenshotRequirement({ title: 'Windows 设置页图标换位置', execution: undefined }, desktop)).toMatch(/rendered interface/)
   // Words alone are enough even when the diff looks like web work.
   expect(screenshotRequirement({ title: '修复 Android APK 的启动页', execution: undefined }, desktop)).toBeUndefined()
+  // A UI ticket whose diff could not be captured must not drop the screenshot rule.
+  expect(screenshotRequirement({ title: '审批页按钮圆角', execution: undefined }, [])).toMatch(/describes interface work/)
 })
