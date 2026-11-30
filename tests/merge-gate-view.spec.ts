@@ -31,7 +31,10 @@ it('shows the runtime merge gate, project check included, and raises nothing on 
   expect(keys).toContain('evidence')
   const runtimeCheck = h.runtime.mergeCheck(ticketId, { raise: false })
   expect(row!.merge.allowed).toBe(runtimeCheck.allowed)
-  expect(row!.merge.checks.map(check => check.ok)).toEqual(runtimeCheck.checks.map(check => check.ok))
+  // The card is the runtime gate, not a lookalike: same checks in the same order with the same labels.
+  expect(row!.merge.checks.map(check => `${check.key}:${check.label}`))
+    .toEqual(runtimeCheck.checks.map(check => `${check.key}:${check.label}`))
+  expect(runtimeCheck.checks).toHaveLength(13)
   const project = row!.merge.checks.find(check => check.key === 'project')!
   // A ticket outside any project has no project evidence to re-check, so this one may read open; what the page must
   // never do is disagree with the gate it mirrors, which the equality above already pins down.

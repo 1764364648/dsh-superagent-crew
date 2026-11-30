@@ -902,6 +902,9 @@ export function gateBlockers(project: Project, gateId: ProjectGate['id']): strin
 }
 
 export function verificationBlockers(project: Project): string[] {
+  // Match gateBlockers: without an enforced policy these are advisory records, and the merge relies on the human
+  // approval instead. Otherwise a project whose card says “靠合并人审” would still be refused by a recorded defect.
+  if (!project.verification?.policy?.enforced) return []
   return [...reviewBlockers(project), ...checkBlockers(project, true), ...defectBlockers(project)]
 }
 
@@ -911,9 +914,12 @@ export function verificationBlockers(project: Project): string[] {
  * reach the repository through the ticket route while the project route stays shut.
  */
 export function projectMergeBlockers(project: Project): string[] {
-  const denied = (project.gates ?? [])
-    .filter(gate => gate.status === 'failed' || gate.decision === 'failed')
-    .map(gate => `${gate.label}已被否决：${gate.evidence?.slice(0, 120) || '未写理由'}`)
+  const gates = (project.gates ?? []).filter(gate => gate.status === 'failed' || gate.decision === 'failed')
+  const denied = gates.map(gate => gate.decision === 'failed'
+    // A person said no: say that, with their reason.
+    ? `${gate.label}已被否决：${gate.evidence?.slice(0, 120) || '未写理由'}`
+    // A failed gate can also just mean its tasks are blocked: do not report that as a rejection.
+    : `${gate.label}被阻塞：${gate.blockers?.[0] ?? gate.evidence?.slice(0, 120) ?? '相关任务未完成'}`)
   return [...verificationBlockers(project), ...denied]
 }
 

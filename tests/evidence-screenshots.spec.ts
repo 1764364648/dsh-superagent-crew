@@ -28,7 +28,8 @@ function screenshot(host: Host, ticketId: string, name: string, bytes = 9_000): 
   const directory = join(host.runtime.store.tickets.get(ticketId)!.execution!.directory!, 'shots')
   mkdirSync(directory, { recursive: true })
   const path = join(directory, name)
-  writeFileSync(path, Buffer.alloc(bytes, 7))
+  const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+writeFileSync(path, Buffer.concat([PNG_HEAD, Buffer.alloc(Math.max(0, bytes - PNG_HEAD.length), 7)]))
   return `shots/${name}`
 }
 

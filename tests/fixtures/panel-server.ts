@@ -380,6 +380,8 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'POST governance/projects/:id/quality/run': { body: true, answer: ({ params }) => ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/quality/run'>) },
   'POST governance/projects/:id/defects/:defectId/prevention': { body: true, answer: ({ params }) =>
     ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/defects/:defectId/prevention'>) },
+  'POST governance/projects/:id/defects/:defectId/defer': { body: true, answer: ({ params }) =>
+    ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/defects/:defectId/defer'>) },
   'POST governance/projects/:id/intake/refresh': { body: true, answer: ({ params }) => ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/intake/refresh'>) },
   'POST governance/projects/:id/integration/retry': { body: true, answer: ({ params }) => ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/integration/retry'>) },
   'DELETE governance/projects/:id': { answer: ({ params }) => ({ id: params.id, status: 'cancelled' } as unknown as ApiResponse<'DELETE governance/projects/:id'>) },

@@ -16,6 +16,23 @@ const IMAGE_FILE = /\.(?:png|jpg|jpeg|webp)$/i
 /** Whether `path` is an image a person can look at, not a text file or a diff. */
 export const isScreenshotPath = (path: string): boolean => IMAGE_FILE.test(path.trim())
 
+/**
+ * Whether the first bytes are the real signature of the declared image type. An extension and a file size can both be
+ * faked by any 9 KB blob; PNG, JPEG and WebP each start with a signature a text file does not.
+ */
+export const screenshotHeadOk = (path: string, head: readonly number[]): boolean => {
+  const ext = path.trim().toLowerCase().split('.').at(-1)
+  if (head.length < 12) return false
+  if (ext === 'png') {
+    return head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47
+      && head[4] === 0x0d && head[5] === 0x0a && head[6] === 0x1a && head[7] === 0x0a
+  }
+  if (ext === 'webp') {
+    return String.fromCharCode(...head.slice(0, 4)) === 'RIFF' && String.fromCharCode(...head.slice(8, 12)) === 'WEBP'
+  }
+  return head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff
+}
+
 /** The MIME type to serve a screenshot with, or undefined when the extension is not one. */
 export const screenshotMime = (path: string): string | undefined => {
   if (!isScreenshotPath(path)) return undefined

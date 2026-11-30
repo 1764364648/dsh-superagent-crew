@@ -115,20 +115,24 @@ it('质量不合格自动返工：缺陷建单、修复待验证、绿证关闭�
   expect(() => decideProjectGate(store, project.id, 'qa', 'approved', '面板点批准', 'Admin'))
     .toThrow(/缺陷 D-1/)
 
-  // 3) 实现岗干完 = 缺陷转"待验证"，不是直接关闭；根因按 `根因：` 行解析
+  // 3) 实现岗干完 = 缺陷转"待验证"，不是直接关闭；每张缺陷按编号各解析自己那一段
   const fixed = markDefectsFixed(getProject(store, project.id)!, '实现工程师',
-    '根因：变速换算未按当前倍速重算\n回归用例：node repeat.cjs 断言 3600×→1× 首帧 ±1 秒')
+    'D-1\n根因：变速换算未按当前倍速重算\n回归用例：node repeat.cjs 断言 3600×→1× 首帧 ±1 秒\n\n'
+    + 'D-2\n根因：切换倍速时未重算上一帧时间戳')
   saveProject(store, fixed)
   const afterFix = getProject(store, project.id)!
   const afterFixDefects = afterFix.defects ?? []
   expect(afterFixDefects.every(defect => defect.status === 'fixed')).toBe(true)
   expect(afterFixDefects[0]?.rootCause).toContain('变速换算')
   expect(afterFixDefects[0]?.regressionCase).toContain('repeat.cjs')
+  // 一段话只认它点名的那张缺陷：D-2 没有回归用例，不能拿 D-1 的用例冒充
+  expect(afterFixDefects[1]?.rootCause).toContain('上一帧时间戳')
+  expect(afterFixDefects[1]?.regressionCase).toBeUndefined()
 
   // 4) 定义完成：只有回归用例对第一张有效时，第二张（无回归用例）仍不许关单
   const partial = getProject(store, project.id)!
   const refusedDefect = (partial.defects ?? [])[1]!
-  refusedDefect.regressionCase = undefined
+  expect(refusedDefect.regressionCase).toBeUndefined()
   saveProject(store, partial)
   const firstSettle = settleDefectsAfterQuality(store, project.id, true, 'unit ✓ pnpm test', '质量工程师')
   expect(firstSettle.closed).toEqual(['D-1'])

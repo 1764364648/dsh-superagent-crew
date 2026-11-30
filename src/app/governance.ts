@@ -664,7 +664,10 @@ export class Governance {
    */
   saveScreenshots(ticket: string, images: ScreenshotEvidence['images'], assignmentId?: string, note?: string): ScreenshotEvidence {
     const previous = this.screenshots(ticket)
-    const merged = [...images, ...(previous?.images ?? [])].filter((image, index, all) => image.path
+    // Screenshots belong to the attempt that produced them: after a rework the old attempt's screen proves nothing
+    // about the new code, so a different assignment starts a fresh set instead of merging the stale images in.
+    const sameAttempt = !assignmentId || !previous?.assignmentId || previous.assignmentId === assignmentId
+    const merged = [...images, ...(sameAttempt ? previous?.images ?? [] : [])].filter((image, index, all) => image.path
       && all.findIndex(other => other.path === image.path) === index).slice(0, 8)
     const record: ScreenshotEvidence = { ticket, at: now(), images: merged,
       ...(assignmentId ? { assignmentId } : {}), ...(note ? { note: note.slice(0, 400) } : {}) }

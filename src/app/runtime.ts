@@ -11,7 +11,8 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-subprocess'
-import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { copyFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { access, constants } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { lockSync } from 'proper-lockfile'
@@ -21,12 +22,12 @@ import { SourceRegistry } from '../sources/registry.ts'
 import { Commands } from '../infra/commands.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, executionRoot, ticketEnvironment, type Variable } from './execution-environment.ts'
-import { isScreenshotPath, screenshotRequirement } from './evidence.ts'
+import { isScreenshotPath, screenshotHeadOk, screenshotRequirement } from './evidence.ts'
 import { KNOWN_WORKER_TOOLS, governanceView, type DoctorCheck, type DoctorReport, type GovernanceView, type MergeCheck } from './views/governance.ts'
 import { listGroups, listWakers, profileOf } from './wakers.ts'
 import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjectTicket, blockProjectItem, cancelProject, decideProjectGate as decideProjectGateModel, finishProjectItem, getProject,
   listProjects, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, recordDefectPrevention, reopenProjectItem as reopenProjectItemModel, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember,
-  acceptProjectRisk, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
+  acceptProjectRisk, deferProjectDefect, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
   triageProjectReviewFinding, updateProjectVerification, type Project, type ProjectPlanInput, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
 import { proposeStaffing } from './staffing.ts'
 import { MemoryService } from './memory.ts'
@@ -147,8 +148,13 @@ export class Runtime extends Service implements SourceHost {
         if (approval.kind !== 'checkpoint') return
         void this.reworkFromApproval(approval).catch(error => {
           ctx.logger.warn('dsh-superagent could not start rework for denied approval %s: %s', approval.id, String(error))
-          governance.audit({ kind: 'approval', actor: 'system', action: 'rework-failed', ticket: approval.ticket,
-            detail: `${approval.id}: ${String(error).slice(0, 240)}` })
+          // A denial without a reason is its own case: the person said no but nobody can act on it. Record it as a
+          // skip, not a dispatch failure, so a terminal rework does not look retried.
+          const noReason = !(approval.note ?? '').trim()
+          governance.audit({ kind: 'approval', actor: 'system',
+            action: noReason ? 'rework-skipped-no-reason' : 'rework-failed', ticket: approval.ticket,
+            detail: noReason ? `${approval.id}：拒绝时没写理由，未派返工；请在审批卡里写清要改什么`
+              : `${approval.id}: ${String(error).slice(0, 240)}` })
         })
       })
       const memory = new MemoryService(store, event => { governance.audit(event) })
@@ -670,7 +676,14 @@ export class Runtime extends Service implements SourceHost {
       if (inside.startsWith('..') || isAbsolute(inside)) throw new Error(`"${image.path}" is outside this ticket's workspace; screenshots must come from the work you did here`)
       const bytes = statSync(source, { throwIfNoEntry: false })?.size ?? 0
       if (bytes < 8_000) throw new Error(`"${image.path}" is ${bytes} bytes, which is not a real screenshot; capture the actual interface or device screen`)
-      const target = join(dest, `${saved.length + 1}-${basename(source).replace(/[^A-Za-z0-9_.-]/g, '_')}`)
+      // Size and extension are easy to fake: read the header and require the real image signature.
+      const fd = openSync(source, 'r')
+      let head: number[] = []
+      try { const buffer = Buffer.alloc(12); readSync(fd, buffer, 0, 12, 0); head = [...buffer] } finally { closeSync(fd) }
+      if (!screenshotHeadOk(image.path, head)) {
+        throw new Error(`"${image.path}" does not start like a ${image.path.split('.').at(-1) ?? 'image'} file; a log or text renamed to .png is not evidence`)
+      }
+      const target = join(dest, `${saved.length + 1}-${randomUUID().slice(0, 8)}-${basename(source).replace(/[^A-Za-z0-9_.-]/g, '_')}`)
       copyFileSync(source, target)
       saved.push({ path: target, ...(image.caption ? { caption: image.caption } : {}), bytes })
     }
@@ -691,12 +704,14 @@ export class Runtime extends Service implements SourceHost {
     const evidence = last ? this.governance.attempt(ticketId, last.id) : undefined
     const record = this.store.get(KV.governance.merge(ticketId))
     const checkpoint = this.governance.approvedCheckpoint(ticketId, 'merge')
-    // A UI change or a run on a declared device must hand over the real screen; the gate refuses without one.
-    const needShots = screenshotRequirement(ticket, evidence?.files ?? [])
-    const shots = this.governance.screenshots(ticketId)?.images ?? []
     // The patch a person is asked to sign off on: the attempt's own diff first, the ticket-level review as fallback.
     const patchText = (evidence?.patch?.trim() ? evidence.patch : review?.patch ?? '')
     const filesForReview = evidence?.files?.length ? evidence.files : review?.files ?? []
+    // A UI change or a run on a declared device must hand over the real screen; the gate refuses without one. The
+    // interface check reads the same file list the approver sees, so a ticket whose only diff is in the ticket-level
+    // review is not silently exempt.
+    const needShots = screenshotRequirement(ticket, filesForReview)
+    const shots = this.governance.screenshots(ticketId)?.images ?? []
     // A merge checkpoint with no line-level diff is a card a person cannot judge ("0 个文件"): withdraw it here and
     // leave the gate shut, instead of parking an empty approval in the queue.
     if (raise && !patchText.trim()) {
@@ -763,7 +778,9 @@ export class Runtime extends Service implements SourceHost {
           : `缺少：${needShots}` },
       { key: 'approval', label: '没有待审批命令', ok: !pending, detail: pending ? '仍有 pending 审批' : '无' },
       { key: 'checkpoint', label: '合并人审已通过', ok: !!checkpoint,
-        detail: checkpoint ? `审批 ${checkpoint.id}` : patchText.trim() ? '需要一位人审批准合并检查点（已发起）' : '缺 diff，未发起人审：先补齐改动再走审批' },
+        detail: checkpoint ? `审批 ${checkpoint.id}` : patchText.trim()
+          ? (raise ? '需要一位人审批准合并检查点（已发起）' : '需要一位人审批准合并检查点（当前只是查看，未发起）')
+          : '缺 diff，未发起人审：先补齐改动再走审批' },
       { key: 'repository', label: '仓库已配置', ok: !!repository, detail: repository || 'execution.repository 为空' },
       { key: 'merged', label: '未重复合并', ok: !record || !!record.revertedAt, detail: record?.revertedAt ? '已回滚' : record ? '已合并' : '尚未合并' },
     ]
@@ -1275,6 +1292,12 @@ export class Runtime extends Service implements SourceHost {
    * A person (or the fixer's report pipeline) records the cause and the regression case a defect owes. Nothing here
    * closes a defect: the QA run still has to come back green afterwards.
    */
+  deferProjectDefect(id: string, defectId: string, reason: string, actor: string): Project {
+    const project = deferProjectDefect(this.store, id, defectId, reason, actor)
+    this.governance.audit({ kind: 'system', actor, action: 'defect-deferred',
+      detail: `${id} ${defectId}: ${reason.slice(0, 240)}` })
+    return project
+  }
   recordProjectDefectPrevention(id: string, defectId: string, input: { rootCause?: string; regressionCase?: string }, actor: string): Project {
     const project = recordDefectPrevention(this.store, id, defectId, input, actor)
     this.governance.audit({ kind: 'system', actor, action: 'defect-prevention',
@@ -1346,7 +1369,7 @@ export class Runtime extends Service implements SourceHost {
     // case are on record; otherwise they stay in `verification` and the gate keeps refusing.
     if ((project.defects ?? []).some(defect => defect.status === 'fixed' || defect.status === 'verification')) {
       const proof = checks.map(check => `${check.kind} ✓ ${check.command}`).join('；')
-      const settled = settleDefectsAfterQuality(this.store, id, true, proof, actor)
+      const settled = settleDefectsAfterQuality(this.store, id, true, proof, actor, checks)
       this.governance.audit({ kind: 'system', actor, action: 'defect-closed',
         detail: `${id}: 关闭 ${settled.closed.join('、') || '无'}，验证证据 ${proof.slice(0, 160)}` })
       if (settled.refused.length) {
@@ -1638,7 +1661,7 @@ export class Runtime extends Service implements SourceHost {
     if (approval.state !== 'denied') throw new Error(`Approval ${approval.id} is not denied`)
     if (approval.kind !== 'checkpoint') throw new Error(`Approval ${approval.id} is not a checkpoint`)
     const reason = (approval.note ?? '').trim()
-    if (!reason) throw new Error(`Approval ${approval.id} was denied without a reason`)
+    if (!reason) throw new Error(`Approval ${approval.id} was denied without a reason; a rework needs one`)
     const ticket = this.store.tickets.get(approval.ticket)
     if (!ticket) throw new Error(`Unknown ticket ${approval.ticket}`)
     const label = approval.subject ?? approval.category ?? 'checkpoint'
@@ -1773,13 +1796,25 @@ export class Runtime extends Service implements SourceHost {
     })
     // The board must show the same gate the merge action enforces: read-only, so opening the page raises no hold.
     const merge = new Map<string, { allowed: boolean; reason: string; checks: MergeCheck[] }>()
-    for (const ticket of this.store.tickets.list()) {
-      try {
-        const check = this.mergeCheck(ticket.id, { raise: false })
-        const failed = check.checks.find(item => !item.ok)
-        merge.set(ticket.id, { allowed: check.allowed, reason: failed ? `${failed.label}：${failed.detail}` : '全部门禁通过',
-          checks: check.checks })
-      } catch { /* A kill switch or an unreadable ticket leaves the row to its local view. */ }
+    // With the global brake on, mergeCheck throws; the row must say "disabled", never fall back to a local gate that
+    // could read as green.
+    if (this.governance.killSwitch().active) {
+      for (const ticket of this.store.tickets.list()) {
+        merge.set(ticket.id, { allowed: false, reason: '全局刹车生效：合并被禁用',
+          checks: [{ key: 'brake', label: '全局刹车', ok: false, detail: '已启用，需人工解除' }] })
+      }
+    } else {
+      for (const ticket of this.store.tickets.list()) {
+        try {
+          const check = this.mergeCheck(ticket.id, { raise: false })
+          const failed = check.checks.find(item => !item.ok)
+          merge.set(ticket.id, { allowed: check.allowed, reason: failed ? `${failed.label}：${failed.detail}` : '全部门禁通过',
+            checks: check.checks })
+        } catch {
+          merge.set(ticket.id, { allowed: false, reason: '门禁读取失败：按不可合并处理',
+            checks: [{ key: 'error', label: '门禁读取失败', ok: false, detail: '合并检查抛错，禁止合并' }] })
+        }
+      }
     }
     return governanceView({ store: this.store, actor, doctor, models, circuits: this.sessions.modelCircuits(), snapshots: this.governance.snapshots(30),
       approvals, merge, audit: this.governance.auditLog(80), auditIntegrity: this.governance.verifyAudit(),
@@ -1820,6 +1855,7 @@ export class Runtime extends Service implements SourceHost {
       rollbackProjectRelease: (id, evidence, actor) => this.rollbackProjectRelease(id, evidence, actor),
       runProjectQuality: (id, commands, actor) => this.runProjectQuality(id, commands, actor),
       recordProjectDefectPrevention: (id, defectId, input, actor) => this.recordProjectDefectPrevention(id, defectId, input, actor),
+      deferProjectDefect: (id, defectId, reason, actor) => this.deferProjectDefect(id, defectId, reason, actor),
       refreshProjectIntake: (id, actor) => this.refreshProjectIntake(id, actor),
       retryProjectIntegration: (id, actor) => this.retryProjectIntegration(id, actor),
       cancelProject: (id, actor) => this.cancelProject(id, actor),

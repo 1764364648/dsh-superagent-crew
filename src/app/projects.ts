@@ -26,6 +26,9 @@ export type ProjectRoleId = 'pm' | 'delivery' | 'research' | 'tech-lead' | 'dba'
 export const PROJECT_ROLE_IDS = ['pm', 'delivery', 'research', 'tech-lead', 'dba', 'ux', 'security', 'frontend',
   'backend', 'mobile', 'data', 'performance', 'compliance', 'implementer', 'debugger', 'reviewer', 'qa',
   'ui-operator', 'devops', 'docs', 'release'] as const
+/** Roles that change the source: a failed quality run or a denied approval must reach one of them, never only the
+ *  generic implementer. A UI project's `implement` seat is `frontend`, and it owns rework and defect hand-in too. */
+export const IMPLEMENT_ROLES: readonly ProjectRoleId[] = ['implementer', 'debugger', 'frontend', 'backend', 'mobile', 'data']
 export type WorkItemStatus = 'pending' | 'ready' | 'active' | 'done' | 'blocked'
 export type GateStatus = 'pending' | 'awaiting-review' | 'passed' | 'failed' | 'awaiting-owner' | 'waived'
 
@@ -897,20 +900,21 @@ export function ensureProjectWorkforce(store: Store, roles: ProjectRoleId[]): Wa
   const created: Waker[] = []
   for (const role of roles) {
     const definition = ROLE_LIBRARY[role]
-    const existing = listWakers(store).filter(waker => waker.enabled)
+    const everyone = listWakers(store)
     // Match the role itself, not a passing mention of "文档" inside a release manager's title. Using the best-role
     // score prevents one multi-word employee from suppressing the creation of a genuinely different specialist.
-    const already = existing.find(waker => bestRoleFor(waker) === role)
+    // A disabled seat still owns its role: reusing it beats creating a second employee with the same name and 409ing.
+    const already = everyone.find(waker => bestRoleFor(waker) === role)
     if (already) {
       // Reuse the seat but add the role's general skills; a project-specific skill stays first and is never replaced.
       const skills = mergeRoleSkills(already.skills, definition.skills)
       const needsProfile = already.roleProfile === undefined || already.roleProfile.version !== definition.profile.version
       const needsTools = already.tools.length === 0
-      if (skills.length > already.skills.length || needsProfile || needsTools) {
+      if (skills.length > already.skills.length || needsProfile || needsTools || !already.enabled) {
         saveWaker(store, { name: already.name, role: already.role, brief: already.brief, instruction: already.instruction,
           directory: already.directory, skills, tools: needsTools ? definition.profile.tools : already.tools, memory: already.memory,
           roleProfile: needsProfile ? definition.profile : already.roleProfile,
-          ...(already.model ? { model: already.model } : {}), match: already.match, enabled: already.enabled }, already.id)
+          ...(already.model ? { model: already.model } : {}), match: already.match, enabled: true }, already.id)
       }
       continue
     }
@@ -1791,6 +1795,17 @@ export function addProjectDefect(project: Project, input: DefectInput, actor = '
   project.defects ??= []
   const same = project.defects.find(defect => defect.title === title)
   if (same) {
+    // Only a defect that was actually closed and then came back is a regression. While it is still open, in progress,
+    // fixed-but-unverified or reopened, the same failed check is the same occurrence repeating — keep its status and
+    // severity, refresh the newest evidence, and let the rework round count carry the pressure.
+    if (same.status !== 'closed' && same.status !== 'deferred') {
+      same.evidence = (input.evidence ?? same.evidence).slice(0, 800)
+      same.command = input.command ?? same.command
+      same.checkKind = input.checkKind ?? same.checkKind
+      project.events.push({ at: now(), actor, action: 'defect-repeat',
+        detail: `${same.id} 仍未关闭（${same.status}），再次同类失败：${same.title.slice(0, 120)}；未升严重度、不计复发` })
+      return same
+    }
     // The same issue coming back after it was closed is a regression: reopen the original instead of a new number,
     // raise its severity one level, and void the old regression case so the fix must prove itself again.
     same.status = 'reopened'
@@ -1841,7 +1856,7 @@ export function requeueAfterFailedQuality(store: Store, projectId: string, reaso
   const inputs: DefectInput[] = failures?.length ? failures : [{ title: clean.slice(0, 200), severity: 'major', evidence: clean }]
   const defects = inputs.map(input => addProjectDefect(project, input, actor))
   const work = [...project.workItems].reverse()
-    .find(item => (item.role === 'implementer' || item.role === 'debugger') && item.status === 'done')
+    .find(item => IMPLEMENT_ROLES.includes(item.role) && item.status === 'done')
   if (!work) {
     project.events.push({ at: now(), actor, action: 'rework-skipped', detail: `没有可返工的实现任务：${clean.slice(0, 200)}` })
     syncProjectStatus(project)
@@ -1878,25 +1893,42 @@ export function requeueAfterFailedQuality(store: Store, projectId: string, reaso
   return next
 }
 
-/** The implementer handed the fix in: every open defect waits for verification instead of staying open forever. */
-export function markDefectsFixed(project: Project, actor = 'System', rootCause?: string, regressionCase?: string): Project {
+/** The implementer handed the fix in: a defect moves to `fixed` only when the hand-in says something about it. With
+ *  several open defects, one blanket paragraph no longer covers them all: each needs its own id-headed section. */
+export function markDefectsFixed(project: Project, actor = 'System', handIn?: string, regressionCase?: string): Project {
   const owed = (project.defects ?? []).filter(defect => defect.status === 'open' || defect.status === 'in-progress'
     || defect.status === 'reopened')
   if (!owed.length) return project
-  const cause = parseDefectCause(rootCause)
-  const regression = parseRegressionCase(regressionCase ?? rootCause)
+  const unreported: string[] = []
   for (const defect of owed) {
     if (defect.status !== 'open' && defect.status !== 'in-progress' && defect.status !== 'reopened') continue
+    const scoped = defectSection(handIn, defect.id) ?? (owed.length === 1 ? handIn : undefined)
+    if (!scoped && owed.length > 1) { unreported.push(defect.id); continue }
+    const cause = parseDefectCause(scoped)
+    const regression = parseRegressionCase(scoped) ?? parseRegressionCase(regressionCase)
     defect.status = 'fixed'
     defect.fixedBy = actor
     defect.fixedAt = now()
     if (cause && !defect.rootCause) defect.rootCause = cause
-    if (regression) defect.regressionCase = regression
+    if (regression && !defect.regressionCase) defect.regressionCase = regression
   }
   project.events.push({ at: now(), actor, action: 'defect-fixed',
-    detail: `${(project.defects ?? []).filter(defect => defect.status === 'fixed').length} 张缺陷待验证` })
+    detail: `${(project.defects ?? []).filter(defect => defect.status === 'fixed').length} 张缺陷待验证`
+      + (unreported.length ? `；交接报告没提：${unreported.join('、')}` : '') })
   syncProjectGates(project)
   return project
+}
+
+/** The part of a hand-in that talks about `id`: from its id-headed line to the next defect's line. */
+const defectSection = (text: string | undefined, id: string): string | undefined => {
+  if (!text) return undefined
+  const lines = text.split('\n')
+  const head = new RegExp(`^(?:缺陷\\s*)?${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s|:|：|、|$)`)
+  const indexes = lines.map((line, index) => head.test(line.trim()) ? index : -1).filter(index => index >= 0)
+  if (!indexes.length) return undefined
+  const from = indexes[0]!
+  const next = lines.findIndex((line, index) => index > from && /^(?:缺陷\s*)?D-\d+(?:\s|:|：|、|$)/.test(line.trim()))
+  return lines.slice(from, next > from ? next : undefined).join('\n')
 }
 
 /** A hand-in report may carry the cause and the regression check; read them from the lines the roles are told to write. */
@@ -1916,12 +1948,38 @@ const parseRegressionCase = (detail?: string): string | undefined => {
 }
 
 /**
+ * A person accepts the remaining risk of an open defect and closes it as `deferred`. This is the only path to that
+ * status: it needs a written reason, it is recorded on the defect and in the project log, and the gate then stops
+ * blocking on it. Silence or a bare click is refused.
+ */
+export function deferProjectDefect(store: Store, projectId: string, defectId: string, reason: string, actor = 'Admin'): Project {
+  const project = getProject(store, projectId)
+  if (!project) throw new Error('项目不存在')
+  if (project.status === 'completed' || project.status === 'cancelled') throw new Error('项目已经结束，不能再改缺陷状态')
+  const defect = (project.defects ?? []).find(item => item.id === defectId)
+  if (!defect) throw new Error(`缺陷 ${defectId} 不存在`)
+  if (defect.status === 'closed') throw new Error(`缺陷 ${defectId} 已关闭，无需接受风险`)
+  const clean = reason.replace(/\s+/g, ' ').trim().slice(0, 600)
+  if (clean.length < 10) throw new Error('接受风险必须写明原因、影响范围和补偿措施（至少 10 个字）')
+  const at = now()
+  defect.status = 'deferred'
+  defect.verifiedBy = actor
+  defect.verifiedAt = at
+  defect.verification = `风险接受：${clean}`
+  project.events.push({ at, actor, action: 'defect-deferred',
+    detail: `${defect.id}（${defect.severity}）转 deferred：${clean}` })
+  syncProjectGates(project)
+  syncProjectStatus(project)
+  return saveProject(store, project)
+}
+
+/**
  * A finished QA quality run settles every fixed defect: green evidence closes it only when the definition of done is
  * met (cause stated and a regression case added); otherwise it drops to `verification` and stays blocking. Red
  * evidence reopens it.
  */
 export function settleDefectsAfterQuality(store: Store, projectId: string, passed: boolean, evidence: string,
-  actor = 'System'): { project: Project; closed: string[]; reopened: string[]; refused: string[] } {
+  actor = 'System', checks?: readonly { command: string; ok: boolean }[]): { project: Project; closed: string[]; reopened: string[]; refused: string[] } {
   const project = getProject(store, projectId)
   if (!project) throw new Error('项目不存在')
   const at = now()
@@ -1932,6 +1990,17 @@ export function settleDefectsAfterQuality(store: Store, projectId: string, passe
   for (const defect of project.defects ?? []) {
     if (defect.status !== 'fixed' && defect.status !== 'verification' && defect.status !== 'reopened') continue
     if (passed) {
+      // A defect born from a failed command is only settled by that command passing in this run; some other green
+      // check (a lint pass, say) must never close a failing test it never re-ran.
+      const reran = !defect.command || !checks?.length || checks.some(check => check.command === defect.command && check.ok)
+      if (!reran) {
+        defect.status = 'verification'
+        defect.verifiedBy = undefined
+        defect.verifiedAt = undefined
+        defect.verification = `${proof || '质量检查全绿'}（本次没跑原失败命令 ${defect.command ?? ''}，不能关单）`
+        refused.push(`${defect.id} 未重跑 ${defect.command ?? ''}`)
+        continue
+      }
       const missing = [!defect.rootCause?.trim() ? '根因分析' : '', !defect.regressionCase?.trim() ? '回归用例' : '']
         .filter(Boolean)
       if (missing.length) {
@@ -2067,7 +2136,7 @@ export function finishProjectItem(store: Store, ticket: Ticket, actor = 'System'
   }
   // A finished fix is not a fixed defect: it moves to `fixed` and waits for the verifier. The cause and the
   // regression case must be readable from the hand-in text, otherwise the defect stays unclosable on purpose.
-  if (done && (item.role === 'implementer' || item.role === 'debugger')) {
+  if (done && IMPLEMENT_ROLES.includes(item.role)) {
     const handIn = [ticket.ended?.reason, ticket.assignments.at(-1)?.report?.summary, item.detail]
       .filter(Boolean).join('\n')
     markDefectsFixed(project, actor, handIn, handIn)
@@ -2241,10 +2310,11 @@ function defectBrief(project: Project, role: ProjectRoleId): string[] {
         + (defect.rootCause ? `\n  已记根因：${defect.rootCause}` : '\n  根因仍缺')
         + (defect.regressionCase ? `\n  已记回归用例：${defect.regressionCase}` : '\n  回归用例仍缺')).join('\n'))
   }
-  if (role === 'implementer' || role === 'debugger') {
+  if (IMPLEMENT_ROLES.includes(role)) {
     if (owed.length) {
-      rules.push('返工交付硬要求：每张缺陷修完后，交接报告必须各写一行，机器按行解析，缺一行这张缺陷就关不掉：\n'
-        + '根因：<确认到的原因，一句话>\n回归用例：<命令 + 断言，旧代码必须红、新代码必须绿>\n'
+      rules.push('返工交付硬要求：每张缺陷写独立一段，段首写缺陷编号（机器按编号解析；缺这一段这张缺陷不会转“待验证”）：\n'
+        + 'D-1\n根因：<确认到的原因，一句话>\n回归用例：<命令 + 断言，旧代码必须红、新代码必须绿>\n'
+        + 'D-2\n根因：…\n回归用例：…\n'
         + '你只能把缺陷转到“待验证”，不能关单；关单由 QA 复验决定。给不出根因就写「根因：未确认」并说明缺什么证据，不要编。')
     }
   }

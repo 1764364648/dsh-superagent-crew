@@ -74,6 +74,7 @@ export interface Api {
   'POST governance/projects/:id/release/rollback': { body: { evidence: string }; response: Project }
   'POST governance/projects/:id/quality/run': { body: { commands?: string[]; checks?: { kind?: string; command: string }[] }; response: Project }
   'POST governance/projects/:id/defects/:defectId/prevention': { body: { rootCause?: string; regressionCase?: string }; response: Project }
+  'POST governance/projects/:id/defects/:defectId/defer': { body: { reason: string }; response: Project }
   'POST governance/projects/:id/intake/refresh': { body: Record<string, never>; response: Project }
   'POST governance/projects/:id/integration/retry': { body: Record<string, never>; response: Project }
   'DELETE governance/projects/:id': { response: Project }

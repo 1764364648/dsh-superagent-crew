@@ -97,6 +97,7 @@ export interface HttpHost {
   rollbackProjectRelease(id: string, evidence: string, actor: string): Promise<Project>
   runProjectQuality(id: string, input: string[] | { commands?: string[]; checks?: { kind?: string; command: string }[] }, actor: string): Promise<Project>
   recordProjectDefectPrevention(id: string, defectId: string, input: { rootCause?: string; regressionCase?: string }, actor: string): Project
+  deferProjectDefect(id: string, defectId: string, reason: string, actor: string): Project
   refreshProjectIntake(id: string, actor: string): Promise<Project>
   retryProjectIntegration(id: string, actor: string): Promise<Project>
   cancelProject(id: string, actor: string): Project
@@ -252,8 +253,12 @@ function routes(runtime: HttpHost): Routes {
     'GET workforce': () => workforce(store, runtime.teamAvailable()),
     // Fill the employee library so every role in the catalog owns one seat. A missing role is instantiated from its
     // role definition (charter, skills, tools, profile); a seat that already occupies the role is reused, never copied.
-    'POST workforce/roles': () => {
+    'POST workforce/roles': ({ actor }) => {
       const created = ensureProjectWorkforce(store, [...PROJECT_ROLE_IDS])
+      // Staffing changes are configuration: keep a restorable snapshot and an audit line, like every other edit.
+      runtime.governance.snapshot(actor ?? 'Admin', `staff all roles (+${created.length})`)
+      runtime.governance.audit({ kind: 'system', actor: actor ?? 'Admin', action: 'workforce-staff',
+        detail: `补齐岗位库：新建 ${created.length} 个座位${created.length ? `（${created.map(waker => waker.name).join('、')}）` : ''}` })
       return { created: created.map(waker => waker.name), seats: workforce(store, runtime.teamAvailable()).wakers.length }
     },
     'GET governance': ({ actor }) => runtime.governanceView(actor),
@@ -356,6 +361,10 @@ function routes(runtime: HttpHost): Routes {
         regressionCase: z.string().trim().min(1).max(600).optional() }).strict().parse(await body())
       if (!request.rootCause && !request.regressionCase) throw new Error('至少要给根因或回归用例')
       return runtime.recordProjectDefectPrevention(params.id, params.defectId, request, actor)
+    },
+    'POST governance/projects/:id/defects/:defectId/defer': async ({ actor, params, body }) => {
+      const request = z.object({ reason: z.string().trim().min(10).max(600) }).strict().parse(await body())
+      return runtime.deferProjectDefect(params.id, params.defectId, request.reason, actor)
     },
     'POST governance/projects/:id/reviews/:pass': async ({ actor, params, body }) => {
       const pass = z.enum(['1', '2']).parse(params.pass) === '2' ? 2 : 1

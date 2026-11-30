@@ -2,7 +2,7 @@
 import { Fragment, useState } from 'react'
 import { usePoll, type GovernanceView, type WorkforceView } from './api.ts'
 import { Block, Chip, ConsoleHead, Empty, Metric, Tag } from './console-kit.tsx'
-import { Button, Icon, Input } from './controls.tsx'
+import { Button, Icon, Input, Modal } from './controls.tsx'
 import { usePanel } from './provider.tsx'
 import { ConfirmButton, LoadState } from './widgets.tsx'
 import type { ProjectPlanInput, ProjectStaffing } from '../app/projects.ts'
@@ -76,6 +76,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   const [releaseMonitor, setReleaseMonitor] = useState('')
   const [qualityCommands, setQualityCommands] = useState('')
   const [defectNotes, setDefectNotes] = useState<Record<string, { rootCause: string; regressionCase: string }>>({})
+  const [deferring, setDeferring] = useState<{ projectId: string; defectId: string; reason: string } | null>(null)
   const [verificationEnabled, setVerificationEnabled] = useState(true)
   const [verificationMode, setVerificationMode] = useState<'auto' | 'single-model' | 'multi-model'>('auto')
   const [minReviewerModels, setMinReviewerModels] = useState('1')
@@ -245,7 +246,14 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
     if (draft.rootCause.trim()) body.rootCause = draft.rootCause.trim()
     if (draft.regressionCase.trim()) body.regressionCase = draft.regressionCase.trim()
     if (!body.rootCause && !body.regressionCase) { notify('根因和回归用例至少要填一项。'); return }
-    act(() => call('POST governance/projects/:id/defects/:defectId/prevention', { id, defectId, body }))
+    act(() => call('POST governance/projects/:id/defects/:defectId/prevention', { id, defectId, body }))  }
+  const saveDefer = () => {
+    if (!deferring) return
+    if (deferring.reason.trim().length < 10) { notify('接受风险必须写清原因、影响范围和补偿措施（至少 10 个字）。'); return }
+    const target = deferring
+    setDeferring(null)
+    act(() => call('POST governance/projects/:id/defects/:defectId/defer',
+      { id: target.projectId, defectId: target.defectId, body: { reason: target.reason.trim() } }))
   }
   const recordReview = (id: string) => {
     if (!reviewJson.trim()) { notify('先粘贴审查 JSON。'); return }
@@ -583,8 +591,9 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
             <h3 className="ct-h2">缺陷单与防复发</h3>
             {current.defects?.length ? <div className="ct-list">
               {current.defects.map(defect => <div className="ct-list-row" key={defect.id}>
-                <div className="ct-inline"><Chip tone={defect.status === 'closed' ? 'ok' : 'bad'}
-                  label={defect.status === 'closed' ? '已关闭' : defect.status === 'fixed' ? '待验证'
+                <div className="ct-inline"><Chip tone={defect.status === 'closed' ? 'ok' : defect.status === 'deferred' ? 'quiet' : 'bad'}
+                  label={defect.status === 'closed' ? '已关闭' : defect.status === 'deferred' ? '已接受风险'
+                    : defect.status === 'fixed' ? '待验证'
                     : defect.status === 'in-progress' ? '修复中' : defect.status === 'reopened' ? '复验未通过'
                     : defect.status === 'verification' ? '验证中' : '待修复'} plain />
                   <span className="ct-strong">{defect.title}</span>
@@ -598,7 +607,9 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
                   <div className="ct-inline"><Input placeholder="回归用例：命令 + 断言" value={defectNotes[defect.id]?.regressionCase ?? ''}
                     onChange={event => setDefectNotes(notes => ({ ...notes,
                       [defect.id]: { rootCause: notes[defect.id]?.rootCause ?? '', regressionCase: event.target.value } }))} />
-                    <Button variant="outline" size="sm" disabled={busy} onClick={() => savePrevention(current.id, defect.id)}>记入</Button></div>
+                    <Button variant="outline" size="sm" disabled={busy} onClick={() => savePrevention(current.id, defect.id)}>记入</Button>
+                    <Button variant="ghost" size="sm" disabled={busy}
+                      onClick={() => setDeferring({ projectId: current.id, defectId: defect.id, reason: '' })}>接受风险</Button></div>
                 </div>}
               </div>)}
               {(current.preventionRules ?? []).map(rule => <div className="ct-list-row" key={rule.id}>
@@ -607,6 +618,19 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
                 <div className="ct-muted">根因 {rule.cause.slice(0, 100)} → 回归 {rule.regressionCase.slice(0, 100)}</div>
               </div>)}
             </div> : <p className="ct-muted" style={{ margin: 0 }}>没有缺陷单。</p>}
+            {deferring ? <Modal open onClose={() => setDeferring(null)} title={`接受风险：${deferring.defectId}`}
+              closeLabel="关闭" description="缺陷会转成「已接受风险」并不再阻塞门禁；必须写清为什么可以不修、影响范围和补偿措施。这个动作会进审计。"
+              footer={<>
+                <Button size="sm" variant="ghost" onClick={() => setDeferring(null)}>取消</Button>
+                <Button size="sm" disabled={busy || deferring.reason.trim().length < 10} onClick={saveDefer}>确认接受风险</Button>
+              </>}>
+              <label className="ct-form-grid" style={{ gap: 6 }}>
+                <span className="ct-muted">理由（至少 10 字）</span>
+                <textarea className="dt-textarea" rows={4} maxLength={600} value={deferring.reason} autoFocus
+                  onChange={event => setDeferring({ ...deferring, reason: event.target.value })}
+                  placeholder="例：仅影响内部演示环境的历史数据；本期改版会整体替换该模块；已限制入口且监控告警已覆盖。" />
+              </label>
+            </Modal> : null}
 
             <h3 className="ct-h2">强验证与模型独立性</h3>
             {current.verification ? <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1026,9 +1050,16 @@ function Evals({ data, run, remove, promote }: { data: GovernanceView; run: (id:
   </Block>
 }
 
-function Approvals({ data, decide }: { data: GovernanceView; decide: (id: string, state: 'approved' | 'denied') => Promise<unknown> }) {
+function Approvals({ data, decide }: { data: GovernanceView; decide: (id: string, state: 'approved' | 'denied', note?: string) => Promise<unknown> }) {
   const { t } = usePanel()
+  const [denying, setDenying] = useState<{ id: string; note: string } | null>(null)
   const pending = data.approvals.filter(item => item.state === 'pending')
+  const denyNow = () => {
+    if (!denying || !denying.note.trim()) return
+    const target = denying
+    setDenying(null)
+    void decide(target.id, 'denied', target.note.trim())
+  }
   return <Block id="approvals" title={t('governance.approvals')} count={pending.length}
     hint="敏感命令在真正执行前停在这里；逐行 diff 与截图是审批依据。">
     {pending.length === 0 ? <Empty icon="shield" text={t('governance.emptyApprovals')} /> : <div className="ct-list">
@@ -1055,10 +1086,23 @@ function Approvals({ data, decide }: { data: GovernanceView; decide: (id: string
         </div> : null}
         <div className="ct-inline" style={{ marginTop: 8 }}>
           <Button size="sm" variant="outline" onClick={() => void decide(item.id, 'approved')}>{t('governance.approve')}</Button>
-          <Button size="sm" variant="ghost" onClick={() => void decide(item.id, 'denied')}>{t('governance.deny')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setDenying({ id: item.id, note: '' })}>{t('governance.deny')}</Button>
         </div>
       </div>)}
     </div>}
+    {denying ? <Modal open onClose={() => setDenying(null)} title="拒绝并退回返工" closeLabel={t('close')}
+      description="拒绝理由会作为返工要求发给执行者；没有理由就拒绝，只会关掉这条审批，不会派任何返工。"
+      footer={<>
+        <Button size="sm" variant="ghost" onClick={() => setDenying(null)}>取消</Button>
+        <Button size="sm" disabled={!denying.note.trim()} onClick={denyNow}>确认拒绝并派返工</Button>
+      </>}>
+      <label className="ct-form-grid" style={{ gap: 6 }}>
+        <span className="ct-muted">拒绝理由（写清哪个文件、哪处行为不对、期望是什么）</span>
+        <textarea className="dt-textarea" rows={4} maxLength={400} value={denying.note} autoFocus
+          onChange={event => setDenying({ id: denying.id, note: event.target.value })}
+          placeholder="例：src/invoice.mjs 里金额等于 100 仍走旧分支，应当 >= 100 返回新价，并补一条边界测试。" />
+      </label>
+    </Modal> : null}
   </Block>
 }
 
@@ -1211,7 +1255,8 @@ export function GovernancePage() {
     finally { setBusy(false) }
   }
   const restore = (revision: number) => act(() => call('POST governance/config/restore', { body: { revision } }))
-  const decide = (id: string, state: 'approved' | 'denied') => act(() => call('POST governance/approvals/:id', { id, body: { state } }))
+  const decide = (id: string, state: 'approved' | 'denied', note?: string) =>
+    act(() => call('POST governance/approvals/:id', { id, body: { state, ...(note ? { note } : {}) } }))
   const remove = (id: string) => act(() => call('DELETE governance/knowledge/:id', { id }))
   const confirm = (id: string) => act(() => call('POST governance/knowledge/:id/confirm', { id }))
   const reseal = () => act(() => call('POST governance/audit/reseal'))
