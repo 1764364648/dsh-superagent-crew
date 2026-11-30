@@ -46,12 +46,28 @@ export interface Approval {
   detail?: string
   /** Evidence the approver is expected to inspect, such as the merge head or the diff summary. */
   evidence?: string
+  /** The actual unified diff, so an approver sees added and removed lines rather than only file names. */
+  diff?: string
+  /** True when `diff` was cut to the storage limit; the approval page says so instead of hiding it. */
+  diffTruncated?: boolean
+  /** Files the change touches, so the approver sees the list before opening the patch. */
+  paths?: string[]
+  /** Real screenshots the approver must look at, in order: a rendered interface or a run on the declared test device. */
+  screenshots?: { path: string; caption?: string }[]
   /** ISO deadline; after it passes a pending checkpoint is denied and an approved one stops counting. */
   expiresAt?: string
   /** Quorum for a checkpoint; defaults to one approver. */
   requiredApprovals?: number
   approvals?: { actor: string; at: string; note?: string }[]
   expired?: boolean
+}
+/** Real screenshots a ticket's worker submitted; copies kept outside the worktree so a merge or prune cannot lose them. */
+export interface ScreenshotEvidence {
+  ticket: string
+  at: string
+  assignmentId?: string
+  note?: string
+  images: { path: string; caption?: string; bytes: number }[]
 }
 /** One policy-as-code rule evaluated before a worker tool call; first matching rule wins. */
 export interface PolicyRule {
@@ -338,7 +354,11 @@ export const withKnowledge = (assignment: string, store: Pick<Store, 'keys' | 'g
 
 /** Owns governance records for one runtime; `Runtime` constructs it before Sessions so usage and command gates can reach it. */
 export class Governance {
+  private deniedHook?: (approval: Approval) => void
   constructor(private readonly store: Store) {}
+
+  /** Runtime registers this once it can attach a follow-up to the denied ticket. */
+  onDenied(hook: (approval: Approval) => void): void { this.deniedHook = hook }
 
   /** Increment a Ticket's, the current month's, and optionally one Assignment's usage from one model response. */
   recordUsage(ticket: string, value: Partial<TokenUsage>, assignment?: string): void {
@@ -638,6 +658,31 @@ export class Governance {
     return this.store.keys(KV.governance.approval).flatMap(key => this.store.get(key) ?? [])
       .sort((a, b) => b.at.localeCompare(a.at))
   }
+  /**
+   * Append real screenshots a worker submitted for a ticket, deduplicating by path and keeping the newest eight. The
+   * files themselves were copied out of the worktree by the caller, so the paths stay readable after a merge or prune.
+   */
+  saveScreenshots(ticket: string, images: ScreenshotEvidence['images'], assignmentId?: string, note?: string): ScreenshotEvidence {
+    const previous = this.screenshots(ticket)
+    const merged = [...images, ...(previous?.images ?? [])].filter((image, index, all) => image.path
+      && all.findIndex(other => other.path === image.path) === index).slice(0, 8)
+    const record: ScreenshotEvidence = { ticket, at: now(), images: merged,
+      ...(assignmentId ? { assignmentId } : {}), ...(note ? { note: note.slice(0, 400) } : {}) }
+    this.store.set(KV.governance.screenshots(ticket), record)
+    // A checkpoint already waiting for this ticket gets the screenshots too, so the person reviewing it sees them without a reopen.
+    for (const approval of this.approvals()) {
+      if (approval.ticket !== ticket || approval.state !== 'pending') continue
+      this.store.set(KV.governance.approval(approval.id), { ...approval,
+        screenshots: merged.map(image => ({ path: image.path, ...(image.caption ? { caption: image.caption } : {}) })).slice(0, 8) })
+    }
+    this.audit({ kind: 'checkpoint', actor: 'executor', action: 'screenshots', ticket,
+      detail: `${images.length} new screenshot(s), ${merged.length} kept: ${merged.slice(0, 4).map(image => image.caption
+        ?? image.path.split(/[\\/]/).at(-1) ?? image.path).join(', ')}` })
+    return record
+  }
+  screenshots(ticket: string): ScreenshotEvidence | undefined {
+    return this.store.get(KV.governance.screenshots(ticket))
+  }
   /** Whether an approval still authorizes work: approved, unused, unexpired, and with its quorum met. */
   approvalLive(approval: Approval): boolean {
     if (approval.state !== 'approved' || approval.usedAt || approval.expired) return false
@@ -645,8 +690,9 @@ export class Governance {
     const quorum = Math.max(1, approval.requiredApprovals ?? 1)
     return (approval.approvals?.length ?? (approval.decidedBy ? 1 : 0)) >= quorum
   }
-  /** Raise a human checkpoint with a reason, optional evidence, a quorum and a deadline. */
+  /** Raise a human checkpoint with a reason, optional evidence, optionally the actual diff, and real screenshots. */
   requestCheckpoint(input: { ticket: string; subject: Approval['subject']; detail: string; evidence?: string;
+    diff?: string; diffTruncated?: boolean; screenshots?: { path: string; caption?: string }[];
     requiredApprovals?: number; minutes?: number }): Approval {
     const existing = this.approvals().find(item => item.kind === 'checkpoint' && item.ticket === input.ticket
       && item.subject === input.subject && item.state === 'pending' && !item.expired)
@@ -656,6 +702,10 @@ export class Governance {
       command: `${input.subject}: ${input.detail}`.slice(0, 4000), category: `checkpoint:${input.subject}`,
       state: 'pending', kind: 'checkpoint', subject: input.subject, detail: input.detail.slice(0, 2000),
       ...(input.evidence ? { evidence: input.evidence.slice(0, 4000) } : {}),
+      ...(input.diff?.trim() ? { diff: input.diff.slice(0, 20_000) } : {}),
+      ...(input.diff?.trim() && (input.diffTruncated || input.diff.length > 20_000) ? { diffTruncated: true } : {}),
+      ...(input.screenshots?.length ? { screenshots: input.screenshots.slice(0, 8).map(image => ({ path: image.path,
+        ...(image.caption ? { caption: image.caption.slice(0, 160) } : {}) })) } : {}),
       expiresAt: new Date(Date.now() + minutes * 60_000).toISOString(),
       requiredApprovals: Math.max(1, Math.min(5, input.requiredApprovals ?? 1)), approvals: [] }
     this.store.set(KV.governance.approval(approval.id), approval)
@@ -722,6 +772,10 @@ export class Governance {
       this.audit({ kind: 'approval', actor, action: 'denied', ticket: denied.ticket,
         detail: `${denied.category}: denied${note ? ` — ${note.slice(0, 160)}` : ''}` })
       this.recordSpan(denied.ticket, 'approval.decide', { category: denied.category, decision: 'denied', signers: denied.approvals?.length ?? 0 })
+      try { this.deniedHook?.(denied) } catch (error) {
+        this.audit({ kind: 'approval', actor: 'system', action: 'rework-dispatch-failed', ticket: denied.ticket,
+          detail: `${denied.id}: ${String(error).slice(0, 200)}` })
+      }
       return denied
     }
     const approvals = [...(found.approvals ?? []), { actor, at: now(), ...note ? { note } : {} }]

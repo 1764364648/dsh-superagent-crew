@@ -698,7 +698,9 @@ export class Runtime extends Service implements SourceHost {
     // A reverted merge is not merged, so it needs a fresh checkpoint before it can be merged again.
     if (!checkpoint && (!record || record.revertedAt)) {
       const repository = this.store.settings().executor.repository || 'repository'
-      const files = evidence?.files ?? []
+      const review = this.store.get(KV.chat.review(ticketId))
+      const files = evidence?.files?.length ? evidence.files : review?.files ?? []
+      const patch = evidence?.patch ?? review?.patch
       const fileLines = files.slice(0, 10).map(file => {
         const add = file.additions === null ? '?' : `+${file.additions}`
         const del = file.deletions === null ? '?' : `-${file.deletions}`
@@ -716,8 +718,8 @@ export class Runtime extends Service implements SourceHost {
       this.governance.requestCheckpoint({ ticket: ticketId, subject: 'merge',
         detail: `Merge ${ticket.title} into ${repository}`,
         evidence: evidenceText,
-        diff: evidence?.patch,
-        diffTruncated: evidence?.truncated,
+        diff: patch,
+        diffTruncated: evidence?.truncated ?? review?.truncated,
         ...(shots.length ? { screenshots: shots.map(image => ({ path: image.path,
           ...(image.caption ? { caption: image.caption } : {}) })) } : {}),
         minutes: 120 })
@@ -1742,8 +1744,18 @@ export class Runtime extends Service implements SourceHost {
     const [models, doctor] = await Promise.all([this.ctx.sessionController.modelCatalog(), this.governanceReport()])
     this.governance.expireApprovals()
     const config = this.store.settings().executor
+    // An approver must see what changed. Older checkpoints were raised with only a file count, so fill the ticket's
+    // stored review into the card instead of asking the person to trust a number.
+    const approvals = this.governance.approvals().map(item => {
+      const review = item.ticket ? this.store.get(KV.chat.review(item.ticket)) : undefined
+      const paths = item.paths ?? (review?.files.length ? review.files.map(file => file.path) : undefined)
+      if (item.diff || !review?.patch) return paths ? { ...item, paths } : item
+      const patch = review.patch
+      return { ...item, diff: patch.slice(0, 20_000), diffTruncated: review.truncated || patch.length > 20_000,
+        ...(paths ? { paths } : {}) }
+    })
     return governanceView({ store: this.store, actor, doctor, models, circuits: this.sessions.modelCircuits(), snapshots: this.governance.snapshots(30),
-      approvals: this.governance.approvals(), audit: this.governance.auditLog(80), auditIntegrity: this.governance.verifyAudit(),
+      approvals, audit: this.governance.auditLog(80), auditIntegrity: this.governance.verifyAudit(),
       knowledge: this.governance.knowledge(), usage: this.governance.monthUsage(), ticketLimit: config.ticketTokenLimit,
       monthLimit: config.monthTokenLimit, inputPrice: config.inputPricePerMillion, outputPrice: config.outputPricePerMillion,
       policy: this.governance.policyConfig() })

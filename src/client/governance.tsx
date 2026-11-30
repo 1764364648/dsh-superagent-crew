@@ -1037,8 +1037,13 @@ function Approvals({ data, decide }: { data: GovernanceView; decide: (id: string
           <span className="ct-muted">签署 {item.approvals?.length ?? 0}/{item.requiredApprovals ?? 1}{item.expiresAt ? ` · 到期 ${at(item.expiresAt)}` : ''}</span></div>
         {item.detail && <div className="ct-muted">{item.detail}</div>}
         {item.evidence && <div className="ct-muted">证据：{item.evidence}</div>}
-        {item.diff && <details><summary className="ct-muted">逐行改动（+ 新增 / − 删除）{item.diffTruncated ? ' · 已截断' : ''}</summary>
-          <pre className="ct-patch">{item.diff}</pre></details>}
+        {item.paths?.length ? <div className="ct-inline" style={{ flexWrap: 'wrap', rowGap: 4 }}>
+          <span className="ct-muted">改动文件 {item.paths.length} 个</span>
+          {item.paths.map(path => <Tag key={path} mono>{path}</Tag>)}
+        </div> : null}
+        {item.diff ? <details><summary className="ct-muted">逐行改动（+ 新增 / − 删除）{item.diffTruncated ? ' · 已截断' : ''}</summary>
+          <pre className="ct-patch">{item.diff}</pre></details>
+          : <div className="ct-muted">没有逐行改动可看：这条审批只留了文件摘要，批准前请先让执行者补 diff。</div>}
         {item.screenshots?.length ? <div className="ct-shots">
           {item.screenshots.map((shot, index) => {
             const href = `/orchestrator/evidence/${encodeURIComponent(item.ticket)}/${index}`
