@@ -7,7 +7,7 @@ import { crc32, deflateSync } from 'node:zlib'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
-import { addProjectDefect, deferProjectDefect, ensureProjectWorkforce, finishProjectItem, getProject, markDefectsFixed, openDefects,
+import { addProjectDefect, deferProjectDefect, ensureProjectWorkforce, finishProjectItem, getProject, listProjects, markDefectsFixed, openDefects,
   planProject, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality } from '../src/app/projects.ts'
 import type { Ticket, Trigger } from '../src/core/index.ts'
 import { projectMergeBlockers, verificationBlockers } from '../src/app/verification.ts'
@@ -199,8 +199,27 @@ it('多缺陷交接漏写会重开任务并计入轮次，连续三轮封顶', (
   expect(released.status).not.toBe('blocked')
 })
 
-it('立项时新建座位与项目是一个事务：写座位失败不会留下半套编制', () => {
-  const before = listWakers(store).length
+it('风险接受只放行缺陷/QA 阻塞，不放行等待发布门禁的无关任务', () => {
+  const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
+  saveProject(store, project)
+  const blocked = getProject(store, project.id)!
+  const deploy = blocked.workItems[0]!
+  deploy.role = 'devops'
+  deploy.status = 'blocked'
+  deploy.detail = '等待发布门禁：安全门未通过'
+  saveProject(store, blocked)
+  addProjectDefect(blocked, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major', command: 'node invoice.test.mjs',
+    checkKind: 'unit', evidence: 'FAIL' })
+  saveProject(store, blocked)
+  deferProjectDefect(store, project.id, (blocked.defects ?? [])[0]!.id, '已与需求方确认：本次只修金额边界，接受其余风险', 'Admin')
+  const after = getProject(store, project.id)!
+  expect(after.workItems[0]!.status).toBe('blocked')
+  expect(after.status).toBe('blocked')
+})
+
+it('立项时新建座位与项目是一个事务：写座位或保存失败都不会留下半套编制', () => {
+  const beforeWakers = listWakers(store)
+  const beforeProjects = listProjects(store).length
   const original = store.set.bind(store)
   let writes = 0
   ;(store as unknown as { set: typeof store.set }).set = (key, value) => {
@@ -213,7 +232,16 @@ it('立项时新建座位与项目是一个事务：写座位失败不会留下�
   } finally {
     ;(store as unknown as { set: typeof store.set }).set = original
   }
-  expect(listWakers(store)).toHaveLength(before)
+  // The first seat update and any newly created seat are both rolled back, not only the count.
+  expect(listWakers(store)).toEqual(beforeWakers)
+  expect(listProjects(store)).toHaveLength(beforeProjects)
+  // A failure after planning (the createProject save step) rolls the whole plan back through the same transaction.
+  expect(() => store.atomic(() => {
+    planProject(store, { requirement: '改造治理页的审批卡布局与窄屏表现', type: 'ui', risk: 'medium' }, 'Admin')
+    throw new Error('项目保存失败')
+  })).toThrow('项目保存失败')
+  expect(listWakers(store)).toEqual(beforeWakers)
+  expect(listProjects(store)).toHaveLength(beforeProjects)
 })
 
 it('停用座位按岗位复用，不新建同名员工；同名不同岗在写入前就报错', () => {
@@ -233,6 +261,24 @@ it('停用座位按岗位复用，不新建同名员工；同名不同岗在写�
   const before = store.keys(KV.workers.waker).length
   expect(() => ensureProjectWorkforce(store, ['backend'])).toThrow(/同名员工但岗位不同/)
   expect(store.keys(KV.workers.waker).length).toBe(before)
+})
+
+it('单缺陷交接若写的是另一张缺陷的段落，不能拿来关 D-1', () => {
+  const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
+  saveProject(store, project)
+  addProjectDefect(project, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major', command: 'node invoice.test.mjs',
+    checkKind: 'unit', evidence: 'FAIL' })
+  const wrongSection = markDefectsFixed(project, '实现工程师',
+    'D-2\n根因：另一张已关闭缺陷的原因\n回归用例：node invoice.test.mjs 断言 D-2')
+  saveProject(store, wrongSection)
+  const only = (getProject(store, project.id)!.defects ?? [])[0]!
+  expect(only.status).toBe('in-progress')
+  expect(only.rootCause).toBeUndefined()
+  expect(only.regressionCase).toBeUndefined()
+  // English words that merely contain todo/n/a/unknown must not be mistaken for placeholder evidence.
+  const realCause = markDefectsFixed(getProject(store, project.id)!, '实现工程师',
+    '根因：navigation 状态未刷新\n回归用例：snapshot 断言 todos 列表')
+  expect((realCause.defects ?? [])[0]?.status).toBe('fixed')
 })
 
 it('红证重开清掉旧根因/回归，下一轮交接的新证据才能写进去', () => {
@@ -325,6 +371,8 @@ it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文
     0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x40, 0x00, 0x40, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01])
   expect(screenshotImageOk('shot.jpg', pad(fakeJpeg))).toContain('SOS')
   expect(screenshotImageOk('shot.jpg', pad(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])))).toContain('SOF')
+  // A truncated SOF segment length must be rejected as a clean理由, not blow up the range check.
+  expect(screenshotImageOk('shot.jpg', pad(Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00])))).toContain('SOF')
   // SOF+SOS+one filler byte+EOI is not a decodable scan; it must not pass just because the markers line up.
   const fakeScanJpeg = Buffer.concat([fakeJpeg, Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f,
     0x00, 0x00, 0xff, 0xd9]), Buffer.alloc(9000)])

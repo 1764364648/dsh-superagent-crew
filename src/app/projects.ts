@@ -1937,12 +1937,26 @@ export function markDefectsFixed(project: Project, actor = 'System', handIn?: st
   const unreported: string[] = []
   for (const defect of owed) {
     if (defect.status !== 'open' && defect.status !== 'in-progress' && defect.status !== 'reopened') continue
-    const scoped = defectSection(handIn, defect.id) ?? (owed.length === 1 ? handIn : undefined)
-    if (!scoped && owed.length > 1) { unreported.push(defect.id); continue }
+    const section = defectSection(handIn, defect.id)
+    // A one-defect hand-in may omit the D-n header entirely, but if it names another defect's id it is that defect's
+    // section, not a blanket paragraph: never mine it for this one.
+    const namesOther = handIn ? /^(?:缺陷\s*)?D-\d+(?:\s|:|：|、|$)/m.test(handIn) : false
+    const scoped = section ?? (owed.length === 1 && !namesOther ? handIn : undefined)
+    if (!scoped) {
+      // It was a hand-in for someone else: keep this defect owed and visibly attempted, never closed or left untouched.
+      defect.status = 'in-progress'
+      defect.rootCause = undefined
+      defect.regressionCase = undefined
+      defect.fixedBy = undefined
+      defect.fixedAt = undefined
+      unreported.push(defect.id)
+      continue
+    }
     const cause = parseDefectCause(scoped)
     // With several defects, only the section that names this id may supply its regression case; a separate argument
     // is a single-defect convenience, never a paragraph to mine for someone else's case.
-    const regression = parseRegressionCase(scoped) ?? (owed.length === 1 ? parseRegressionCase(regressionCase) : undefined)
+    const regression = parseRegressionCase(scoped)
+      ?? (owed.length === 1 && !namesOther ? parseRegressionCase(regressionCase) : undefined)
     // Naming the defect is not a fix. Without a fresh cause and regression case the item stays owed, so the hand-in
     // path counts it as missed and the rework rounds cannot be bypassed by writing only the defect id.
     if (!cause || !regression) {
@@ -1978,8 +1992,9 @@ const defectSection = (text: string | undefined, id: string): string | undefined
   return lines.slice(from, next > from ? next : undefined).join('\n')
 }
 
-/** Placeholder text mentions the field without supplying evidence; it must not count as a root cause or regression. */
-const PLACEHOLDER_EVIDENCE = /(未确认|待确认|不确定|不知道|未知|todo|tbd|n\/?a|unknown)|^(?:无|暂无|没有|-+|—+|…+)[。.!！?？]*$/i
+/** Placeholder text mentions the field without supplying evidence; it must not count as a root cause or regression.
+ *  English markers use word boundaries so "navigation"/"snapshot"/"todos" are not mistaken for placeholders. */
+const PLACEHOLDER_EVIDENCE = /未确认|待确认|不确定|不知道|未知|(?:^|[^A-Za-z])(?:todo|tbd|n\/?a|unknown)(?:[^A-Za-z]|$)|^(?:无|暂无|没有|-+|—+|…+)[。.!！?？]*$/i
 
 /** A hand-in report may carry the cause and the regression check; read them from the lines the roles are told to write. */
 const parseDefectCause = (detail?: string): string | undefined => {
@@ -2027,9 +2042,12 @@ export function deferProjectDefect(store: Store, projectId: string, defectId: st
   if (!stillOpen) {
     for (const item of project.workItems) {
       if (item.status !== 'blocked') continue
-      // Both quality caps and hand-in caps leave an item blocked; QA can also be blocked on the same defects. Once a
-      // person accepts the remaining risk, every item that was only waiting on those defects must stop blocking.
-      const waiting = IMPLEMENT_ROLES.includes(item.role) || /缺陷|验证|验收|复核|复验|质量|返工|门禁|交接|QA/i.test(item.detail ?? '')
+      // Both quality caps and hand-in caps leave an item blocked; QA can also be blocked on the same defects. Only the
+      // implementer, QA, or an item that explicitly names this defect may be released; a deploy item waiting on a
+      // security/release gate must not be marked done by accepting an unrelated defect.
+      const waiting = IMPLEMENT_ROLES.includes(item.role)
+        || (item.role === 'qa' && /缺陷|验证|验收|复核|复验|返工|QA/i.test(item.detail ?? ''))
+        || (item.detail ?? '').includes(defect.id)
       if (!waiting) continue
       item.status = 'done'
       item.detail = `风险接受后放行：${defect.id} 已转 deferred，${item.title} 不再返工`

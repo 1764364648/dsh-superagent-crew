@@ -44,6 +44,17 @@ it('shows the runtime merge gate, project check included, and raises nothing on 
   expect(page.approvals.filter(item => item.ticket === ticketId)).toHaveLength(0)
   expect(h.runtime.mergeCheck(ticketId).record).toBeUndefined()
   expect(h.runtime.governance.approvals().filter(item => item.ticket === ticketId)).toHaveLength(1)
+  // Reading the board after a diff changed must not deny the old approved card or dispatch rework; it only stops counting
+  // that card as valid. The real merge action is the only caller allowed to revoke it.
+  const checkpoint = h.runtime.governance.approvals().find(item => item.ticket === ticketId)!
+  h.runtime.governance.decideApproval(checkpoint.id, 'approved', 'Admin')
+  const changedPatch = patch.replace('0.06', '0.09')
+  h.runtime.store.set(KV.chat.review(ticketId), { at: '2026-11-30T00:00:00Z', stat: ' src/tax.js | 2 +-',
+    patch: changedPatch, files: [{ path: 'src/tax.js', additions: 1, deletions: 1 }], truncated: false })
+  const readOnly = h.runtime.mergeCheck(ticketId, { raise: false })
+  expect(readOnly.allowed).toBe(false)
+  expect(h.runtime.governance.approvals().find(item => item.id === checkpoint.id)?.state).toBe('approved')
+  expect(h.runtime.governance.approvals().filter(item => item.ticket === ticketId)).toHaveLength(1)
 
   // An enforced project with a red typecheck must turn the same project check red on the page, not just be a boolean.
   const projectModel = planProject(h.runtime.store, { requirement: '修复发票税额边界并补类型检查', type: 'bugfix', risk: 'low' }, 'Admin')
@@ -60,4 +71,8 @@ it('shows the runtime merge gate, project check included, and raises nothing on 
   expect(redProject.detail).toContain('tsc')
   const runtimeAfterProject = h.runtime.mergeCheck(ticketId, { raise: false })
   expect(redProject.ok).toBe(runtimeAfterProject.checks.find(check => check.key === 'project')!.ok)
+  // Automatic project staffing creates seats, so it must leave a preflight snapshot like the staff-all-roles route.
+  const snapshots = h.runtime.governance.snapshots().length
+  h.runtime.createProject({ requirement: '新增审计导出功能', type: 'feature' }, 'Admin')
+  expect(h.runtime.governance.snapshots().length).toBe(snapshots + 1)
 })

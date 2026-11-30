@@ -701,10 +701,19 @@ export class Runtime extends Service implements SourceHost {
       copyFileSync(source, target)
       saved.push({ path: target, ...(image.caption ? { caption: image.caption } : {}), bytes })
     }
-    const record = this.governance.saveScreenshots(ticketId, saved, ticket.assignments.at(-1)?.id, note)
+    const record = this.governance.saveScreenshots(ticketId, saved, ticket.assignments.at(-1)?.id, note,
+      this.checkpointBinding(ticketId))
     const requirement = screenshotRequirement(ticket)
     return { saved: saved.length, total: record.images.length, paths: saved.map(item => item.path),
       ...(requirement ? { requirement } : {}) }
+  }
+  /** The exact attempt/head/patch a merge checkpoint authorizes; screenshots and diff must share this binding. */
+  private checkpointBinding(ticketId: string): string {
+    const last = this.store.tickets.get(ticketId)?.assignments.at(-1)
+    const evidence = last ? this.governance.attempt(ticketId, last.id) : undefined
+    const review = this.store.get(KV.chat.review(ticketId))
+    const patchText = evidence?.patch?.trim() ? evidence.patch : review?.patch ?? ''
+    return createHash('sha256').update(`${last?.id ?? ''}|${evidence?.head ?? ''}|${patchText}`).digest('hex').slice(0, 20)
   }
   /** Recompute the real merge gate; this is the single authority used by the panel and the merge action. A read-only
    *  caller (the governance page) passes `raise: false`, so looking at the board never creates a hold or withdraws one. */
@@ -726,8 +735,12 @@ export class Runtime extends Service implements SourceHost {
       .update(`${last?.id ?? ''}|${evidence?.head ?? ''}|${patchText}`).digest('hex').slice(0, 20)
     if (checkpoint && checkpoint.binding !== binding) {
       const reason = 'attempt、head 或 diff 已变，旧合并审批卡作废，必须对新改动重新人审'
-      if (checkpoint.state === 'pending') this.governance.withdrawCheckpoint(checkpoint.id, reason)
-      else this.governance.decideApproval(checkpoint.id, 'denied', 'system', reason)
+      // A page read must not mutate approvals or dispatch rework: it simply stops treating the stale card as valid.
+      // Only the real merge action withdraws the pending card or denies the approved one.
+      if (raise) {
+        if (checkpoint.state === 'pending') this.governance.withdrawCheckpoint(checkpoint.id, reason)
+        else this.governance.decideApproval(checkpoint.id, 'denied', 'system', reason)
+      }
       checkpoint = undefined
     }
     const filesForReview = this.filesForReview(ticketId)
@@ -913,8 +926,9 @@ export class Runtime extends Service implements SourceHost {
     return proposeStaffing(this.ctx, this.store, input)
   }
   createProject(input: ProjectPlanInput, actor: string): Project {
-    // Planning seats and saving the project are one transaction: a save or audit failure must not leave seats behind
-    // for a project that was never created.
+    // A project plan may create seats. Keep a preflight snapshot like the staff-all-roles route, then plan, save and
+    // audit inside one transaction so a failure leaves no half-built team or project behind.
+    this.governance.snapshot(actor, 'plan project (preflight)')
     return this.store.atomic(() => {
     // The panel says an omitted repository falls back to the configured execution repository; make the saved project
     // carry that path so PR/merge and worktree checks see the same repository the executor will use.

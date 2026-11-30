@@ -666,7 +666,8 @@ export class Governance {
    * Append real screenshots a worker submitted for a ticket, deduplicating by path and keeping the newest eight. The
    * files themselves were copied out of the worktree by the caller, so the paths stay readable after a merge or prune.
    */
-  saveScreenshots(ticket: string, images: ScreenshotEvidence['images'], assignmentId?: string, note?: string): ScreenshotEvidence {
+  saveScreenshots(ticket: string, images: ScreenshotEvidence['images'], assignmentId: string | undefined,
+    note: string | undefined, binding: string): ScreenshotEvidence {
     const previous = this.screenshots(ticket)
     // Screenshots belong to the attempt that produced them: after a rework the old attempt's screen proves nothing
     // about the new code, so a different assignment starts a fresh set instead of merging the stale images in.
@@ -684,6 +685,7 @@ export class Governance {
       // Screenshots belong to one attempt. A card raised for an older attempt must not be refreshed with a newer
       // screen while still showing the old diff; mergeCheck withdraws it and raises a fresh card instead.
       if (!assignmentId || approval.attemptId !== assignmentId) continue
+      if (approval.binding !== binding) continue
       this.store.set(KV.governance.approval(approval.id), { ...approval,
         screenshots: merged.map(image => ({ path: image.path, ...(image.caption ? { caption: image.caption } : {}) })).slice(0, 8) })
     }

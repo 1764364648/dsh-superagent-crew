@@ -84,12 +84,21 @@ it('requires a live quorum checkpoint, expires it, and consumes it exactly once'
   expect(changed.id).not.toBe(bound.id)
   expect(changed).toMatchObject({ state: 'pending', binding: 'a2|head2|diff2' })
   expect(governance.approvals().find(item => item.id === bound.id)?.state).not.toBe('pending')
-  // Screenshots belong to one attempt too: a card raised for attempt A must not be refreshed with attempt B's screen.
-  const attemptCard = governance.requestCheckpoint({ ticket: 'c4', subject: 'merge', detail: 'attempt A', attemptId: 'a1' })
-  governance.saveScreenshots('c4', [{ path: 'shots/old.png', caption: 'attempt A', bytes: 100 }], 'a1')
-  expect(governance.approvals().find(item => item.id === attemptCard.id)?.screenshots).toHaveLength(1)
-  governance.saveScreenshots('c4', [{ path: 'shots/new.png', caption: 'attempt B', bytes: 100 }], 'a2')
-  expect(governance.approvals().find(item => item.id === attemptCard.id)?.screenshots).toHaveLength(1)
+  // Screenshots belong to one attempt too: a card raised for attempt A must not be refreshed with attempt B's screen,
+  // nor with a new diff inside the same attempt.
+  const attemptCard = governance.requestCheckpoint({ ticket: 'c4', subject: 'merge', detail: 'attempt A',
+    attemptId: 'a1', binding: 'a1|head1|diff1' })
+  governance.saveScreenshots('c4', [{ path: 'shots/old.png', caption: 'attempt A', bytes: 100 }], 'a1', undefined, 'a1|head1|diff1')
+  expect(governance.approvals().find(item => item.id === attemptCard.id)?.screenshots)
+    .toEqual([{ path: 'shots/old.png', caption: 'attempt A' }])
+  governance.saveScreenshots('c4', [{ path: 'shots/new.png', caption: 'attempt B', bytes: 100 }], 'a2',
+    undefined, 'a2|head2|diff2')
+  expect(governance.approvals().find(item => item.id === attemptCard.id)?.screenshots)
+    .toEqual([{ path: 'shots/old.png', caption: 'attempt A' }])
+  governance.saveScreenshots('c4', [{ path: 'shots/newdiff.png', caption: 'same attempt new diff', bytes: 100 }],
+    'a1', undefined, 'a1|head1|diff2')
+  expect(governance.approvals().find(item => item.id === attemptCard.id)?.screenshots)
+    .toEqual([{ path: 'shots/old.png', caption: 'attempt A' }])
   const revoked = governance.requestCheckpoint({ ticket: 'c3', subject: 'merge', detail: 'revoke merge', minutes: 30 })
   expect(governance.decideApproval(revoked.id, 'approved', 'Admin').state).toBe('approved')
   expect(governance.decideApproval(revoked.id, 'denied', 'Admin', '撤回已用审批').state).toBe('denied')
