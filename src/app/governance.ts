@@ -795,7 +795,9 @@ export class Governance {
         throw new Error(`Approval ${id} already has a signature from ${actor}; a quorum needs distinct approvers`)
     }
     if (state === 'denied') {
-      const denied: Approval = { ...found, state: 'denied', decidedAt: now(), decidedBy: actor, ...note ? { note } : {} }
+      const clean = (note ?? '').replace(/\s+/g, ' ').trim()
+      if (!clean) throw new Error('拒绝必须写明理由；没有理由就不会派返工，审批也不会生效')
+      const denied: Approval = { ...found, state: 'denied', decidedAt: now(), decidedBy: actor, note: clean }
       this.store.set(KV.governance.approval(id), denied)
       this.audit({ kind: 'approval', actor, action: 'denied', ticket: denied.ticket,
         detail: `${denied.category}: denied${note ? ` — ${note.slice(0, 160)}` : ''}` })

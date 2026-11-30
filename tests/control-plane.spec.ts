@@ -62,7 +62,8 @@ it('blocks injection and secrets in input/output, and redacts ordinary PII inste
 
 it('requires a live quorum checkpoint, expires it, and consumes it exactly once', () => {
   const denied = governance.requestCheckpoint({ ticket: 'c0', subject: 'merge', detail: 'deny merge', minutes: 30 })
-  expect(governance.decideApproval(denied.id, 'denied', 'Admin').state).toBe('denied')
+  expect(() => governance.decideApproval(denied.id, 'denied', 'Admin')).toThrow('拒绝必须写明理由')
+  expect(governance.decideApproval(denied.id, 'denied', 'Admin', '截图缺少关键界面').state).toBe('denied')
   expect(governance.approvedCheckpoint('c0', 'merge')).toBeUndefined()
   const approval = governance.requestCheckpoint({ ticket: 'c1', subject: 'merge', detail: 'merge feature',
     evidence: 'head abc123', requiredApprovals: 2, minutes: 30 })
@@ -76,7 +77,7 @@ it('requires a live quorum checkpoint, expires it, and consumes it exactly once'
   expect(governance.approvedCheckpoint('c1', 'merge')).toBeUndefined()
   const revoked = governance.requestCheckpoint({ ticket: 'c3', subject: 'merge', detail: 'revoke merge', minutes: 30 })
   expect(governance.decideApproval(revoked.id, 'approved', 'Admin').state).toBe('approved')
-  expect(governance.decideApproval(revoked.id, 'denied', 'Admin').state).toBe('denied')
+  expect(governance.decideApproval(revoked.id, 'denied', 'Admin', '撤回已用审批').state).toBe('denied')
   expect(governance.approvedCheckpoint('c3', 'merge')).toBeUndefined()
   const expired = governance.requestCheckpoint({ ticket: 'c1', subject: 'publish', detail: 'publish', minutes: 1 })
   store.set(KV.governance.approval(expired.id), { ...expired, expiresAt: '2020-01-01T00:00:00Z' })

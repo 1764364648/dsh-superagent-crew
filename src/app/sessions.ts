@@ -224,7 +224,16 @@ export class Sessions {
     // inside their own worktree, and anything outside asks the user before escalation.
     // The orchestrator is left at the host default (workspace-write scoped to its own
     // state workspace) so control-plane bookkeeping is not widened to the whole disk.
-    if (role === 'worker') ctx.permissionPresets.set(agent.session, 'workspace-write')
+    if (role === 'worker') {
+      ctx.permissionPresets.set(agent.session, 'workspace-write')
+      // An unattended ticket has nobody to answer an escalation prompt: under the interactive 'ask' policy the first
+      // write outside the worktree (a git commit into the shared repository, for one) parks the worker forever with no
+      // output. Workers therefore run the deterministic headless policy, where every ask is rejected and the worker
+      // must adapt; the executor records their working tree on the ticket branch at hand-off.
+      const approval = ctx.get('approval')
+      if (approval) approval.setPolicy(agent, 'never')
+      else ctx.logger.warn('dsh-superagent: no approval service injected; worker %s keeps the interactive policy', agent.id)
+    }
     await ctx.sessionController.rename({ sessionId: id as SessionId, title })
     return agent
   }

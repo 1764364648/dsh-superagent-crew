@@ -15,7 +15,7 @@ export interface ChatRouterToolsHost {
    * Hands one task to the Engine as an explicit Trigger and accepts it at once. It does not go through the Router
    * Session, so dispatch keeps working when that Session is unavailable; the worker still gets its own Session.
    */
-  submit(title: string, request: string, context?: string, name?: string, role?: string): Promise<DispatchedTask>
+  submit(title: string, request: string, context?: string, name?: string, role?: string, testResources?: string[]): Promise<DispatchedTask>
   /** Read-only view of the shared ticket store, for the chat that dispatched the work. */
   status(): Promise<unknown>
   /** Passes a person's answer back to the worker that asked. */
@@ -34,6 +34,8 @@ const TaskSchema = z.object({
   // The roster names the ids; without one the worker is the same default worker as before team roles existed.
   role: z.string().trim().min(1).max(32).optional()
     .describe('Optional team role id from the roster in this conversation\'s prompt, e.g. reviewer. Omit it when no role fits.'),
+  test_resources: z.array(z.string().trim().min(1).max(160)).max(12).optional()
+    .describe('Optional test resources the person offered for this task: an Android phone over USB, an emulator or virtual machine, wireless debugging, a connected browser, a printer, and so on. Copy exactly what they said; the worker is told to test on these and to submit real screenshots. Omit when they offered none and never invent a device.'),
 }).strict()
 
 export function chatRouterTools(host: ChatRouterToolsHost): Tool[] {
@@ -46,10 +48,11 @@ export function chatRouterTools(host: ChatRouterToolsHost): Tool[] {
         const results = []
         for (const task of tasks) {
           try {
-            const dispatched = await host.submit(task.title, task.request, task.context, task.name, task.role)
+            const dispatched = await host.submit(task.title, task.request, task.context, task.name, task.role, task.test_resources)
             // Report what actually happened: a ticket id, or the reason nothing was created.
             results.push(dispatched.ticketId
-              ? { title: task.title, ticket_id: dispatched.ticketId, status: 'created', ...(task.role !== undefined ? { role: task.role } : {}) }
+              ? { title: task.title, ticket_id: dispatched.ticketId, status: 'created', ...(task.role !== undefined ? { role: task.role } : {}),
+                ...(task.test_resources?.length ? { test_resources: task.test_resources } : {}) }
               : { title: task.title, status: dispatched.result, reason: dispatched.result === 'duplicate'
                 ? 'This exact task was already dispatched; look it up with chat_status.' : 'The Engine filtered this Trigger; no ticket was created.' })
           } catch (error) {

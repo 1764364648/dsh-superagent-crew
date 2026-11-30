@@ -1937,11 +1937,21 @@ export function markDefectsFixed(project: Project, actor = 'System', handIn?: st
     // With several defects, only the section that names this id may supply its regression case; a separate argument
     // is a single-defect convenience, never a paragraph to mine for someone else's case.
     const regression = parseRegressionCase(scoped) ?? (owed.length === 1 ? parseRegressionCase(regressionCase) : undefined)
+    // Naming the defect is not a fix. Without a fresh cause and regression case the item stays owed, so the hand-in
+    // path counts it as missed and the rework rounds cannot be bypassed by writing only the defect id.
+    if (!cause || !regression) {
+      defect.status = 'in-progress'
+      defect.rootCause = cause
+      defect.regressionCase = regression
+      defect.fixedBy = undefined
+      defect.fixedAt = undefined
+      continue
+    }
     defect.status = 'fixed'
     defect.fixedBy = actor
     defect.fixedAt = now()
-    if (cause) defect.rootCause = cause
-    if (regression) defect.regressionCase = regression
+    defect.rootCause = cause
+    defect.regressionCase = regression
   }
   project.events.push({ at: now(), actor, action: 'defect-fixed',
     detail: `${(project.defects ?? []).filter(defect => defect.status === 'fixed').length} 张缺陷待验证`
@@ -2005,7 +2015,11 @@ export function deferProjectDefect(store: Store, projectId: string, defectId: st
   const stillOpen = (project.defects ?? []).some(item => item.status !== 'closed' && item.status !== 'deferred')
   if (!stillOpen) {
     for (const item of project.workItems) {
-      if (item.status !== 'blocked' || !IMPLEMENT_ROLES.includes(item.role) || !(item.detail ?? '').includes('轮仍未通过')) continue
+      if (item.status !== 'blocked') continue
+      // Both quality caps and hand-in caps leave an item blocked; QA can also be blocked on the same defects. Once a
+      // person accepts the remaining risk, every item that was only waiting on those defects must stop blocking.
+      const waiting = IMPLEMENT_ROLES.includes(item.role) || /缺陷|验证|质量|返工|门禁|交接/.test(item.detail ?? '')
+      if (!waiting) continue
       item.status = 'done'
       item.detail = `风险接受后放行：${defect.id} 已转 deferred，${item.title} 不再返工`
       project.events.push({ at, actor, action: 'rework-unblocked-after-risk',

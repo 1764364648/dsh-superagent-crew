@@ -124,28 +124,29 @@ it('质量不合格自动返工：缺陷建单、修复待验证、绿证关闭�
   saveProject(store, fixed)
   const afterFix = getProject(store, project.id)!
   const afterFixDefects = afterFix.defects ?? []
-  expect(afterFixDefects.every(defect => defect.status === 'fixed')).toBe(true)
+  // D-1 has both fields; D-2 names its cause but omits the regression case, so it stays owed instead of `fixed`.
+  expect(afterFixDefects[0]?.status).toBe('fixed')
+  expect(afterFixDefects[1]?.status).toBe('in-progress')
   expect(afterFixDefects[0]?.rootCause).toContain('变速换算')
   expect(afterFixDefects[0]?.regressionCase).toContain('repeat.cjs')
-  // 一段话只认它点名的那张缺陷：D-2 没有回归用例，不能拿 D-1 的用例冒充
   expect(afterFixDefects[1]?.rootCause).toContain('上一帧时间戳')
   expect(afterFixDefects[1]?.regressionCase).toBeUndefined()
 
-  // 4) 定义完成：只有回归用例对第一张有效时，第二张（无回归用例）仍不许关单
+  // 4) 只有 D-1 能被绿证关闭；D-2 仍欠回归用例，门禁不能过
   const partial = getProject(store, project.id)!
-  const refusedDefect = (partial.defects ?? [])[1]!
-  expect(refusedDefect.regressionCase).toBeUndefined()
   saveProject(store, partial)
   const firstSettle = settleDefectsAfterQuality(store, project.id, true, 'unit ✓ pnpm test', '质量工程师',
     [{ command: 'node judge2.cjs', ok: true }])
   expect(firstSettle.closed).toEqual(['D-1'])
-  expect(firstSettle.refused.join()).toContain('D-2 缺回归用例')
   const stillOpen = getProject(store, project.id)!
-  expect((stillOpen.defects ?? [])[1]?.status).toBe('verification')
+  expect((stillOpen.defects ?? [])[1]?.status).toBe('in-progress')
   stillOpen.gates.find(gate => gate.id === 'qa')!.status = 'awaiting-review'
   saveProject(store, stillOpen)
   expect(() => decideProjectGate(store, project.id, 'qa', 'approved', '面板点批准', 'Admin'))
-    .toThrow(/缺回归用例/)
+    .toThrow(/D-2|缺陷/)
+  const fixedD2 = markDefectsFixed(getProject(store, project.id)!, '实现工程师',
+    'D-2\n根因：切换倍速时未重算上一帧时间戳\n回归用例：node repeat.cjs 断言反向 1×→3600× 差 ≤1 秒')
+  saveProject(store, fixedD2)
 
   // 5) 补录根因与回归用例后才关闭，并沉淀一条可复查的防复发规则
   recordDefectPrevention(store, project.id, 'D-2', { rootCause: '切换倍速时未重算上一帧时间戳', regressionCase: 'node repeat.cjs 断言反向 1×→3600× 差 ≤1 秒' }, '质量工程师')
@@ -169,7 +170,8 @@ it('质量不合格自动返工：缺陷建单、修复待验证、绿证关闭�
   expect(recurred.regressionCase).toBeUndefined()
   expect(again.preventionRules?.find(rule => rule.defectId === 'D-1')?.recurred).toBe(1)
   const reopenedId = recurred.id
-  saveProject(store, markDefectsFixed(again, '实现工程师'))
+  saveProject(store, markDefectsFixed(again, '实现工程师',
+    'D-1\n根因：变速换算未按当前倍速重算\n回归用例：node repeat.cjs 断言 3600×→1× 首帧 ±1 秒'))
   const reopened = settleDefectsAfterQuality(store, project.id, false, 'integration ✗ 中心距仍 185.31', '质量工程师')
   const reopenedDefects = reopened.project.defects ?? []
   expect(reopened.reopened).toContain(reopenedId)

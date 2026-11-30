@@ -648,11 +648,20 @@ export class Runtime extends Service implements SourceHost {
   private flowDone(ticket: string, node: 'review' | 'quality' | 'release'): boolean {
     return this.governance.flows(ticket).some(event => event.node === node && event.status === 'done')
   }
+  /** The files the approver is shown: the attempt's own diff first, the ticket-level review as fallback. */
+  private filesForReview(ticketId: string) {
+    const last = this.store.tickets.get(ticketId)?.assignments.at(-1)
+    const review = this.store.get(KV.chat.review(ticketId))
+    const evidence = last ? this.governance.attempt(ticketId, last.id) : undefined
+    return evidence?.files?.length ? evidence.files : review?.files ?? []
+  }
   /** The screenshot rule this ticket has not met yet, or undefined when none applies or a screenshot already exists. */
   requiredScreenshot(ticketId: string): string | undefined {
     const ticket = this.store.tickets.get(ticketId)
     if (!ticket) return undefined
-    const requirement = screenshotRequirement(ticket)
+    // The ready report must apply the same file list the merge gate sees, otherwise UI-only work whose diff lives in
+    // the ticket-level review is allowed to report ready without a screenshot and only fails later at merge.
+    const requirement = screenshotRequirement(ticket, this.filesForReview(ticketId))
     if (!requirement) return undefined
     // Screenshots from an earlier assignment say nothing about the current hand-in: after a rework they are stale.
     const record = this.governance.screenshots(ticketId)
@@ -675,7 +684,7 @@ export class Runtime extends Service implements SourceHost {
     mkdirSync(dest, { recursive: true, mode: 0o700 })
     const saved: { path: string; caption?: string; bytes: number }[] = []
     for (const image of images) {
-      if (!isScreenshotPath(image.path)) throw new Error(`"${image.path}" is not an image; submit a PNG, JPEG or WebP screenshot of the screen`)
+      if (!isScreenshotPath(image.path)) throw new Error(`"${image.path}" is not an image; submit a PNG or JPEG screenshot of the screen`)
       const source = resolve(root, image.path)
       const inside = relative(resolve(root), source)
       if (inside.startsWith('..') || isAbsolute(inside)) throw new Error(`"${image.path}" is outside this ticket's workspace; screenshots must come from the work you did here`)
@@ -711,7 +720,7 @@ export class Runtime extends Service implements SourceHost {
     const checkpoint = this.governance.approvedCheckpoint(ticketId, 'merge')
     // The patch a person is asked to sign off on: the attempt's own diff first, the ticket-level review as fallback.
     const patchText = (evidence?.patch?.trim() ? evidence.patch : review?.patch ?? '')
-    const filesForReview = evidence?.files?.length ? evidence.files : review?.files ?? []
+    const filesForReview = this.filesForReview(ticketId)
     // A UI change or a run on a declared device must hand over the real screen; the gate refuses without one. The
     // interface check reads the same file list the approver sees, so a ticket whose only diff is in the ticket-level
     // review is not silently exempt.
@@ -1312,6 +1321,14 @@ export class Runtime extends Service implements SourceHost {
     return project
   }
 
+  /**
+   * A red project quality run invalidates screenshots on the project's tickets, not on the project id. The screenshot
+   * record is keyed by ticket id, so clearing `project.id` used to leave the old image valid for the reworked ticket.
+   */
+  private clearProjectScreenshots(project: Project, reason: string): void {
+    const tickets = new Set(project.workItems.map(item => item.ticketId).filter((id): id is string => !!id))
+    for (const ticketId of tickets) this.governance.clearScreenshots(ticketId, reason)
+  }
   async runProjectQuality(id: string, input: string[] | { commands?: string[]; checks?: { kind?: string; command: string }[] }, actor: string): Promise<Project> {
     const project = getProject(this.store, id)
     if (!project) throw new Error('项目不存在')
@@ -1370,7 +1387,7 @@ export class Runtime extends Service implements SourceHost {
       const requeued = requeueAfterFailedQuality(this.store, id, reason, actor, 3, failures)
       // A red quality run invalidates the screenshots too: the next hand-in has to show the screen from this code,
       // not the attempt that just failed. Clearing the record keeps old approval cards readable by file name.
-      this.governance.clearScreenshots(id, `质量检查失败，返工后旧截图作废：${reason.slice(0, 200)}`)
+      this.clearProjectScreenshots(project, `质量检查失败，返工后旧截图作废：${reason.slice(0, 200)}`)
       this.governance.audit({ kind: 'system', actor, action: 'project-rework',
         detail: `${id}: ${reason.slice(0, 200)}` })
       return requeued

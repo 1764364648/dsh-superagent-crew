@@ -58,7 +58,7 @@ export interface WakerGroup {
 const RolePermissionsSchema = z.object({
   write: z.boolean(), shell: z.boolean(), network: z.boolean(), deploy: z.boolean(), merge: z.boolean(),
   allowPaths: z.array(z.string().trim().min(1).max(160)).max(64).default([]),
-  allowCommands: z.array(z.string().trim().min(1).max(64)).max(48).default([]),
+  allowCommands: z.array(z.string().trim().min(1).max(64)).max(120).default([]),
   allowDomains: z.array(z.string().trim().min(1).max(160)).max(64).default([]),
 }).strict()
 const RoleMemoryScopeSchema = z.object({

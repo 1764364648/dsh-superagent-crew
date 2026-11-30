@@ -12,6 +12,7 @@ import { addProjectDefect, deferProjectDefect, ensureProjectWorkforce, finishPro
 import type { Ticket, Trigger } from '../src/core/index.ts'
 import { projectMergeBlockers, verificationBlockers } from '../src/app/verification.ts'
 import { screenshotImageOk } from '../src/app/evidence.ts'
+import { JPEG_64, pngOf } from './fixtures/image.ts'
 
 let directory: string
 let store: Store
@@ -236,17 +237,21 @@ function pngChunk(type: string, data: Buffer): Buffer {
 
 it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文本改名都不算', () => {
   const onePixelPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
-  expect(screenshotImageOk('shot.png', onePixelPng)).toBeUndefined()
-  expect(screenshotImageOk('shot.png', Buffer.from('%PDF-1.4 text!!!'))).toContain('PNG')
+  const realPng = pngOf()
+  expect(screenshotImageOk('shot.png', onePixelPng)).toContain('太小')
+  expect(screenshotImageOk('shot.png', realPng)).toBeUndefined()
+  expect(screenshotImageOk('shot.png', Buffer.concat([Buffer.from('%PDF-1.4 text!!!'), Buffer.alloc(9000, 7)]))).toContain('PNG')
   // A PNG magic number followed by filler has no IHDR and must not pass.
   expect(screenshotImageOk('shot.png', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(9000, 7)]))).toContain('IHDR')
-  // A header plus an empty IDAT and IEND still has no pixel data; it must not pass as a screenshot.
-  const header = onePixelPng.subarray(0, 33)
+  const header = realPng.subarray(0, 33)
   const emptyIdat = pngChunk('IDAT', Buffer.alloc(0))
   const iend = pngChunk('IEND', Buffer.alloc(0))
+  // A header plus an empty IDAT and IEND still has no pixel data; it must not pass as a screenshot.
   expect(screenshotImageOk('shot.png', Buffer.concat([header, emptyIdat, iend, Buffer.alloc(9000)]))).toContain('IDAT')
-  // A decompressed 1x1 RGBA image whose row starts with an impossible filter (7) is not decodable.
-  const badFilter = pngChunk('IDAT', deflateSync(Buffer.from([7, 0, 0, 0, 0])))
+  // A decompressed 64×64 RGBA image whose first row starts with an impossible filter (7) is not decodable.
+  const badRows = Buffer.alloc(64 * (1 + 64 * 4))
+  badRows[0] = 7
+  const badFilter = pngChunk('IDAT', deflateSync(badRows))
   expect(screenshotImageOk('shot.png', Buffer.concat([header, badFilter, iend, Buffer.alloc(9000)]))).toContain('filter')
   // Color type 3 (palette) without PLTE is not a decodable image, even if its IDAT inflates to the declared length.
   const palette = Buffer.from(header)
@@ -256,20 +261,21 @@ it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文
   // A real PNG with a 70 KB ancillary chunk before IDAT is a normal large screenshot; it must not be called truncated.
   const textData = Buffer.from('k\0' + 'x'.repeat(69_990))
   const text = pngChunk('tEXt', textData)
-  expect(screenshotImageOk('shot.png', Buffer.concat([header, text, onePixelPng.subarray(33)]))).toBeUndefined()
+  expect(screenshotImageOk('shot.png', Buffer.concat([header, text, realPng.subarray(33)]))).toBeUndefined()
   // A real JPEG carries a scan and EOI; a frame header alone is not a screenshot.
-  const realJpeg = Buffer.from('/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64')
+  const realJpeg = Buffer.concat([JPEG_64, Buffer.alloc(9_000 - JPEG_64.length)])
   expect(screenshotImageOk('shot.jpg', realJpeg)).toBeUndefined()
+  const pad = (bytes: Buffer) => Buffer.concat([bytes, Buffer.alloc(Math.max(0, 9_000 - bytes.length))])
   const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01])
-  expect(screenshotImageOk('shot.jpg', fakeJpeg)).toContain('SOS')
-  expect(screenshotImageOk('shot.jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))).toContain('SOF')
+  expect(screenshotImageOk('shot.jpg', pad(fakeJpeg))).toContain('SOS')
+  expect(screenshotImageOk('shot.jpg', pad(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])))).toContain('SOF')
   // SOF+SOS+one filler byte+EOI is not a decodable scan; it must not pass just because the markers line up.
   const fakeScanJpeg = Buffer.concat([fakeJpeg, Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f,
     0x00, 0x00, 0xff, 0xd9]), Buffer.alloc(9000)])
   expect(screenshotImageOk('shot.jpg', fakeScanJpeg)).toContain('JPEG')
   // A corrupted chunk CRC is not a valid screenshot, even if the chunk layout and sizes look plausible.
-  const badCrc = pngChunk('IDAT', onePixelPng.subarray(41, 41 + onePixelPng.readUInt32BE(33)))
+  const badCrc = pngChunk('IDAT', realPng.subarray(41, 41 + realPng.readUInt32BE(33)))
   badCrc[badCrc.length - 1] = (badCrc[badCrc.length - 1]! ^ 0xff)
-  expect(screenshotImageOk('shot.png', Buffer.concat([header, badCrc, iend]))).toContain('CRC')
+  expect(screenshotImageOk('shot.png', pad(Buffer.concat([header, badCrc, iend])))).toContain('CRC')
 })

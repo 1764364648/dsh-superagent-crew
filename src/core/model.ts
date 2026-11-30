@@ -333,6 +333,12 @@ export interface Execution {
   flowNode?: 'intake' | 'dispatch' | 'work' | 'review' | 'quality' | 'release' | 'done'
   /** Process-node skills for this ticket; empty on the human release stage, absent on legacy tickets. */
   flowSkills?: string[]
+  /**
+   * Test resources the requester declared at dispatch: real devices, emulators, wireless debugging, USB-connected
+   * hardware, browsers, or other tools the worker may use. The worker is told to test with exactly these and to submit
+   * real screenshots as evidence, never to assume resources nobody declared.
+   */
+  testResources?: string[]
 }
 
 /** Whether a ticket is open: it has not ended. */

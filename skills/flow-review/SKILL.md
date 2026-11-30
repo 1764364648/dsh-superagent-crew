@@ -1,7 +1,7 @@
 ---
 name: flow-review
 description: 代码审查节点流程技能：对固定提交以来的 diff 做规格符合性和仓库标准两轴审查，使用盲审包，按 P0-P3 分级，输出可阻断结论。用于 DSH Superagent 的 review 节点；只审查，不改代码。
-version: "1.0.0"
+version: "1.1.0"
 license: MIT
 compatibility: Designed for DSH Superagent flow gates; Markdown-only, no scripts, no network access.
 metadata:
@@ -71,6 +71,8 @@ metadata:
 - `P3`：风格、微调、可选优化。不阻断。
 
 每条发现包含：文件与行、问题、证据、影响、建议修法、级别。没有证据的“感觉不好”不写。
+
+界面或设备相关的改动，审查时必须看到执行者交的真实截图：声明了设备就要那台设备上的运行画面，电脑端/网页要渲染后的界面；文件清单、行数、diff 都不算。安卓且没声明设备时不要求界面截图，若对方硬塞一张来历不明的图，按 `P1` 处理。拿不到截图就 `BLOCKED`，写清缺哪种证据。
 
 ## 5. 结论
 

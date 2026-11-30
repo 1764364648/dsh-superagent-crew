@@ -1,7 +1,7 @@
 ---
 name: role-assurance-evidence
 description: Issue a pass, block or approve verdict backed by reproducible evidence. Use when QA, review, UI operation, release, DevOps, security or privacy must judge acceptance criteria, edge cases, threat boundaries or deployment gates. Do not use to design the feature being reviewed.
-version: "1.2.0"
+version: "1.4.0"
 license: MIT
 compatibility: Designed for DSH Superagent role workers; Markdown-only, no scripts, no network access.
 metadata:
@@ -45,6 +45,8 @@ For a browser or device walkthrough, record:
 Each scenario creates its own account, data and cleanup; tests must not depend on another test's order or a shared mutable account. For a flaky scenario, repeat it enough times to state a rate, and keep the trace or video from the failing run. A single green run of a known-flaky test is not evidence.
 
 A screenshot without the step and viewport is not reproducible. To reproduce a visual defect, record the build, viewport and the exact step sequence; a report that says "misaligned" without those cannot reproduce the failure. A "login works" claim without the denial and expired-session cases is incomplete.
+
+A screenshot must be a real capture of the run, not a file list, a line count or a diff. When the requester declared test resources (a phone, emulator, wireless debugging, USB, browser), demand the screen of the run on that resource; if it was unreachable, that is a block against the environment, not licence to substitute another device. Desktop and web work can be rendered by the agent itself, so the rendered screen stays required. An Android app with no device declared cannot be rendered by anyone: do not demand an interface screenshot there, and reject any image offered as one unless the reporter can name the device it ran on.
 
 ## 4. Permission and threat boundary
 
@@ -103,6 +105,13 @@ For personal data, identify the legal basis, the minimum necessary fields, the r
 ## 9. Re-verify loop
 
 After a fix, rerun the exact check that failed and attach the before/after output. A different test that now passes does not close the finding. If the original check cannot be rerun, mark the verdict `block` and name the missing environment or evidence.
+
+Defects are closed by re-verification, not by a green run. A tracked defect (`D-1`, `D-2`…) may be closed only when both are on record:
+
+- the fixer's `根因：` line — why it happened, not what changed;
+- the fixer's `回归用例：` line — a check that is red on the old code and green on the new one, with the command and what it asserts.
+
+If either is missing, keep the defect in `verification` and say which one is missing; never supply a cause or a regression case on the fixer's behalf. Report per defect (`D-1 closed — evidence …` / `D-1 not closed — missing regression case`), never as one blanket "tests passed".
 
 ## 10. Output contract
 

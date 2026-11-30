@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { rolePolicyReason } from '../src/app/role-policy.ts'
+import { ROLE_LIBRARY } from '../src/app/projects.ts'
 
 const profile = (permissions: Record<string, unknown>) => ({ roleProfile: { permissions } })
 
@@ -49,5 +50,15 @@ describe('role policy', () => {
   it('leaves legacy profiles without policy fields unchanged', () => {
     expect(rolePolicyReason(profile({}), 'write', { path: 'anything' })).toBeUndefined()
     expect(rolePolicyReason(profile({}), 'bash', { command: 'rm -rf /' })).toBeUndefined()
+  })
+
+  it('lets a Windows worker use read-only PowerShell cmdlets and pipelines', () => {
+    // Windows tickets run pwsh: the Unix aliases are not what the executor launches, and every pipeline segment is
+    // checked separately, so a real worker could not even list a directory before these were whitelisted.
+    const w = { roleProfile: { permissions: ROLE_LIBRARY.debugger.profile.permissions } }
+    expect(rolePolicyReason(w, 'pwsh', { command: 'Get-ChildItem -Force | Select-Object Name' })).toBeUndefined()
+    expect(rolePolicyReason(w, 'pwsh', { command: 'Get-Content invoice.mjs | Select-String taxOf' })).toBeUndefined()
+    expect(rolePolicyReason(w, 'pwsh', { command: 'node check.mjs' })).toBeUndefined()
+    expect(rolePolicyReason(w, 'pwsh', { command: 'Remove-Item -Recurse -Force .' })).toContain('whitelist')
   })
 })

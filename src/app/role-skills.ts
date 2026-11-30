@@ -90,6 +90,12 @@ const SKILL_SOURCES: Record<string, { source: string; license: string }> = {
   'loglens-product': { source: 'dsh-superagent/self', license: 'MIT' },
   'loglens-release': { source: 'dsh-superagent/self', license: 'MIT' },
   'loglens-delivery-lead': { source: 'dsh-superagent/self', license: 'MIT' },
+  'defect-loop-standard': { source: 'dsh-superagent/self (industry standards digest)', license: 'MIT' },
+  'module-regression': { source: 'affaan-m/everything-claude-code (ECC), adapted', license: 'MIT' },
+  'verification-loop': { source: 'affaan-m/everything-claude-code (ECC), adapted', license: 'MIT' },
+  'orch-fix-defect': { source: 'affaan-m/everything-claude-code (ECC), adapted', license: 'MIT' },
+  'requesting-code-review': { source: 'obra/superpowers, adapted', license: 'MIT' },
+  'receiving-code-review': { source: 'obra/superpowers, adapted', license: 'MIT' },
 }
 const META = (name: string): { source: string; license: string } => SKILL_SOURCES[name] ?? { source: 'local/unverified', license: 'unknown' }
 /** Patterns that make a pack need human review even when it has no scripts. */

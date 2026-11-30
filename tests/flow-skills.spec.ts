@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { FLOW_SKILL_NAMES, FLOW_SKILLS, FLOW_SPECIALIST_SKILLS, flowSkillFor, flowSkillGate, flowSkillGateForSkills, flowSkillHealth, flowSkillsFor, flowStageFor } from '../src/app/flow-skills.ts'
+import { DEFECT_LOOP_SKILL_NAMES, FLOW_SKILL_NAMES, FLOW_SKILLS, FLOW_SPECIALIST_SKILLS, ROLE_EVIDENCE_SKILL_NAMES, flowSkillFor, flowSkillGate, flowSkillGateForSkills, flowSkillHealth, flowSkillsFor, flowStageFor } from '../src/app/flow-skills.ts'
 import { skillManifest } from '../src/app/role-skills.ts'
 
 let home: string
@@ -31,12 +31,27 @@ it('maps six primary process nodes plus two specialists and leaves release to a 
 })
 
 it('certifies every flow package and exposes a per-node state', () => {
-  for (const name of FLOW_SKILL_NAMES) writeSkill(name, `---\nname: ${name}\ndescription: ${name} test pack.\n---\nDo the flow work.\n`)
+  for (const name of [...FLOW_SKILL_NAMES, ...ROLE_EVIDENCE_SKILL_NAMES, ...DEFECT_LOOP_SKILL_NAMES]) writeSkill(name, `---\nname: ${name}\ndescription: ${name} test pack.\n---\nDo the flow work.\n`)
   const health = flowSkillHealth(home)
   expect(health.ready).toBe(true)
   expect(health.byNode.intake).toBe('clean')
   expect(health.byNode.release).toBe('human')
   expect(health.specs).toHaveLength(8)
+})
+
+it('certifies role evidence and defect-loop packages together with the flow packages', () => {
+  for (const name of FLOW_SKILL_NAMES) writeSkill(name, `---\nname: ${name}\ndescription: ${name} test pack.\n---\nDo the flow work.\n`)
+  const health = flowSkillHealth(home)
+  expect(health.roleSkills.missing).toEqual(expect.arrayContaining([...ROLE_EVIDENCE_SKILL_NAMES, ...DEFECT_LOOP_SKILL_NAMES]))
+  expect(health.missing).toContain('role-engineering-evidence')
+  expect(health.missing).toContain('orch-fix-defect')
+  expect(health.ready).toBe(false)
+  for (const name of [...ROLE_EVIDENCE_SKILL_NAMES, ...DEFECT_LOOP_SKILL_NAMES]) writeSkill(name, `---\nname: ${name}\ndescription: ${name} evidence pack.\n---\nState the evidence.\n`)
+  const fixed = flowSkillHealth(home)
+  expect(fixed.roleSkills.ready).toBe(true)
+  expect(fixed.missing).not.toContain('role-engineering-evidence')
+  expect(fixed.missing).not.toContain('orch-fix-defect')
+  expect(fixed.ready).toBe(true)
 })
 
 it('labels every flow package with explicit provenance, never local/unverified', () => {

@@ -4,7 +4,7 @@
  */
 import type { ChatLink } from './app/chat-links.ts'
 import type { ChatReviewRecord } from './app/chat-review.ts'
-import type { AgentRecord, Approval, AttemptEvidence, AuditEvent, ConfigSnapshot, EvalCase, FlowEvent, KillSwitch, KnowledgeEntry, MergeRecord, PolicyConfig, TokenUsage, TraceRecord } from './app/governance.ts'
+import type { AgentRecord, Approval, AttemptEvidence, AuditEvent, ConfigSnapshot, EvalCase, FlowEvent, KillSwitch, KnowledgeEntry, MergeRecord, PolicyConfig, ScreenshotEvidence, TokenUsage, TraceRecord } from './app/governance.ts'
 import type { MemoryRecord } from './app/memory.ts'
 import type { Project } from './app/projects.ts'
 import type { PromptVersion } from './app/prompts.ts'
@@ -58,6 +58,7 @@ export const KV = {
     flow: family<FlowEvent, [ticket: string, seq: number]>('gov-flow:'), flowSequence: family<number, [ticket: string]>('gov-flow-seq:'),
     eval: family<EvalCase, [id: string]>('gov-eval:'), auditHead: record<{ seq: number; hash: string }>('gov-audit-head'),
     merge: family<MergeRecord, [ticket: string]>('gov-merge:'),
+    screenshots: family<ScreenshotEvidence, [ticket: string]>('gov-screenshots:'),
     agent: family<AgentRecord, [id: string]>('gov-agent:'),
     policy: record<PolicyConfig>('gov-policy'),
     trace: family<TraceRecord, [ticket: string]>('gov-trace:'),

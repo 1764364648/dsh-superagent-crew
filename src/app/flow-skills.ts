@@ -122,6 +122,12 @@ export const FLOW_SKILL_NAMES = [
   ...(Object.values(FLOW_SPECIALIST_SKILLS).flatMap(items => items ?? []) as FlowSkillSpec[]).map(item => item.skill),
 ]
 
+/** Role evidence packages every role gate can demand. Certify them together with the flow packages so a missing one is visible. */
+export const ROLE_EVIDENCE_SKILL_NAMES = ['role-engineering-evidence', 'role-assurance-evidence', 'role-planning-evidence']
+
+/** Upstream defect-loop packages bound to the seats that run the rework cycle. Missing one blocks the gate the same way a missing flow package does. */
+export const DEFECT_LOOP_SKILL_NAMES = ['defect-loop-standard', 'module-regression', 'verification-loop', 'orch-fix-defect', 'requesting-code-review', 'receiving-code-review']
+
 /** A hard gate for a model-driven stage: every named skill must have loaded successfully, not merely be mentioned. */
 export function flowSkillGateForSkills(skills: string[], loaded: ReadonlySet<string>, tool?: string): string | undefined {
   const missing = skills.filter(name => !loaded.has(name))
@@ -135,6 +141,7 @@ export function flowSkillGate(node: FlowSkillNode, loaded: ReadonlySet<string>):
 export interface FlowSkillHealth extends RoleSkillHealth {
   byNode: Record<FlowEvent['node'], FlowSkillState>
   specs: FlowSkillSpec[]
+  roleSkills: RoleSkillHealth
 }
 
 const stateOf = (manifest: SkillManifest | undefined): FlowSkillState => {
@@ -149,7 +156,8 @@ const worstState = (states: FlowSkillState[]): FlowSkillState =>
 /** Certify every process-node package. A missing package is visible and can block a stage, never silently ignored. */
 export function flowSkillHealth(home?: string): FlowSkillHealth {
   const health = roleSkillHealth(FLOW_SKILL_NAMES, home)
-  const manifests = new Map(health.manifests.map(manifest => [manifest.name, manifest]))
+  const roles = roleSkillHealth([...ROLE_EVIDENCE_SKILL_NAMES, ...DEFECT_LOOP_SKILL_NAMES], home)
+  const manifests = new Map([...health.manifests, ...roles.manifests].map(manifest => [manifest.name, manifest]))
   const byNode = Object.fromEntries((['intake', 'dispatch', 'work', 'review', 'quality', 'release', 'done'] as const).map(node => {
     if (node === 'release') return [node, 'human']
     return [node, worstState(flowSkillsFor(node).map(spec => stateOf(manifests.get(spec.skill))))]
@@ -158,5 +166,7 @@ export function flowSkillHealth(home?: string): FlowSkillHealth {
     ...(Object.values(FLOW_SKILLS) as FlowSkillSpec[]),
     ...(Object.values(FLOW_SPECIALIST_SKILLS).flatMap(items => items ?? []) as FlowSkillSpec[]),
   ]
-  return { ...health, byNode, specs }
+  return { ready: health.ready && roles.ready, missing: [...health.missing, ...roles.missing],
+    blocked: [...health.blocked, ...roles.blocked], review: [...health.review, ...roles.review],
+    manifests: [...manifests.values()], byNode, specs, roleSkills: roles }
 }

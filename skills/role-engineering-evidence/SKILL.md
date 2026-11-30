@@ -1,7 +1,7 @@
 ---
 name: role-engineering-evidence
 description: Prove a code change under retries, permissions, offline states, slow queries, mobile lifecycle, performance load or data reconciliation. Use when an engineering role must produce reproducible failure and pass evidence instead of only describing the change. Do not use for product trade-offs or release sign-off.
-version: "1.2.0"
+version: "1.3.0"
 license: MIT
 compatibility: Designed for DSH Superagent role workers; Markdown-only, no scripts, no network access.
 metadata:
@@ -130,11 +130,23 @@ Every fix needs a regression test that failed before and passes after. Keep the 
 - [ ] the original failing loop is re-run after the fix and now passes;
 - [ ] a batch or long job is tested at target scale with a canary and an abort threshold;
 - [ ] the long job has a lock, checkpoint, timeout, heartbeat and explicit failure signal;
-- [ ] contract test and regression test both fail before the fix.
+- [ ] contract test and regression test both fail before the fix;
+- [ ] the hand-in carries a `根因：` line and a `回归用例：` line, or states which one is missing and why.
 
 ## 10. Output contract
 
 Return: **Loop** (one command and its red output), **Hypotheses** (ranked, falsifiable), **Probes** (one variable each), **Fix**, **Regression evidence** (seam, failing output, passing output), **Before/after** (same conditions), **Residual risk**. Attach exact commands and outputs; do not replace them with a narrative.
+
+Two lines are machine-read and must appear verbatim, each on its own line, when the ticket is a rework:
+
+```
+根因：<the confirmed cause, one sentence>
+回归用例：<the command that now fails on the old code and passes on the new one, plus what it asserts>
+```
+
+A defect cannot be closed without both lines. A green QA run alone does not close it: the orchestrator keeps the
+defect in `verification` and the QA/release gate keeps refusing until the cause and the regression case are on
+record. If the fixer cannot state a cause, say `根因：未确认` and name the missing evidence instead of inventing one.
 
 ## Attribution
 

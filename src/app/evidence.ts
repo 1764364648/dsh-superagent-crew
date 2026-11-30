@@ -13,7 +13,7 @@ const UI_FILE = /\.(?:tsx|jsx|vue|svelte|css|scss|sass|less|html?|astro)$/i
 const ANDROID_PATH = /(?:^|[\\/])android[\\/]|AndroidManifest\.xml$|(?:^|[\\/])app[\\/]+src[\\/]+main[\\/]|\.(?:kt|kts|gradle)$/i
 const ANDROID_WORD = /android|安卓|apk|kotlin|jetpack|\badb\b|android studio|模拟器/i
 /** Formats accepted as screenshot evidence; a document or log is not a screenshot. */
-const IMAGE_FILE = /\.(?:png|jpg|jpeg|webp)$/i
+const IMAGE_FILE = /\.(?:png|jpg|jpeg)$/i
 
 /** Whether `path` is an image a person can look at, not a text file or a diff. */
 export const isScreenshotPath = (path: string): boolean => IMAGE_FILE.test(path.trim())
@@ -23,12 +23,13 @@ export const MAX_SCREENSHOT_BYTES = 20_000_000
 
 /**
  * Whether the bytes are a decodable image of the declared type and size. A signature alone is not enough: a text file
- * with a PNG magic number plus filler used to pass. This reads the PNG IHDR, the WebP canvas/frame dimensions, or the
- * JPEG SOF marker, so a truncated or renamed blob is refused. Returns why it is not usable, or undefined when it is.
+ * with a PNG magic number plus filler used to pass. This reads the PNG IHDR, decodes its filtered pixels and checks
+ * that the content varies, or decodes the JPEG scan, so a truncated, solid or renamed blob is refused. Returns why it is not usable, or undefined when it is.
  */
 export function screenshotImageOk(path: string, file: Buffer): string | undefined {
   const ext = path.trim().toLowerCase().split('.').at(-1)
   if (file.length < 16) return '文件太小，不是一张完整图片'
+  if (file.length < 8_000) return '截图太小，不是一张真实截图'
   if (file.length > MAX_SCREENSHOT_BYTES) return `截图 ${file.length} 字节，超过 ${MAX_SCREENSHOT_BYTES} 字节上限`
   if (ext === 'png') {
     const signature = file[0] === 0x89 && file[1] === 0x50 && file[2] === 0x4e && file[3] === 0x47
@@ -47,12 +48,14 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
     const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 3 ? 1 : colorType === 4 ? 2 : colorType === 6 ? 4 : 0
     if (!channels) return `PNG 颜色类型非法：${colorType}`
     if (!width || !height || width > 20_000 || height > 20_000) return `PNG 尺寸非法：${width}×${height}`
+    if (width < 64 || height < 64) return `PNG 尺寸 ${width}×${height} 太小，不像一张界面截图`
+    if (interlace !== 0) return 'PNG 是隔行扫描图，请另存为非隔行截图再提交'
     // A real PNG carries chunk-length/type/CRC records and compressed pixel data. Requiring a non-empty, inflatable
     // IDAT stream rejects a signature+header followed by filler or a zero-length IDAT that used to pass as a screenshot.
     let offset = 8
     const idat: Buffer[] = []
     let sawIend = false
-    let sawPlte = false
+    let plteEntries = 0
     while (offset + 12 <= file.length) {
       const length = file.readUInt32BE(offset)
       const type = file.toString('ascii', offset + 4, offset + 8)
@@ -61,67 +64,65 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
       const storedCrc = file.readUInt32BE(offset + 8 + length)
       const actualCrc = crc32(file.subarray(offset + 4, offset + 8 + length)) >>> 0
       if (storedCrc !== actualCrc) return `PNG 的 ${type || '未知'} 块 CRC 校验失败`
-      if (type === 'PLTE') sawPlte = true
+      if (type === 'PLTE' && length > 0 && length % 3 === 0) plteEntries = length / 3
       if (type === 'IDAT' && length > 0) idat.push(file.subarray(offset + 8, offset + 8 + length))
       if (type === 'IEND') { sawIend = true; break }
       offset += 12 + length
     }
     if (!sawIend) return 'PNG 缺少 IEND，不是完整图片'
     if (!idat.length) return 'PNG 没有 IDAT 图像数据'
-    if (colorType === 3 && !sawPlte) return 'PNG 调色板图缺少 PLTE，不是一张可读截图'
+    if (colorType === 3 && !plteEntries) return 'PNG 调色板图缺少有效的 PLTE，不是一张可读截图'
     let raw: Buffer
     const bitsPerPixel = channels * bitDepth
-    const rowBytes = (pixels: number) => Math.ceil(pixels * bitsPerPixel / 8)
-    const rowStarts: number[] = []
-    let expected = 0
-    if (interlace === 0) {
-      for (let y = 0; y < height; y += 1) { rowStarts.push(expected); expected += 1 + rowBytes(width) }
-    } else {
-      // Adam7: seven passes, each with its own filtered rows. A pass with no pixels contributes nothing.
-      const passes = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] as const
-      for (const [x, y, dx, dy] of passes) {
-        const passWidth = Math.ceil((width - x) / dx)
-        const passHeight = Math.ceil((height - y) / dy)
-        if (passWidth <= 0 || passHeight <= 0) continue
-        for (let row = 0; row < passHeight; row += 1) { rowStarts.push(expected); expected += 1 + rowBytes(passWidth) }
-      }
-    }
+    const strideBytes = Math.ceil(width * bitsPerPixel / 8)
+    const expected = height * (1 + strideBytes)
     if (expected > 64 * 1024 * 1024) return `PNG 解压后过大（${expected} 字节），不是一张截图`
     try { raw = inflateSync(Buffer.concat(idat), { maxOutputLength: Math.max(1, expected) }) }
     catch { return 'PNG 图像数据无法解压或长度超出声明尺寸，不是一张可读截图' }
     if (raw.length !== expected) return `PNG 图像数据长度不对（${raw.length} != ${expected}），不是一张完整截图`
     // Every PNG row starts with a filter type 0-4. A row starting with 5-255 is not decodable; an image whose only
     // decompressed content is an impossible filter used to pass a length-only check.
-    for (const start of rowStarts) {
-      if (raw[start]! > 4) return `PNG 第 ${rowStarts.indexOf(start) + 1} 行 filter 非法：${raw[start]}`
+    for (let y = 0; y < height; y += 1) {
+      const filter = raw[y * (1 + strideBytes)]!
+      if (filter > 4) return `PNG 第 ${y + 1} 行 filter 非法：${filter}`
     }
+    // Decode every row's filter, then require the picture to actually vary. A solid or 1×1 image padded to 8 KB is not
+    // a screenshot of an interface; a real capture always has more than a handful of byte values.
+    const bpp = Math.max(1, Math.ceil(bitsPerPixel / 8))
+    const pixels = Buffer.alloc(strideBytes * height)
+    let previous = Buffer.alloc(strideBytes)
+    for (let y = 0; y < height; y += 1) {
+      const filter = raw[y * (1 + strideBytes)]!
+      const src = raw.subarray(y * (1 + strideBytes) + 1, (y + 1) * (1 + strideBytes))
+      const row = Buffer.alloc(strideBytes)
+      for (let i = 0; i < strideBytes; i += 1) {
+        const left = i >= bpp ? row[i - bpp]! : 0
+        const up = previous[i]!
+        const upLeft = i >= bpp ? previous[i - bpp]! : 0
+        const value = src[i]!
+        row[i] = filter === 0 ? value
+          : filter === 1 ? (value + left) & 0xff
+          : filter === 2 ? (value + up) & 0xff
+          : filter === 3 ? (value + Math.floor((left + up) / 2)) & 0xff
+          : (() => {
+            const p = left + up - upLeft
+            const pa = Math.abs(p - left)
+            const pb = Math.abs(p - up)
+            const pc = Math.abs(p - upLeft)
+            const predictor = pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft
+            return (value + predictor) & 0xff
+          })()
+      }
+      row.copy(pixels, y * strideBytes)
+      previous = row
+    }
+    if (colorType === 3 && bitDepth === 8) {
+      for (const index of pixels) if (index >= plteEntries) return `PNG 调色板索引 ${index} 超出 PLTE 条目`
+    }
+    const distinct = new Set<number>()
+    for (let i = 0; i < pixels.length; i += Math.max(1, Math.floor(pixels.length / 4096))) distinct.add(pixels[i]!)
+    if (distinct.size < 8) return `PNG 内容过于单一（只有 ${distinct.size} 种字节值），不像一张界面截图`
     return undefined
-  }
-  if (ext === 'webp') {
-    if (file.toString('ascii', 0, 4) !== 'RIFF' || file.toString('ascii', 8, 12) !== 'WEBP') return 'WebP 文件头不对'
-    if (file.length < 20 || file.readUInt32LE(4) + 8 > file.length) return 'WebP RIFF 长度不对，文件被截断'
-    const chunk = file.toString('ascii', 12, 16)
-    const chunkSize = file.readUInt32LE(16)
-    if (chunk === 'VP8X' && chunkSize >= 10 && file.length >= 30) {
-      const width = file.readUIntLE(24, 3) + 1
-      const height = file.readUIntLE(27, 3) + 1
-      if (!width || !height) return 'WebP 尺寸非法'
-      return undefined
-    }
-    if (chunk === 'VP8L' && chunkSize >= 5 && file.length >= 25 && file[20] === 0x2f) {
-      const bits = file.readUInt32LE(21)
-      const width = (bits & 0x3fff) + 1
-      const height = ((bits >> 14) & 0x3fff) + 1
-      if (!width || !height) return 'WebP 尺寸非法'
-      return undefined
-    }
-    if (chunk === 'VP8 ' && chunkSize >= 10 && file.length >= 30 && file[23] === 0x9d && file[24] === 0x01 && file[25] === 0x2a) {
-      const width = file.readUInt16LE(26) & 0x3fff
-      const height = file.readUInt16LE(28) & 0x3fff
-      if (!width || !height) return 'WebP 尺寸非法'
-      return undefined
-    }
-    return 'WebP 缺少可解码的帧尺寸'
   }
   if (file[0] !== 0xff || file[1] !== 0xd8 || file[2] !== 0xff) return 'JPEG 文件头不对'
   // Walk the JPEG segments until SOS. A frame header alone is not a readable screenshot: the scan must actually carry
@@ -144,6 +145,7 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
       const height = file.readUInt16BE(offset + 5)
       const width = file.readUInt16BE(offset + 7)
       if (!width || !height) return 'JPEG 尺寸非法'
+      if (width < 64 || height < 64) return `JPEG 尺寸 ${width}×${height} 太小，不像一张界面截图`
       jpegWidth = width
       jpegHeight = height
       sawSof = true

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { androidWork, screenshotRequirement } from '../src/app/evidence.ts'
 import { KV } from '../src/kv.ts'
+import { pngOf } from './fixtures/image.ts'
 import { feishu, startRuntime, type Host } from './fixtures/host.ts'
 
 let h: Host | undefined
@@ -23,15 +24,16 @@ async function dispatched(host: Host, resources: string[] = RESOURCES) {
   return { ticket, sessionId: `worker-${ticket.id}` }
 }
 
-/** A real one-pixel PNG with a readable IHDR, padded to the requested size so it clears the 8 KB floor. */
-const REAL_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+/** A real 64×64 PNG with varied pixels; it clears the 8 KB floor on its own. */
+const REAL_PNG = pngOf()
 
 /** Write a file the size of a real screenshot into the ticket worktree. */
 function screenshot(host: Host, ticketId: string, name: string, bytes = 9_000): string {
   const directory = join(host.runtime.store.tickets.get(ticketId)!.execution!.directory!, 'shots')
   mkdirSync(directory, { recursive: true })
   const path = join(directory, name)
-  writeFileSync(path, Buffer.concat([REAL_PNG, Buffer.alloc(Math.max(0, bytes - REAL_PNG.length), 0)]))
+  const body = bytes === 9_000 ? REAL_PNG : REAL_PNG.subarray(0, Math.max(0, bytes))
+  writeFileSync(path, body)
   return `shots/${name}`
 }
 
@@ -99,7 +101,7 @@ it('serves the stored screenshot over the read-only evidence route, and 404s for
   const served = await h.evidence(`/orchestrator/evidence/${ticket.id}/0`)
   expect(served.status).toBe(200)
   expect(served.headers['content-type']).toBe('image/png')
-  expect(served.body.length).toBe(9_000)
+  expect(served.body.length).toBe(REAL_PNG.length)
   expect((await h.evidence(`/orchestrator/evidence/${ticket.id}/7`)).status).toBe(404)
   expect((await h.evidence('/orchestrator/evidence/unknown-ticket/0')).status).toBe(404)
   // A pre-UUID approval card still points at `1-settings.png`; after a rework replaces the current record, the file

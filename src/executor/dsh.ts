@@ -118,9 +118,16 @@ export function ticketExecution(ticket: Ticket, outcome: Extract<AssessmentOutco
   const assignment = ticket.mandate.strength === 'inferred' && ruleIds
     ? `Proactively accepted under ${ruleIds.join(', ')}. Scope: ${outcome.scope}.${precedence}${note}`
     : note.trim()
+  const testResources = (outcome.testResources ?? []).map(item => item.trim()).filter(Boolean).slice(0, 12)
+  // Declared resources are the only ones the worker may test on; saying one is unreachable beats quietly using another.
+  const testText = testResources.length ? `${assignment ? '\n' : ''}Test resources declared by the requester: ${testResources.join('; ')}. `
+    + 'Test on exactly these; if one is unreachable, say so and ask instead of substituting another device. Before you report results, '
+    + 'submit real screenshots with orchestrator_evidence (screenshot plus a caption naming what is shown): a UI change needs the rendered '
+    + 'screen, a device run needs the screen of that run. A file list, a line count or a diff is not a screenshot.' : ''
   return { name, directory: settings.executor.workspace === 'shared'
     ? executionRoot(settings, stateDir)
-    : join(executionRoot(settings, stateDir), name), assignment }
+    : join(executionRoot(settings, stateDir), name), assignment: `${assignment}${testText}`,
+  ...(testResources.length ? { testResources } : {}) }
 }
 /** Character limits for inline assignment and trigger text in worker messages; longer text is read via its resource. */
 const ASSIGNMENT_CHARS = 1500, TRIGGER_CHARS = 600
@@ -751,6 +758,32 @@ export class DshExecutor implements Executor {
    * person, are left to the person until the Assignment ends. They hold no slot and run past any limit; their ends are
    * collected, so none wakes the worker outside a slot, and the worker reads of each at its next turn.
    */
+  /**
+   * Records a handed-off worker's working tree on its ticket branch. The worker's sandbox allows writes only inside its
+   * own worktree, so its own `git commit` into the shared repository's git directory is refused; without a commit the
+   * review and merge gates would see an empty branch and lose the change the worker made. The platform, which runs
+   * outside that sandbox, commits the working tree for the worker instead.
+   */
+  private async recordWorktree(ticket: Ticket): Promise<void> {
+    const directory = ticket.execution?.directory ?? ''
+    const settings = this.host.store.settings()
+    if (!directory || !settings.executor.repository.trim() || settings.executor.workspace !== 'isolated') return
+    const signal = AbortSignal.any([this.host.lifetime, AbortSignal.timeout(PREPARE_TIMEOUT_MS)])
+    const run = async (args: string[]): Promise<string> =>
+      runAsWorker(this.host.context.subprocess, ['git', '-C', directory, ...args], directory, signal)
+    try {
+      const dirty = (await run(['status', '--porcelain'])).trim()
+      if (!dirty) return
+      const files = dirty.split('\n').length
+      await run(['add', '-A'])
+      await run(['-c', 'user.name=dsh-superagent', '-c', 'user.email=superagent@localhost', 'commit', '-m',
+        `worker: ${ticket.title}`, '-m', `Platform commit on behalf of the ticket worker (${files} file(s)); `
+        + 'the worker sandbox cannot write the shared repository index itself.'])
+      this.host.context.logger.info('dsh-superagent recorded %s change(s) of ticket %s on its branch', files, ticket.id)
+    } catch (error) {
+      this.host.context.logger.warn('dsh-superagent could not record ticket %s worktree: %s', ticket.id, String(error))
+    }
+  }
   private handOff(ticketId: string, agent: Agent): void {
     this.track(ticketId, stopSubagents(this.host.context, agent, true))
     const left = this.left.get(ticketId) ?? { jobs: new Set<string>(), collect: new AbortController() }
@@ -788,6 +821,9 @@ export class DshExecutor implements Executor {
     const report = runningAssignment(before)?.report, person = this.personal.get(ticket.id)
     // The worker read what reached it before a turn that ended: one it handed off with, or one whose background work ended.
     if (handedOff(before) && !(report && person && person > report.at)) {
+      // The worker's own commit cannot land in the shared repository from its sandbox, so its branch carries the change only
+      // because the platform records the working tree here, before the ticket settles and review or merge reads the branch.
+      await this.recordWorktree(before)
       this.host.engine.turnEnded(ticket.id, idle.id)
       this.handOff(ticket.id, agent)
       return
