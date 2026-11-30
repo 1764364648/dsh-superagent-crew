@@ -56,6 +56,11 @@ it('shows the runtime merge gate, project check included, and raises nothing on 
   expect(readOnly.allowed).toBe(false)
   expect(h.runtime.governance.approvals().find(item => item.id === checkpoint.id)?.state).toBe('approved')
   expect(h.runtime.governance.approvals().filter(item => item.ticket === ticketId)).toHaveLength(1)
+  // The panel's "re-check gate" endpoint is also read-only: it must not deny an approved card or dispatch rework.
+  const apiCheck = await h.api('POST', `governance/merge/${ticketId}/check`)
+  expect(apiCheck.status).toBe(200)
+  expect(h.runtime.governance.approvals().find(item => item.id === checkpoint.id)?.state).toBe('approved')
+  expect(h.runtime.governance.approvals().filter(item => item.ticket === ticketId)).toHaveLength(1)
 
   // An enforced project with a red typecheck must turn the same project check red on the page, not just be a boolean.
   const projectModel = planProject(h.runtime.store, { requirement: '修复发票税额边界并补类型检查', type: 'bugfix', risk: 'low' }, 'Admin')
@@ -99,3 +104,5 @@ it('a failed project save leaves the preflight snapshot but no half-built seats 
   // The preflight snapshot is a restore point and stays even when the transaction rolls back.
   expect(h.runtime.governance.snapshots().length).toBe(beforeSnapshots + 1)
 })
+
+

@@ -170,6 +170,8 @@ export interface AttemptEvidence {
   endedAt?: string
   base?: string
   head?: string
+  /** Tree hash of the captured worktree; stable across repeated captures of the same content, unlike a stash commit. */
+  tree?: string
   dirtyAtStart: boolean
   untracked: string[]
   stat: string
@@ -725,7 +727,12 @@ export class Governance {
     requiredApprovals?: number; minutes?: number; binding?: string; attemptId?: string }): Approval {
     const existing = this.approvals().find(item => item.kind === 'checkpoint' && item.ticket === input.ticket
       && item.subject === input.subject && item.state === 'pending' && !item.expired)
-    if (existing && (!input.binding || !existing.binding || existing.binding === input.binding)) {
+    // A card raised for one exact proposal may be refreshed in place only while that proposal is unchanged. A legacy
+    // pending card without a binding cannot prove which diff it belongs to, so it is withdrawn rather than reused:
+    // keeping its old signatures would let an approval for the previous diff authorize the new one.
+    const sameProposal = !input.binding || (!!existing?.binding && existing.binding === input.binding
+      && (!input.attemptId || existing.attemptId === input.attemptId))
+    if (existing && sameProposal) {
       const next: Approval = { ...existing, detail: input.detail.slice(0, 2000),
         ...(input.evidence ? { evidence: input.evidence.slice(0, 4000) } : {}),
         ...(input.diff?.trim() ? { diff: input.diff.slice(0, 20_000) } : {}),

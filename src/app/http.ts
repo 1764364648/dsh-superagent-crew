@@ -102,7 +102,7 @@ export interface HttpHost {
   refreshProjectIntake(id: string, actor: string): Promise<Project>
   retryProjectIntegration(id: string, actor: string): Promise<Project>
   cancelProject(id: string, actor: string): Project
-  mergeCheck(ticketId: string): { allowed: boolean; checks: { key: string; label: string; ok: boolean; detail: string }[] }
+  mergeCheck(ticketId: string, options?: { raise?: boolean }): { allowed: boolean; checks: { key: string; label: string; ok: boolean; detail: string }[] }
   mergeTicket(ticketId: string, actor: string): Promise<{ ticket: string; mergeCommit: string }>
   revertMerge(ticketId: string, actor: string): Promise<{ ticket: string; revertedAt?: string }>
   saveEvalFromTicket(ticketId: string, actor: string): { id: string }
@@ -484,7 +484,7 @@ function routes(runtime: HttpHost): Routes {
       const record = runtime.governance.retireAgent(params.id, request.reason || 'retired by operator')
       return { id: params.id, status: record?.status ?? 'missing' }
     },
-    'POST governance/merge/:id/check': ({ params }) => runtime.mergeCheck(params.id),
+    'POST governance/merge/:id/check': ({ params }) => runtime.mergeCheck(params.id, { raise: false }),
     'POST governance/merge/:id': ({ actor, params }) => runtime.mergeTicket(params.id, actor),
     'POST governance/merge/:id/revert': ({ actor, params }) => runtime.revertMerge(params.id, actor),
     'POST governance/eval/from-ticket/:id': ({ actor, params }) => ({ id: runtime.saveEvalFromTicket(params.id, actor).id }),

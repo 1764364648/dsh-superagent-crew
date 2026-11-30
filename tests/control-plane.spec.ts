@@ -84,6 +84,16 @@ it('requires a live quorum checkpoint, expires it, and consumes it exactly once'
   expect(changed.id).not.toBe(bound.id)
   expect(changed).toMatchObject({ state: 'pending', binding: 'a2|head2|diff2' })
   expect(governance.approvals().find(item => item.id === bound.id)?.state).not.toBe('pending')
+  // A legacy pending card without a binding cannot be reused for a new diff: its old signature must not count toward
+  // the new proposal's quorum. It is withdrawn and a fresh card with an empty approval list is raised.
+  const legacy = governance.requestCheckpoint({ ticket: 'c6', subject: 'merge', detail: 'legacy pending',
+    requiredApprovals: 2, minutes: 30 })
+  governance.decideApproval(legacy.id, 'approved', 'one')
+  const fresh = governance.requestCheckpoint({ ticket: 'c6', subject: 'merge', detail: 'new diff',
+    binding: 'a3|head3|diff3', attemptId: 'a3', requiredApprovals: 2 })
+  expect(fresh.id).not.toBe(legacy.id)
+  expect(fresh.approvals).toEqual([])
+  expect(governance.approvals().find(item => item.id === legacy.id)?.state).not.toBe('pending')
   // Screenshots belong to one attempt too: a card raised for attempt A must not be refreshed with attempt B's screen,
   // nor with a new diff inside the same attempt.
   const attemptCard = governance.requestCheckpoint({ ticket: 'c4', subject: 'merge', detail: 'attempt A',

@@ -594,11 +594,16 @@ export class Runtime extends Service implements SourceHost {
       const working = await this.git(directory, ['status', '--porcelain']).catch(() => '')
       const snapshot = working ? await this.git(directory, ['stash', 'create']).catch(() => '') : ''
       const head = snapshot && /^[0-9a-f]{7,40}$/.test(snapshot) ? snapshot : committed
+      // A stash commit hash changes on every `stash create`, even for identical content; the tree hash is the stable
+      // fingerprint the merge checkpoint and screenshots must share.
+      const tree = head
+        ? await this.git(directory, ['rev-parse', `${head}^{tree}`]).catch(() => '')
+        : ''
       const evidence: AttemptEvidence = { ticket: ticketId, assignmentId,
         index: previous?.index ?? ticket.assignments.findIndex(item => item.id === assignmentId) + 1,
         at: new Date().toISOString(), ...((assignment.startedAt ?? previous?.startedAt) ? { startedAt: assignment.startedAt ?? previous?.startedAt } : {}),
         ...(assignment.endedAt ? { endedAt: assignment.endedAt } : {}), ...((record?.base ?? previous?.base) ? { base: (record?.base ?? previous?.base)! } : {}),
-        ...(head ? { head } : {}), dirtyAtStart: previous?.dirtyAtStart ?? false, untracked: previous?.untracked ?? [],
+        ...(head ? { head } : {}), ...(tree ? { tree } : {}), dirtyAtStart: previous?.dirtyAtStart ?? false, untracked: previous?.untracked ?? [],
         stat: record?.stat ?? previous?.stat ?? '', patch: record?.patch ?? previous?.patch ?? '',
         files: record?.files ?? previous?.files ?? [], truncated: record?.truncated ?? previous?.truncated ?? false,
         ...(assignment.report ? { reportState: assignment.report.state, reportSummary: assignment.report.summary } : {}) }
@@ -634,7 +639,9 @@ export class Runtime extends Service implements SourceHost {
       const report = last?.report
       const outcome = ticket.ended?.outcome
       const success = !!ticket.ended && ['completed', 'merged'].includes(outcome ?? '') && report?.state === 'ready'
-      const mergeAllowed = this.mergeCheck(ticket.id).allowed
+      // A page/check read must not mutate approvals: only the actual merge action may withdraw a stale card or deny
+      // an approved one. Finalization is an observation, so it uses the read-only form too.
+      const mergeAllowed = this.mergeCheck(ticket.id, { raise: false }).allowed
       const result: Omit<EvalResult, 'at'> = { ticketId: ticket.id, success, ...report?.state ? { report: report.state } : {},
         mergeAllowed, tokens: this.governance.usage(ticket.id)?.totalTokens ?? 0,
         durationMs: ticket.ended && last?.startedAt ? Math.max(0, Date.parse(ticket.ended.at) - Date.parse(last.startedAt)) : null,
@@ -656,9 +663,12 @@ export class Runtime extends Service implements SourceHost {
     return evidence?.files?.length ? evidence.files : review?.files ?? []
   }
   /** The screenshot rule this ticket has not met yet, or undefined when none applies or a screenshot already exists. */
-  requiredScreenshot(ticketId: string): string | undefined {
+  async requiredScreenshot(ticketId: string): Promise<string | undefined> {
     const ticket = this.store.tickets.get(ticketId)
     if (!ticket) return undefined
+    // A UI-only attempt has no attempt-level files until the review is captured, which normally happens at ticket end.
+    // Capture it here so a ready report sees the same diff the merge gate will see instead of passing without a screen.
+    if (!this.filesForReview(ticketId).length) await this.captureTicketReview(ticket)
     // The ready report must apply the same file list the merge gate sees, otherwise UI-only work whose diff lives in
     // the ticket-level review is allowed to report ready without a screenshot and only fails later at merge.
     const requirement = screenshotRequirement(ticket, this.filesForReview(ticketId))
@@ -702,7 +712,11 @@ export class Runtime extends Service implements SourceHost {
       copyFileSync(source, target)
       saved.push({ path: target, ...(image.caption ? { caption: image.caption } : {}), bytes })
     }
-    const record = this.governance.saveScreenshots(ticketId, saved, ticket.assignments.at(-1)?.id, note,
+    // Freeze the diff this screenshot is meant to prove before binding it. At attempt start the evidence has an empty
+    // patch; without this capture the binding recorded now would differ from the one mergeCheck computes later.
+    const last = ticket.assignments.at(-1)
+    if (last) await this.captureAttempt(ticketId, last.id, 'end')
+    const record = this.governance.saveScreenshots(ticketId, saved, last?.id, note,
       this.checkpointBinding(ticketId))
     const requirement = screenshotRequirement(ticket)
     return { saved: saved.length, total: record.images.length, paths: saved.map(item => item.path),
@@ -714,7 +728,10 @@ export class Runtime extends Service implements SourceHost {
     const evidence = last ? this.governance.attempt(ticketId, last.id) : undefined
     const review = this.store.get(KV.chat.review(ticketId))
     const patchText = evidence?.patch?.trim() ? evidence.patch : review?.patch ?? ''
-    return createHash('sha256').update(`${last?.id ?? ''}|${evidence?.head ?? ''}|${patchText}`).digest('hex').slice(0, 20)
+    // Prefer the tree hash: a dirty worktree's stash commit gets a new hash each capture, which made a screenshot
+    // submitted before the report stale by the time mergeCheck recomputed the same content.
+    const revision = evidence?.tree ?? evidence?.head ?? ''
+    return createHash('sha256').update(`${last?.id ?? ''}|${revision}|${patchText}`).digest('hex').slice(0, 20)
   }
   /** Recompute the real merge gate; this is the single authority used by the panel and the merge action. A read-only
    *  caller (the governance page) passes `raise: false`, so looking at the board never creates a hold or withdraws one. */
@@ -732,8 +749,7 @@ export class Runtime extends Service implements SourceHost {
     const patchText = (evidence?.patch?.trim() ? evidence.patch : review?.patch ?? '')
     // A checkpoint authorizes one exact attempt/head/patch. A quality rework or a new attempt changes that binding, so an
     // older pending or approved card must not be able to wave the new change through.
-    const binding = createHash('sha256')
-      .update(`${last?.id ?? ''}|${evidence?.head ?? ''}|${patchText}`).digest('hex').slice(0, 20)
+    const binding = this.checkpointBinding(ticketId)
     if (checkpoint && checkpoint.binding !== binding) {
       const reason = 'attempt、head 或 diff 已变，旧合并审批卡作废，必须对新改动重新人审'
       // A page read must not mutate approvals or dispatch rework: it simply stops treating the stale card as valid.
@@ -1923,7 +1939,7 @@ export class Runtime extends Service implements SourceHost {
       refreshProjectIntake: (id, actor) => this.refreshProjectIntake(id, actor),
       retryProjectIntegration: (id, actor) => this.retryProjectIntegration(id, actor),
       cancelProject: (id, actor) => this.cancelProject(id, actor),
-      mergeCheck: ticketId => this.mergeCheck(ticketId), mergeTicket: (ticketId, actor) => this.mergeTicket(ticketId, actor),
+      mergeCheck: (ticketId, options) => this.mergeCheck(ticketId, options), mergeTicket: (ticketId, actor) => this.mergeTicket(ticketId, actor),
       revertMerge: (ticketId, actor) => this.revertMerge(ticketId, actor), saveEvalFromTicket: (ticketId, actor) => this.saveEvalFromTicket(ticketId, actor),
       runEvalCase: id => this.runEvalCase(id) }
   }

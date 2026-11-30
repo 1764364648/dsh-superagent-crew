@@ -174,6 +174,51 @@ it('does not count a legacy screenshot record without an assignment id as eviden
   expect(check.ok).toBe(false)
 })
 
+it('keeps a screenshot valid through the real submit→ready→merge sequence for UI-only work', async () => {
+  h = await startRuntime()
+  const trigger = feishu('9', '@bot 把审批页按钮改成圆角')
+  h.runtime.receive(trigger)
+  await h.runtime.idle()
+  const result = await h.route({ kind: 'accept', trigger_id: trigger.id, title: '审批页按钮圆角', worktree_name: 'round-buttons-real',
+    acknowledgement: '收到，改审批页按钮。' })
+  await h.runtime.idle()
+  const ticket = h.runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
+  const directory = ticket.execution!.directory!
+  mkdirSync(join(directory, 'src/client'), { recursive: true })
+  writeFileSync(join(directory, 'src/client/governance.tsx'), 'export const rounded = true\n')
+  // The fixture's git is a stub; here it reports the real worktree edit so the ready path captures the review itself.
+  const baseSpawn = h.subprocess.spawn.getMockImplementation()!
+  const text = (value: string) => ({ readFrom: () => ({ text: value, nextOffset: value.length, lossy: false }) })
+  const done = Promise.resolve({ exitCode: 0, signal: null })
+  const patch = 'diff --git a/src/client/governance.tsx b/src/client/governance.tsx\nindex 1111111..2222222 100644\n--- a/src/client/governance.tsx\n+++ b/src/client/governance.tsx\n@@ -1 +1,2 @@\n export const rounded = true\n+// rounded button evidence\n'
+  h.subprocess.spawn.mockImplementation(spec => {
+    const argv = [...spec.argv]
+    while (argv[0] === 'env' || /^[A-Z_]+=/.test(argv[0] ?? '')) argv.shift()
+    if (argv[0] !== 'git') return baseSpawn(spec)
+    const command = argv.slice(1).join(' ')
+    if (command === 'config --get dsh.base') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command.startsWith('merge-base ')) return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
+    if (command === 'rev-parse HEAD') return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
+    if (command === 'rev-parse abc1234^{tree}') return { done, collected: { stdout: text('def5678'), stderr: text('') } }
+    if (command === 'status --porcelain') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command.includes('diff --numstat')) return { done, collected: { stdout: text('2\t0\tsrc/client/governance.tsx'), stderr: text('') } }
+    if (command.includes('diff --stat')) return { done, collected: { stdout: text(' src/client/governance.tsx | 2 ++'), stderr: text('') } }
+    if (command.includes('diff --find-renames')) return { done, collected: { stdout: text(patch), stderr: text('') } }
+    return baseSpawn(spec)
+  })
+  // No pre-written review: ready must capture the real UI file itself and demand a screenshot.
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+    .rejects.toThrow(/Ready needs a screenshot/)
+  const shot = screenshot(h, ticket.id, 'settings-real.png')
+  await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页' }] })
+  expect(await h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' })).toMatchObject({ reported: true })
+  await h.runtime.idle()
+  // The screenshot was submitted before the report; the report/finalize recapture must not change the tree binding.
+  const check = h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!
+  expect(check.ok).toBe(true)
+  expect(h.runtime.governance.screenshots(ticket.id)?.binding).toBeTruthy()
+})
+
 it('asks no interface screenshot of an Android app nobody declared a device for, but still asks it of desktop work', () => {
   const android = [{ path: 'app/src/main/java/com/loglens/ui/SettingsScreen.kt' }]
   const desktop = [{ path: 'src/client/settings.tsx' }]

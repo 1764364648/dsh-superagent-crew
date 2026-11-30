@@ -26,7 +26,7 @@ export interface ScreenshotSubmission {
 export interface ScreenshotHost {
   submit(ticketId: string, images: { path: string; caption?: string }[], note?: string): Promise<ScreenshotSubmission>
   /** Why this ticket still needs a screenshot before it may report ready, or undefined when nothing is required or it has one. */
-  required(ticketId: string): string | undefined
+  required(ticketId: string): Promise<string | undefined>
 }
 
 export interface ExecutorToolsHost {
@@ -182,7 +182,7 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
         const current = host.store.tickets.get(ticketId)
         if (!current || !liveTicket(current)) throw new Error('Ticket ended (PR was closed or work finished); do not resume it')
         // A ticket that declared a test device owes a screenshot of the run; ready is refused until one is recorded.
-        const missingShot = args.state === 'ready' ? host.evidence.required(ticketId) : undefined
+        const missingShot = args.state === 'ready' ? await host.evidence.required(ticketId) : undefined
         if (missingShot) throw new Error(`Ready needs a screenshot first: ${missingShot}. Capture the real screen, submit it with orchestrator_evidence, then report ready again`)
         const pull = args.pr_number != null ? await readPull(host.github, args.pr_number, signal) : undefined
         // A ready report needs a receipt that still matches this request and repository; the check runs again at commit.

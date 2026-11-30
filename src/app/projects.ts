@@ -1869,6 +1869,17 @@ export function requeueAfterFailedQuality(store: Store, projectId: string, reaso
   if (!project) throw new Error('项目不存在')
   if (project.status === 'completed' || project.status === 'cancelled') throw new Error('项目已经结束，不能返工')
   const clean = reason.replace(/\s+/g, ' ').trim().slice(0, 600)
+  // A red run disproves the previous hand-in's prevention evidence: reopen every defect still claiming a fix and clear
+  // its cause/regression, so the next hand-in cannot close against the attempt that just failed.
+  for (const defect of project.defects ?? []) {
+    if (defect.status !== 'fixed' && defect.status !== 'verification') continue
+    defect.status = 'reopened'
+    defect.rootCause = undefined
+    defect.regressionCase = undefined
+    defect.verification = undefined
+    defect.verifiedBy = undefined
+    defect.verifiedAt = undefined
+  }
   const inputs: DefectInput[] = failures?.length ? failures : [{ title: clean.slice(0, 200), severity: 'major', evidence: clean }]
   const defects = inputs.map(input => addProjectDefect(project, input, actor))
   const work = [...project.workItems].reverse()
@@ -2042,10 +2053,11 @@ export function deferProjectDefect(store: Store, projectId: string, defectId: st
   if (!stillOpen) {
     for (const item of project.workItems) {
       if (item.status !== 'blocked') continue
-      // Both quality caps and hand-in caps leave an item blocked; QA can also be blocked on the same defects. Only the
-      // implementer, QA, or an item that explicitly names this defect may be released; a deploy item waiting on a
-      // security/release gate must not be marked done by accepting an unrelated defect.
-      const waiting = IMPLEMENT_ROLES.includes(item.role)
+      // Both quality caps and hand-in caps leave an item blocked; QA can also be blocked on the same defects. Only an
+      // implementer whose own detail names the rework/cap, QA with defect verification, or an item that explicitly names
+      // this defect may be released; a deploy item waiting on a security/release gate must not be marked done.
+      const reworkBound = /缺陷|返工|轮|质量|交接|根因|回归|复验|验收|QA/i.test(item.detail ?? '')
+      const waiting = (IMPLEMENT_ROLES.includes(item.role) && reworkBound)
         || (item.role === 'qa' && /缺陷|验证|验收|复核|复验|返工|QA/i.test(item.detail ?? ''))
         || (item.detail ?? '').includes(defect.id)
       if (!waiting) continue

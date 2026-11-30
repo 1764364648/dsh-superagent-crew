@@ -146,6 +146,44 @@ it('返工封顶后接受风险真的放行：解除 blocked 实现任务，项�
   expect(released.workItems.find(work => work.id === 'implement')!.status).toBe('done')
   expect(released.workItems.some(work => work.status === 'blocked')).toBe(false)
   expect(released.events.some(event => event.action === 'rework-unblocked-after-risk')).toBe(true)
+  expect(released.gates.some(gate => gate.status === 'failed')).toBe(false)
+})
+
+it('点名缺陷但缺根因/回归用例，经 finishProjectItem 也计入轮次并封顶', () => {
+  let project = planProject(store, { requirement: '修复发票金额边界并补测试', type: 'bugfix', risk: 'low' }, 'Admin')
+  saveProject(store, project)
+  addProjectDefect(project, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major',
+    command: 'node invoice.test.mjs', checkKind: 'unit', evidence: 'FAIL' })
+  const item0 = project.workItems.find(work => work.role === 'implementer')!
+  item0.ticketId = 'n3-direct-0'
+  saveProject(store, project)
+  // The hand-in names D-1 but omits both owed fields: it must stay in-progress and count as a missed round.
+  const handIn = 'D-1\n已改金额边界，具体根因和回归用例这轮没写'
+  for (const round of [1, 2, 3]) {
+    project = getProject(store, project.id)!
+    const item = project.workItems.find(work => work.role === 'implementer')!
+    item.status = 'active'
+    item.ticketId = `n3-direct-${round}`
+    for (const defect of project.defects ?? []) defect.status = 'open'
+    saveProject(store, project)
+    const trigger = { id: `tr-n3-direct-${round}`, at: '2026-11-30T00:00:00Z', threads: [],
+      meta: { projectId: project.id, projectItem: item.id } } as unknown as Trigger
+    store.triggers.save(trigger)
+    const ticket = { id: `n3-direct-${round}`, origin: { triggerId: trigger.id },
+      ended: { outcome: 'completed', reason: handIn },
+      assignments: [{ report: { state: 'ready', summary: 'done' } }] } as unknown as Ticket
+    project = finishProjectItem(store, ticket)!
+    const next = project.workItems.find(work => work.id === item.id)!
+    expect(next.reworkRounds).toBe(round)
+    expect((project.defects ?? [])[0]?.status).toBe('in-progress')
+    if (round < 3) {
+      expect(next.status).toBe('pending')
+      expect(project.events.some(event => event.action === 'handin-incomplete')).toBe(true)
+    } else {
+      expect(next.status).toBe('blocked')
+      expect(next.detail).toContain('交接连续 3 轮漏写')
+    }
+  }
 })
 
 it('多缺陷交接漏写会重开任务并计入轮次，连续三轮封顶', () => {

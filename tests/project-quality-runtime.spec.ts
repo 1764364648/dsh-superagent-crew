@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { addProjectDefect, getProject, IMPLEMENT_ROLES, markDefectsFixed, planProject, saveProject, updateProjectVerification } from '../src/app/projects.ts'
+import { KV } from '../src/kv.ts'
 import { recordReview } from '../src/app/verification.ts'
 import { startRuntime, type Host } from './fixtures/host.ts'
 
@@ -63,6 +64,14 @@ it('a red quality run requeues the item and opens a fresh in-progress defect, no
   recordReview(project, { verdict: 'passed', summary: '已复核', findings: [] }, '审查员', 1)
   // A real red run can only requeue a finished implementation item; mark one done without touching the hand-in gate.
   project.workItems = project.workItems.map(item => IMPLEMENT_ROLES.includes(item.role) ? { ...item, status: 'done' as const } : item)
+  // A defect already claiming its fix must be reopened and lose its old cause/regression on the red run.
+  addProjectDefect(project, { title: '旧单元测试未通过：node -e "process.exit(1)"', severity: 'major',
+    command: 'node -e "process.exit(1)"', checkKind: 'unit', evidence: 'OLD FAIL' })
+  markDefectsFixed(project, '实现工程师', '根因：旧实现\n回归用例：node -e "process.exit(1)" 修复后应通过')
+  const ticketId = 'q-red'
+  project.workItems = project.workItems.map(item => IMPLEMENT_ROLES.includes(item.role) && !item.ticketId ? { ...item, ticketId } : item)
+  h.runtime.store.set(KV.governance.screenshots(ticketId), { ticket: ticketId, at: '2026-11-30T00:00:00Z',
+    assignmentId: 'a-old', binding: 'old', images: [{ path: 'old.png', caption: '旧图', bytes: 100 }] })
   saveProject(h.runtime.store, project)
   // The host fixture runs subprocesses with exit 0; make this one red so the failure path is the runtime's own.
   const reader = (text: string) => ({ readFrom: () => ({ text, nextOffset: text.length, lossy: false }) })
@@ -76,9 +85,16 @@ it('a red quality run requeues the item and opens a fresh in-progress defect, no
   const failed = await h.runtime.runProjectQuality(project.id, { checks: [{ kind: 'unit', command: 'node -e "process.exit(1)"' }] }, 'Admin')
   expect(failed.qualityRun?.status).toBe('failed')
   const after = getProject(h.runtime.store, project.id)!
-  const defect = (after.defects ?? [])[0]!
+  const defect = (after.defects ?? []).find(item => item.title.startsWith('单元测试未通过'))!
   expect(defect.status).toBe('in-progress')
   expect(defect.command).toBe('node -e "process.exit(1)"')
   expect(defect.rootCause).toBeUndefined()
   expect(after.workItems.some(item => IMPLEMENT_ROLES.includes(item.role) && (item.reworkRounds ?? 0) > 0)).toBe(true)
+  // The red run also reopens the defect that claimed a fix and clears its stale prevention evidence.
+  const old = (after.defects ?? []).find(item => item.title.startsWith('旧单元测试'))!
+  expect(old.status).toBe('reopened')
+  expect(old.rootCause).toBeUndefined()
+  expect(old.regressionCase).toBeUndefined()
+  // A red run invalidates the screenshots of the project's tickets, not just the project record.
+  expect(h.runtime.store.get(KV.governance.screenshots(ticketId))).toBeUndefined()
 })

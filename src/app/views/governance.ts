@@ -1,5 +1,6 @@
 /** Read projections for the governance page: diagnostics, scorecards, per-attempt evidence, approvals, audit, capability, flow, and eval. */
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import { createHash } from 'node:crypto'
 import type { Ticket } from '../../core/index.ts'
 import { KV } from '../../kv.ts'
 import type { Store } from '../store.ts'
@@ -182,8 +183,11 @@ export function governanceView(input: {
       // UI work and a run on a declared device must hand over the real screen; the panel shows it beside the diff.
       const needShots = screenshotRequirement(ticket, latest?.files ?? review?.files ?? [])
       const shotRecord = store.get(KV.governance.screenshots(ticket.id))
-      // A screenshot is evidence for one attempt; an old screenshot must not make the current attempt look covered.
-      const shotCount = shotRecord && latest && shotRecord.assignmentId === latest.assignmentId ? shotRecord.images.length : 0
+      // A screenshot is evidence for one attempt and one exact diff; an old screenshot must not make the current
+      // attempt look covered. Use the same attempt/tree/patch binding as the runtime merge gate.
+      const shotBinding = latest ? createHash('sha256').update(`${latest.assignmentId}|${latest.tree ?? latest.head ?? ''}|${latest.patch || review?.patch || ''}`).digest('hex').slice(0, 20) : ''
+      const shotCount = shotRecord && latest && shotRecord.assignmentId === latest.assignmentId
+        && shotRecord.binding === shotBinding ? shotRecord.images.length : 0
       const checks: MergeCheck[] = [
         { key: 'ended', label: '工单已结束', ok: !!ticket.ended, detail: ticket.ended ? ticket.ended.at : '仍开放' },
         { key: 'report', label: '最新报告 ready', ok: report === 'ready', detail: report ?? '没有报告' },
