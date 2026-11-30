@@ -22,7 +22,7 @@ import { SourceRegistry } from '../sources/registry.ts'
 import { Commands } from '../infra/commands.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, executionRoot, ticketEnvironment, type Variable } from './execution-environment.ts'
-import { isScreenshotPath, screenshotHeadOk, screenshotRequirement } from './evidence.ts'
+import { MAX_SCREENSHOT_BYTES, isScreenshotPath, screenshotImageOk, screenshotRequirement } from './evidence.ts'
 import { KNOWN_WORKER_TOOLS, governanceView, type DoctorCheck, type DoctorReport, type GovernanceView, type MergeCheck } from './views/governance.ts'
 import { listGroups, listWakers, profileOf } from './wakers.ts'
 import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjectTicket, blockProjectItem, cancelProject, decideProjectGate as decideProjectGateModel, finishProjectItem, getProject,
@@ -680,13 +680,18 @@ export class Runtime extends Service implements SourceHost {
       if (inside.startsWith('..') || isAbsolute(inside)) throw new Error(`"${image.path}" is outside this ticket's workspace; screenshots must come from the work you did here`)
       const bytes = statSync(source, { throwIfNoEntry: false })?.size ?? 0
       if (bytes < 8_000) throw new Error(`"${image.path}" is ${bytes} bytes, which is not a real screenshot; capture the actual interface or device screen`)
-      // Size and extension are easy to fake: read the header and require the real image signature.
+      if (bytes > MAX_SCREENSHOT_BYTES) throw new Error(`"${image.path}" is ${bytes} bytes; screenshots above ${MAX_SCREENSHOT_BYTES} bytes are not accepted`)
+      // Size and extension are easy to fake: read enough bytes to decode the real image dimensions, not just a magic number.
       const fd = openSync(source, 'r')
-      let head: number[] = []
-      try { const buffer = Buffer.alloc(12); readSync(fd, buffer, 0, 12, 0); head = [...buffer] } finally { closeSync(fd) }
-      if (!screenshotHeadOk(image.path, head)) {
-        throw new Error(`"${image.path}" does not start like a ${image.path.split('.').at(-1) ?? 'image'} file; a log or text renamed to .png is not evidence`)
-      }
+      let head: Buffer = Buffer.alloc(0)
+      try {
+        const size = Math.min(bytes, 64 * 1024)
+        const buffer = Buffer.alloc(size)
+        readSync(fd, buffer, 0, size, 0)
+        head = buffer
+      } finally { closeSync(fd) }
+      const problem = screenshotImageOk(image.path, head)
+      if (problem) throw new Error(`"${image.path}" 不是可用的截图：${problem}`)
       const target = join(dest, `${saved.length + 1}-${randomUUID().slice(0, 8)}-${basename(source).replace(/[^A-Za-z0-9_.-]/g, '_')}`)
       copyFileSync(source, target)
       saved.push({ path: target, ...(image.caption ? { caption: image.caption } : {}), bytes })

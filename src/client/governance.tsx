@@ -1078,7 +1078,10 @@ function Approvals({ data, decide }: { data: GovernanceView; decide: (id: string
           : <div className="ct-muted">没有逐行改动可看：这条审批只留了文件摘要，批准前请先让执行者补 diff。</div>}
         {item.screenshots?.length ? <div className="ct-shots">
           {item.screenshots.map((shot, index) => {
-            const href = `/orchestrator/evidence/${encodeURIComponent(item.ticket)}/${index}`
+            const name = shot.path.split(/[\\/]/).pop() ?? ''
+            const href = name
+              ? `/orchestrator/evidence/${encodeURIComponent(item.ticket)}/${encodeURIComponent(name)}`
+              : `/orchestrator/evidence/${encodeURIComponent(item.ticket)}/${index}`
             return <a key={`${shot.path}:${index}`} href={href} target="_blank" rel="noreferrer">
               <figure><img src={href} alt={shot.caption ?? `截图 ${index + 1}`} loading="lazy" />
                 <figcaption>{shot.caption ?? `截图 ${index + 1}`}</figcaption></figure></a>

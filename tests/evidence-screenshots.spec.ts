@@ -23,13 +23,15 @@ async function dispatched(host: Host, resources: string[] = RESOURCES) {
   return { ticket, sessionId: `worker-${ticket.id}` }
 }
 
+/** A real one-pixel PNG with a readable IHDR, padded to the requested size so it clears the 8 KB floor. */
+const REAL_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+
 /** Write a file the size of a real screenshot into the ticket worktree. */
 function screenshot(host: Host, ticketId: string, name: string, bytes = 9_000): string {
   const directory = join(host.runtime.store.tickets.get(ticketId)!.execution!.directory!, 'shots')
   mkdirSync(directory, { recursive: true })
   const path = join(directory, name)
-  const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-writeFileSync(path, Buffer.concat([PNG_HEAD, Buffer.alloc(Math.max(0, bytes - PNG_HEAD.length), 7)]))
+  writeFileSync(path, Buffer.concat([REAL_PNG, Buffer.alloc(Math.max(0, bytes - REAL_PNG.length), 0)]))
   return `shots/${name}`
 }
 

@@ -1911,8 +1911,8 @@ export function markDefectsFixed(project: Project, actor = 'System', handIn?: st
     defect.status = 'fixed'
     defect.fixedBy = actor
     defect.fixedAt = now()
-    if (cause && !defect.rootCause) defect.rootCause = cause
-    if (regression && !defect.regressionCase) defect.regressionCase = regression
+    if (cause) defect.rootCause = cause
+    if (regression) defect.regressionCase = regression
   }
   project.events.push({ at: now(), actor, action: 'defect-fixed',
     detail: `${(project.defects ?? []).filter(defect => defect.status === 'fixed').length} 张缺陷待验证`
@@ -1970,6 +1970,19 @@ export function deferProjectDefect(store: Store, projectId: string, defectId: st
   defect.verification = `风险接受：${clean}`
   project.events.push({ at, actor, action: 'defect-deferred',
     detail: `${defect.id}（${defect.severity}）转 deferred：${clean}` })
+  // Risk acceptance must actually release the cap, not only change the defect label. At the cap the implement task
+  // was moved to `blocked`; once every defect is closed/deferred there is nothing left for that task to rework, so
+  // put it back to done and let the gate recompute instead of leaving the project blocked forever.
+  const stillOpen = (project.defects ?? []).some(item => item.status !== 'closed' && item.status !== 'deferred')
+  if (!stillOpen) {
+    for (const item of project.workItems) {
+      if (item.status !== 'blocked' || !IMPLEMENT_ROLES.includes(item.role) || !(item.detail ?? '').includes('轮仍未通过')) continue
+      item.status = 'done'
+      item.detail = `风险接受后放行：${defect.id} 已转 deferred，${item.title} 不再返工`
+      project.events.push({ at, actor, action: 'rework-unblocked-after-risk',
+        detail: `${item.title}：所有缺陷已关闭/接受风险，解除返工封顶的 blocked 状态` })
+    }
+  }
   syncProjectGates(project)
   syncProjectStatus(project)
   return saveProject(store, project)
@@ -2025,6 +2038,10 @@ export function settleDefectsAfterQuality(store: Store, projectId: string, passe
       defect.rounds += 1
       defect.verifiedBy = undefined
       defect.verifiedAt = undefined
+      // The next hand-in must supply fresh cause/regression evidence. Keeping the old values let a reworked defect
+      // close against the previous attempt's explanation after one green run.
+      defect.rootCause = undefined
+      defect.regressionCase = undefined
       defect.verification = proof || '复验仍未通过'
       reopened.push(defect.id)
     }
@@ -2139,9 +2156,25 @@ export function finishProjectItem(store: Store, ticket: Ticket, actor = 'System'
   // A finished fix is not a fixed defect: it moves to `fixed` and waits for the verifier. The cause and the
   // regression case must be readable from the hand-in text, otherwise the defect stays unclosable on purpose.
   if (done && IMPLEMENT_ROLES.includes(item.role)) {
+    const owedBefore = (project.defects ?? []).filter(defect => defect.status === 'open'
+      || defect.status === 'in-progress' || defect.status === 'reopened')
     const handIn = [ticket.ended?.reason, ticket.assignments.at(-1)?.report?.summary, item.detail]
       .filter(Boolean).join('\n')
     markDefectsFixed(project, actor, handIn, handIn)
+    // An omitted defect must not become a finished item: it would sit in-progress with no ticket and no automatic
+    // rework. Put the item back on the queue with the missing ids named, so the scheduler sends a fresh hand-in.
+    const missed = owedBefore.filter(defect => defect.status === 'open'
+      || defect.status === 'in-progress' || defect.status === 'reopened')
+    if (missed.length) {
+      item.status = 'blocked'
+      item.detail = `交接报告漏写 ${missed.map(defect => defect.id).join('、')}：每张缺陷必须单独写根因和回归用例`
+      project.events.push({ at: now(), actor, action: 'handin-incomplete',
+        detail: `${item.title}：${item.detail}` })
+      syncProjectGates(project)
+      syncProjectStatus(project)
+      saveProject(store, project)
+      return reopenProjectItem(store, project.id, item.id, item.detail, actor)
+    }
   }
   project.events.push({ at: now(), actor, action: done ? 'finish-item' : 'block-item',
     detail: `${item.title}：${item.outcome}${item.detail ? ` · ${item.detail.slice(0, 160)}` : ''}` })

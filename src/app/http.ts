@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { z } from 'zod'
 import { THREAD_FILTERS, TICKET_FILTERS, type Api, type ApiResponse, type RouteParams } from './api.ts'
 import { sourceSkills } from './context.ts'
@@ -437,6 +438,9 @@ function routes(runtime: HttpHost): Routes {
     },
     'POST governance/approvals/:id': async ({ actor, params, body }) => {
       const request = z.object({ state: z.enum(['approved', 'denied']), note: z.string().trim().max(400).optional() }).strict().parse(await body())
+      // A denial without a reason cannot trigger a rework: it used to leave the card denied and skip the loop with
+      // only an audit note. Refuse it at the boundary instead of accepting a silent denial.
+      if (request.state === 'denied' && !request.note) throw new RouteError(400, '拒绝必须写明理由；没有理由就不会派返工，审批也不会生效')
       return runtime.governance.decideApproval(params.id, request.state, actor, request.note)
     },
     'GET governance/knowledge': ({ query }) => ({ items: runtime.governance.searchKnowledge(query.q ?? '') }),
@@ -573,11 +577,21 @@ export function registerHttp(ctx: Context, runtime: HttpHost): () => void {
       const parts = url.pathname.slice('/orchestrator/evidence/'.length).split('/')
       if (req.method !== 'GET' || parts.length !== 2) { res.writeHead(404); res.end(); return }
       const record = runtime.governance.screenshots(decoded(parts[0]!))
-      const image = record?.images[Number(decoded(parts[1]!))]
-      const mime = image ? screenshotMime(image.path) : undefined
-      if (!image || !mime) { res.writeHead(404); res.end(); return }
+      const key = decoded(parts[1]!)
+      // Numeric keys keep the old /evidence/{ticket}/{index} links working. A file name is immutable: an approval card
+      // keeps pointing at the screenshot it was approved against even after a rework replaces the current record.
+      const image = /^\d+$/.test(key)
+        ? record?.images[Number(key)]
+        : record?.images.find(item => basename(item.path) === key)
+      const immutable = !image && !/^\d+$/.test(key)
+        && /^[0-9]+-[0-9a-f]{8}-[A-Za-z0-9_.-]+$/.test(key)
+        ? join(runtime.machine.stateDir, 'screenshots', decoded(parts[0]!).replace(/[^A-Za-z0-9_.-]/g, '_'), key)
+        : undefined
+      const path = image?.path ?? immutable
+      const mime = path ? screenshotMime(path) : undefined
+      if (!path || !mime) { res.writeHead(404); res.end(); return }
       try {
-        const body = readFileSync(image.path)
+        const body = readFileSync(path)
         res.writeHead(200, { 'content-type': mime, 'content-length': String(body.length), 'cache-control': 'no-store',
           'x-content-type-options': 'nosniff' })
         res.end(body)

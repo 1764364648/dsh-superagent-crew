@@ -9,7 +9,7 @@ import { KV } from '../src/kv.ts'
 import { addProjectDefect, deferProjectDefect, getProject, markDefectsFixed, openDefects, planProject, requeueAfterFailedQuality,
   saveProject, settleDefectsAfterQuality } from '../src/app/projects.ts'
 import { projectMergeBlockers, verificationBlockers } from '../src/app/verification.ts'
-import { screenshotHeadOk } from '../src/app/evidence.ts'
+import { screenshotImageOk } from '../src/app/evidence.ts'
 
 let directory: string
 let store: Store
@@ -110,8 +110,59 @@ it('deferred 有唯一可达路径：必须写理由，写入后不再阻塞门�
   expect(deferred.events.some(event => event.action === 'defect-deferred')).toBe(true)
 })
 
-it('截图证据看真实文件头：文本改名成 png 不算截图', () => {
-  expect(screenshotHeadOk('shot.png', [...Buffer.from('%PDF-1.4 text')])).toBe(false)
-  expect(screenshotHeadOk('shot.png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])).toBe(true)
-  expect(screenshotHeadOk('shot.jpg', [0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])).toBe(true)
+it('返工封顶后接受风险真的放行：解除 blocked 实现任务，项目不再卡死', () => {
+  let project = planProject(store, { requirement: '改造治理页审批卡布局与窄屏表现', type: 'ui', risk: 'medium' }, 'Admin')
+  saveProject(store, project)
+  const failure = { title: '界面验收未通过：382px 溢出', severity: 'major' as const, command: 'npx playwright test', evidence: '382px 横向滚动' }
+  for (let round = 0; round < 4; round += 1) {
+    project = getProject(store, project.id)!
+    const item = project.workItems.find(work => work.id === 'implement')!
+    item.status = 'done'
+    saveProject(store, project)
+    project = requeueAfterFailedQuality(store, project.id, '返工后仍未通过', 'Admin', 3, [failure])
+  }
+  const capped = project.workItems.find(work => work.id === 'implement')!
+  expect(capped.status).toBe('blocked')
+  expect(capped.detail).toContain('轮仍未通过')
+  expect(getProject(store, project.id)!.status).toBe('blocked')
+
+  const released = deferProjectDefect(store, project.id, 'D-1',
+    '仅影响旧版发票示例，已确认不会走线上计价；本期不改该分支', 'Admin')
+  expect(released.workItems.find(work => work.id === 'implement')!.status).toBe('done')
+  expect(released.workItems.some(work => work.status === 'blocked')).toBe(false)
+  expect(released.events.some(event => event.action === 'rework-unblocked-after-risk')).toBe(true)
+})
+
+it('红证重开清掉旧根因/回归，下一轮交接的新证据才能写进去', () => {
+  const project = planProject(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin')
+  saveProject(store, project)
+  addProjectDefect(project, { title: '单元测试未通过：node invoice.test.mjs', severity: 'major', command: 'node invoice.test.mjs',
+    checkKind: 'unit', evidence: 'FAIL' })
+  markDefectsFixed(project, '实现工程师', '根因：旧边界用了 >\n回归用例：旧用例只测 0')
+  saveProject(store, project)
+  const red = settleDefectsAfterQuality(store, project.id, false, 'node invoice.test.mjs FAIL', '质量工程师',
+    [{ command: 'node invoice.test.mjs', ok: false }])
+  const reopened = (getProject(store, project.id)!.defects ?? [])[0]!
+  expect(red.reopened).toEqual(['D-1'])
+  expect(reopened.rootCause).toBeUndefined()
+  expect(reopened.regressionCase).toBeUndefined()
+
+  const greenHandIn = markDefectsFixed(getProject(store, project.id)!, '实现工程师',
+    '根因：新边界应使用 >=\n回归用例：node invoice.test.mjs 断言 100 走新价')
+  saveProject(store, greenHandIn)
+  const reworked = (getProject(store, project.id)!.defects ?? [])[0]!
+  expect(reworked.rootCause).toContain('新边界')
+  expect(reworked.regressionCase).toContain('100 走新价')
+})
+
+it('截图证据要能解出真实尺寸：只有文件头或文本改名都不算', () => {
+  const onePixelPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+  expect(screenshotImageOk('shot.png', onePixelPng)).toBeUndefined()
+  expect(screenshotImageOk('shot.png', Buffer.from('%PDF-1.4 text!!!'))).toContain('PNG')
+  // A PNG magic number followed by filler has no IHDR and must not pass.
+  expect(screenshotImageOk('shot.png', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(9000, 7)]))).toContain('IHDR')
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01])
+  expect(screenshotImageOk('shot.jpg', jpeg)).toBeUndefined()
+  expect(screenshotImageOk('shot.jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))).toContain('SOF')
 })

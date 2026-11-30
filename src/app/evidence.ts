@@ -16,21 +16,75 @@ const IMAGE_FILE = /\.(?:png|jpg|jpeg|webp)$/i
 /** Whether `path` is an image a person can look at, not a text file or a diff. */
 export const isScreenshotPath = (path: string): boolean => IMAGE_FILE.test(path.trim())
 
+/** Largest screenshot we will copy as evidence; a 20 MB PNG at a normal window size is already unusually large. */
+export const MAX_SCREENSHOT_BYTES = 20_000_000
+
 /**
- * Whether the first bytes are the real signature of the declared image type. An extension and a file size can both be
- * faked by any 9 KB blob; PNG, JPEG and WebP each start with a signature a text file does not.
+ * Whether the bytes are a decodable image of the declared type and size. A signature alone is not enough: a text file
+ * with a PNG magic number plus filler used to pass. This reads the PNG IHDR, the WebP canvas/frame dimensions, or the
+ * JPEG SOF marker, so a truncated or renamed blob is refused. Returns why it is not usable, or undefined when it is.
  */
-export const screenshotHeadOk = (path: string, head: readonly number[]): boolean => {
+export function screenshotImageOk(path: string, file: Buffer): string | undefined {
   const ext = path.trim().toLowerCase().split('.').at(-1)
-  if (head.length < 12) return false
+  if (file.length < 16) return '文件太小，不是一张完整图片'
+  if (file.length > MAX_SCREENSHOT_BYTES) return `截图 ${file.length} 字节，超过 ${MAX_SCREENSHOT_BYTES} 字节上限`
   if (ext === 'png') {
-    return head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47
-      && head[4] === 0x0d && head[5] === 0x0a && head[6] === 0x1a && head[7] === 0x0a
+    const signature = file[0] === 0x89 && file[1] === 0x50 && file[2] === 0x4e && file[3] === 0x47
+      && file[4] === 0x0d && file[5] === 0x0a && file[6] === 0x1a && file[7] === 0x0a
+    if (!signature) return 'PNG 文件头不对'
+    if (file.length < 33 || file.toString('ascii', 12, 16) !== 'IHDR') return 'PNG 缺少 IHDR，无法读出尺寸'
+    const width = file.readUInt32BE(16)
+    const height = file.readUInt32BE(20)
+    if (!width || !height || width > 20_000 || height > 20_000) return `PNG 尺寸非法：${width}×${height}`
+    return undefined
   }
   if (ext === 'webp') {
-    return String.fromCharCode(...head.slice(0, 4)) === 'RIFF' && String.fromCharCode(...head.slice(8, 12)) === 'WEBP'
+    if (file.toString('ascii', 0, 4) !== 'RIFF' || file.toString('ascii', 8, 12) !== 'WEBP') return 'WebP 文件头不对'
+    const chunk = file.toString('ascii', 12, 16)
+    if (chunk === 'VP8X' && file.length >= 30) {
+      const width = file.readUIntLE(24, 3) + 1
+      const height = file.readUIntLE(27, 3) + 1
+      if (!width || !height) return 'WebP 尺寸非法'
+      return undefined
+    }
+    if (chunk === 'VP8L' && file.length >= 25 && file[20] === 0x2f) {
+      const bits = file.readUInt32LE(21)
+      const width = (bits & 0x3fff) + 1
+      const height = ((bits >> 14) & 0x3fff) + 1
+      if (!width || !height) return 'WebP 尺寸非法'
+      return undefined
+    }
+    if (chunk === 'VP8 ' && file.length >= 30 && file[23] === 0x9d && file[24] === 0x01 && file[25] === 0x2a) {
+      const width = file.readUInt16LE(26) & 0x3fff
+      const height = file.readUInt16LE(28) & 0x3fff
+      if (!width || !height) return 'WebP 尺寸非法'
+      return undefined
+    }
+    return 'WebP 缺少可解码的帧尺寸'
   }
-  return head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff
+  if (file[0] !== 0xff || file[1] !== 0xd8 || file[2] !== 0xff) return 'JPEG 文件头不对'
+  // Walk the JPEG segments until a start-of-frame marker carries the real height and width.
+  let offset = 2
+  while (offset + 4 <= file.length) {
+    if (file[offset] !== 0xff) { offset += 1; continue }
+    let marker = file[offset + 1]!
+    if (marker === 0xff) { offset += 1; continue }
+    if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2
+      continue
+    }
+    const length = file.readUInt16BE(offset + 2)
+    if (length < 2 || offset + 2 + length > file.length) break
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      const height = file.readUInt16BE(offset + 5)
+      const width = file.readUInt16BE(offset + 7)
+      if (!width || !height) return 'JPEG 尺寸非法'
+      return undefined
+    }
+    offset += 2 + length
+    marker = 0
+  }
+  return 'JPEG 没有可解码的 SOF 帧尺寸'
 }
 
 /** The MIME type to serve a screenshot with, or undefined when the extension is not one. */
