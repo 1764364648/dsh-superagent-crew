@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { THREAD_FILTERS, TICKET_FILTERS, type Api, type ApiResponse, type RouteParams } from './api.ts'
 import { sourceSkills } from './context.ts'
@@ -10,6 +11,7 @@ import { PromptConflict, SKILL_NAME, SKILL_PREFIX, TEAM_SECTIONS, builtInBase, b
   from './prompts.ts'
 import { policyVersion } from '../policy.ts'
 import { KV } from '../kv.ts'
+import { screenshotMime } from './evidence.ts'
 import { SettingsConflict, type Settings } from './settings.ts'
 import { SetupError, type SetupProblem } from '../setup.ts'
 import { UserError, type EngineForPeople, type Ticket } from '../core/index.ts'
@@ -34,7 +36,7 @@ import { WakerError, deleteGroup, deleteWaker, saveGroup, saveWaker, setFallback
 import type { Governance } from './governance.ts'
 import type { GovernanceView } from './views/governance.ts'
 import type { Project, ProjectPlanInput, ProjectRoleId, ProjectStaffing } from './projects.ts'
-import { PROJECT_ROLE_IDS } from './projects.ts'
+import { PROJECT_ROLE_IDS, ensureProjectWorkforce } from './projects.ts'
 
 export interface HttpHost {
   readonly store: Store
@@ -69,7 +71,7 @@ export interface HttpHost {
   readonly governance: Pick<Governance, 'snapshot' | 'snapshots' | 'restore' | 'approvals' | 'decideApproval' | 'knowledge' | 'saveKnowledge'
     | 'deleteKnowledge' | 'searchKnowledge' | 'audit' | 'auditExport' | 'verifyAudit' | 'resealAudit' | 'confirmKnowledge' | 'evalCases' | 'saveEval'
     | 'deleteEval' | 'sweepAgents' | 'retireAgent' | 'policyConfig' | 'savePolicy' | 'killSwitch' | 'setKillSwitch'
-    | 'metricsText' | 'otlpTrace' | 'trace' | 'promoteEval'>
+    | 'metricsText' | 'otlpTrace' | 'trace' | 'promoteEval' | 'screenshots'>
   governanceView(actor?: string): Promise<GovernanceView>
   /** Project-manager model proposes a roster; does not create a project or employees. */
   proposeStaffing(input: { requirement: string; title?: string; type?: 'feature' | 'bugfix' | 'architecture' | 'ui' | 'release' | 'security'
@@ -81,7 +83,7 @@ export interface HttpHost {
   createProjectFromExternal(source: 'jira' | 'linear', payload: unknown, actor: string): Project
   startProject(id: string, itemId: string | undefined, actor: string): Promise<Project>
   assignProjectRole(id: string, role: ProjectRoleId, kind: 'waker' | 'group', profileId: string, actor: string): Project
-  reopenProjectItem(id: string, itemId: string, reason: string, actor: string): Project
+  reopenProjectItem(id: string, itemId: string, reason: string, actor: string): Promise<Project>
   attachProjectPullRequest(id: string, url: string, actor: string): Promise<Project>
   refreshProjectPullRequest(id: string, actor: string): Promise<Project>
   decideProjectGate(id: string, gateId: 'design' | 'security' | 'code-review' | 'qa' | 'release', state: 'approved' | 'denied', evidence: string, actor: string): Project
@@ -94,6 +96,7 @@ export interface HttpHost {
   runProjectRelease(id: string, input: { environment?: string; commands?: string[]; rollback?: string[]; monitor?: string[]; evidence: string }, actor: string): Promise<Project>
   rollbackProjectRelease(id: string, evidence: string, actor: string): Promise<Project>
   runProjectQuality(id: string, input: string[] | { commands?: string[]; checks?: { kind?: string; command: string }[] }, actor: string): Promise<Project>
+  recordProjectDefectPrevention(id: string, defectId: string, input: { rootCause?: string; regressionCase?: string }, actor: string): Project
   refreshProjectIntake(id: string, actor: string): Promise<Project>
   retryProjectIntegration(id: string, actor: string): Promise<Project>
   cancelProject(id: string, actor: string): Project
@@ -247,6 +250,12 @@ function routes(runtime: HttpHost): Routes {
     },
     'GET tickets/board': () => ticketBoard(views(runtime)),
     'GET workforce': () => workforce(store, runtime.teamAvailable()),
+    // Fill the employee library so every role in the catalog owns one seat. A missing role is instantiated from its
+    // role definition (charter, skills, tools, profile); a seat that already occupies the role is reused, never copied.
+    'POST workforce/roles': () => {
+      const created = ensureProjectWorkforce(store, [...PROJECT_ROLE_IDS])
+      return { created: created.map(waker => waker.name), seats: workforce(store, runtime.teamAvailable()).wakers.length }
+    },
     'GET governance': ({ actor }) => runtime.governanceView(actor),
     'POST governance/projects/staffing': async ({ body }) => {
       const request = z.object({ requirement: z.string().trim().min(1).max(2000),
@@ -341,6 +350,12 @@ function routes(runtime: HttpHost): Routes {
           .max(16).optional() }).strict().parse(await body())
       if (!request.commands?.length && !request.checks?.length) throw new Error('至少给一条质量检查命令')
       return runtime.runProjectQuality(params.id, request, actor)
+    },
+    'POST governance/projects/:id/defects/:defectId/prevention': async ({ actor, params, body }) => {
+      const request = z.object({ rootCause: z.string().trim().min(1).max(600).optional(),
+        regressionCase: z.string().trim().min(1).max(600).optional() }).strict().parse(await body())
+      if (!request.rootCause && !request.regressionCase) throw new Error('至少要给根因或回归用例')
+      return runtime.recordProjectDefectPrevention(params.id, params.defectId, request, actor)
     },
     'POST governance/projects/:id/reviews/:pass': async ({ actor, params, body }) => {
       const pass = z.enum(['1', '2']).parse(params.pass) === '2' ? 2 : 1
@@ -542,6 +557,23 @@ export function registerHttp(ctx: Context, runtime: HttpHost): () => void {
   if (ctx.webServer.host !== '127.0.0.1') throw new Error('Orchestrator management requires a loopback Web server')
   const table = routes(runtime)
   const disposers = [
+    // Screenshots an approver must look at: a plain <img> cannot send the management header, so this read-only route is
+    // reachable from the loopback panel and serves only paths a worker already submitted for that ticket.
+    ctx.webServer.register({ kind: 'prefix', path: '/orchestrator/evidence', handler: async (req, res) => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const parts = url.pathname.slice('/orchestrator/evidence/'.length).split('/')
+      if (req.method !== 'GET' || parts.length !== 2) { res.writeHead(404); res.end(); return }
+      const record = runtime.governance.screenshots(decoded(parts[0]!))
+      const image = record?.images[Number(decoded(parts[1]!))]
+      const mime = image ? screenshotMime(image.path) : undefined
+      if (!image || !mime) { res.writeHead(404); res.end(); return }
+      try {
+        const body = readFileSync(image.path)
+        res.writeHead(200, { 'content-type': mime, 'content-length': String(body.length), 'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff' })
+        res.end(body)
+      } catch { res.writeHead(404); res.end() }
+    } }),
     ctx.webServer.register({ kind: 'prefix', path: '/orchestrator', handler: async (req, res) => {
       const url = new URL(req.url ?? '/', 'http://localhost')
       if (!url.pathname.startsWith('/orchestrator/api/')) { res.writeHead(404); res.end(); return }

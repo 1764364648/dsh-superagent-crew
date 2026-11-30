@@ -239,6 +239,16 @@ export function WorkforcePage({ kind }: { kind: Exclude<ExecutionView, 'board'> 
     try { await call('POST workforce/fallback', { body: {} }); await reload() }
     catch (failure) { notify(errorText(failure)) } finally { setBusy(false) }
   }
+  const fillRoles = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      const result = await call('POST workforce/roles', { body: {} })
+      await reload()
+      notify(result.created.length
+        ? t('workforceFillRolesDone', { count: result.created.length, seats: result.seats, names: result.created.join('、') })
+        : t('workforceFillRolesIdle', { seats: result.seats }))
+    } catch (failure) { notify(errorText(failure)) } finally { setBusy(false) }
+  }
   const remove = async (target: 'wakers' | 'groups', id: string): Promise<void> => {
     try {
       if (target === 'wakers') await call('DELETE workforce/wakers/:id', { id })
@@ -253,6 +263,7 @@ export function WorkforcePage({ kind }: { kind: Exclude<ExecutionView, 'board'> 
         {data && <Chip tone={data.team.available ? 'ok' : 'bad'} plain label={t(data.team.available ? 'workforceTeamReady' : 'workforceTeamOff')} />}
         {data?.fallback && <Chip tone="quiet" label={t('workforceFallback', { name: data.fallback.name })} plain />}
         {data?.fallback && <Button size="sm" disabled={busy} onClick={() => { void clearDefault() }}>{t('workforceClearDefault')}</Button>}
+        {kind === 'wakers' && <Button size="sm" variant="outline" disabled={busy} onClick={() => { void fillRoles() }}>{t('workforceFillRoles')}</Button>}
         <Button variant="outline" icon={<Icon name="plus" />} disabled={busy}
           onClick={() => kind === 'wakers' ? setWaker({ open: true, form: blankWaker() })
             : setGroup({ open: true, form: blankGroup() })}>{t(kind === 'wakers' ? 'workforceNewWaker' : 'workforceNewGroup')}</Button>

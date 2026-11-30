@@ -378,6 +378,8 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
     ({ id: params.id } as unknown as ApiResponse<'PUT governance/projects/:id/verification'>) },
   'POST governance/projects/:id/risk-acceptance': { body: true, answer: ({ params }) => ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/risk-acceptance'>) },
   'POST governance/projects/:id/quality/run': { body: true, answer: ({ params }) => ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/quality/run'>) },
+  'POST governance/projects/:id/defects/:defectId/prevention': { body: true, answer: ({ params }) =>
+    ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/defects/:defectId/prevention'>) },
   'POST governance/projects/:id/intake/refresh': { body: true, answer: ({ params }) => ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/intake/refresh'>) },
   'POST governance/projects/:id/integration/retry': { body: true, answer: ({ params }) => ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/integration/retry'>) },
   'DELETE governance/projects/:id': { answer: ({ params }) => ({ id: params.id, status: 'cancelled' } as unknown as ApiResponse<'DELETE governance/projects/:id'>) },
@@ -406,6 +408,7 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'POST governance/eval/:id/promote': { answer: () => ({} as unknown as ApiResponse<'POST governance/eval/:id/promote'>) },
   'DELETE governance/eval/:id': { answer: ({ params }) => ({ deleted: params.id }) },
   'POST workforce/wakers': { body: true, answer: () => ({ team: { available: false }, fallback: null, wakers: [], groups: [] }) },
+  'POST workforce/roles': { body: true, answer: () => ({ created: ['发布工程师'], seats: 1 }) },
   'DELETE workforce/wakers/:id': { answer: () => ({ team: { available: false }, fallback: null, wakers: [], groups: [] }) },
   'POST workforce/groups': { body: true, answer: () => ({ team: { available: false }, fallback: null, wakers: [], groups: [] }) },
   'DELETE workforce/groups/:id': { answer: () => ({ team: { available: false }, fallback: null, wakers: [], groups: [] }) },

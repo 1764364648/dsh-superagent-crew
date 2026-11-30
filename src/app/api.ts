@@ -38,6 +38,7 @@ export interface Api {
   'GET tickets': { query?: Paged & { state?: TicketFilter }; response: TicketListView }
   'GET tickets/board': { response: TicketBoardView }
   'GET workforce': { response: WorkforceView }
+  'POST workforce/roles': { body: Record<string, never>; response: { created: string[]; seats: number } }
   'GET governance': { response: GovernanceView }
   'POST governance/projects/staffing': { body: Pick<ProjectPlanInput, 'requirement' | 'title' | 'type' | 'risk' | 'pinnedWakerIds'>;
     response: ProjectStaffing }
@@ -72,6 +73,7 @@ export interface Api {
   'POST governance/projects/:id/release/run': { body: { environment?: string; commands?: string[]; rollback?: string[]; monitor?: string[]; evidence: string }; response: Project }
   'POST governance/projects/:id/release/rollback': { body: { evidence: string }; response: Project }
   'POST governance/projects/:id/quality/run': { body: { commands?: string[]; checks?: { kind?: string; command: string }[] }; response: Project }
+  'POST governance/projects/:id/defects/:defectId/prevention': { body: { rootCause?: string; regressionCase?: string }; response: Project }
   'POST governance/projects/:id/intake/refresh': { body: Record<string, never>; response: Project }
   'POST governance/projects/:id/integration/retry': { body: Record<string, never>; response: Project }
   'DELETE governance/projects/:id': { response: Project }
