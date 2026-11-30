@@ -666,6 +666,10 @@ export class Runtime extends Service implements SourceHost {
   async requiredScreenshot(ticketId: string): Promise<string | undefined> {
     const ticket = this.store.tickets.get(ticketId)
     if (!ticket) return undefined
+    const last = ticket.assignments.at(-1)
+    // Ready is the hand-in moment. If the worker edited after submitting a screenshot, recapture the real end diff
+    // now so the stale screen is refused before the ticket ends instead of only failing later at the merge gate.
+    if (last) await this.captureAttempt(ticketId, last.id, 'end')
     // A UI-only attempt has no attempt-level files until the review is captured, which normally happens at ticket end.
     // Capture it here so a ready report sees the same diff the merge gate will see instead of passing without a screen.
     if (!this.filesForReview(ticketId).length) await this.captureTicketReview(ticket)
@@ -675,9 +679,8 @@ export class Runtime extends Service implements SourceHost {
     if (!requirement) return undefined
     // Screenshots from an earlier assignment say nothing about the current hand-in: after a rework they are stale.
     const record = this.governance.screenshots(ticketId)
-    const last = ticket.assignments.at(-1)?.id
     // A record from before assignment ids, or from an earlier diff in the same assignment, cannot prove this hand-in.
-    const images = !record || (last && record.assignmentId !== last)
+    const images = !record || (last && record.assignmentId !== last.id)
       || record.binding !== this.checkpointBinding(ticketId) ? [] : record.images
     return images.length > 0 ? undefined : requirement
   }

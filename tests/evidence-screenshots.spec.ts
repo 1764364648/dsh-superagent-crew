@@ -191,6 +191,7 @@ it('keeps a screenshot valid through the real submit→ready→merge sequence fo
   const text = (value: string) => ({ readFrom: () => ({ text: value, nextOffset: value.length, lossy: false }) })
   const done = Promise.resolve({ exitCode: 0, signal: null })
   const patch = 'diff --git a/src/client/governance.tsx b/src/client/governance.tsx\nindex 1111111..2222222 100644\n--- a/src/client/governance.tsx\n+++ b/src/client/governance.tsx\n@@ -1 +1,2 @@\n export const rounded = true\n+// rounded button evidence\n'
+  let tree = 'def5678'
   h.subprocess.spawn.mockImplementation(spec => {
     const argv = [...spec.argv]
     while (argv[0] === 'env' || /^[A-Z_]+=/.test(argv[0] ?? '')) argv.shift()
@@ -199,7 +200,7 @@ it('keeps a screenshot valid through the real submit→ready→merge sequence fo
     if (command === 'config --get dsh.base') return { done, collected: { stdout: text(''), stderr: text('') } }
     if (command.startsWith('merge-base ')) return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
     if (command === 'rev-parse HEAD') return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
-    if (command === 'rev-parse abc1234^{tree}') return { done, collected: { stdout: text('def5678'), stderr: text('') } }
+    if (command === 'rev-parse abc1234^{tree}') return { done, collected: { stdout: text(tree), stderr: text('') } }
     if (command === 'status --porcelain') return { done, collected: { stdout: text(''), stderr: text('') } }
     if (command.includes('diff --numstat')) return { done, collected: { stdout: text('2\t0\tsrc/client/governance.tsx'), stderr: text('') } }
     if (command.includes('diff --stat')) return { done, collected: { stdout: text(' src/client/governance.tsx | 2 ++'), stderr: text('') } }
@@ -211,6 +212,14 @@ it('keeps a screenshot valid through the real submit→ready→merge sequence fo
     .rejects.toThrow(/Ready needs a screenshot/)
   const shot = screenshot(h, ticket.id, 'settings-real.png')
   await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页' }] })
+  // Editing after the screenshot changes the tree; ready must refuse the now-stale screen before the ticket ends.
+  writeFileSync(join(directory, 'src/client/governance.tsx'), 'export const rounded = true\n// extra edit after the screen\n')
+  tree = 'def9999'
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+    .rejects.toThrow(/Ready needs a screenshot/)
+  // Submitting a fresh screen for the final tree lets the report through.
+  const shot2 = screenshot(h, ticket.id, 'settings-real-2.png')
+  await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot2, caption: '设置页最终版' }] })
   expect(await h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' })).toMatchObject({ reported: true })
   await h.runtime.idle()
   // The screenshot was submitted before the report; the report/finalize recapture must not change the tree binding.
