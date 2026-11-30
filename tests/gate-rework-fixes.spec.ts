@@ -182,6 +182,14 @@ it('多缺陷交接漏写会重开任务并计入轮次，连续三轮封顶', (
       expect(project.events.some(event => event.action === 'handin-escalated')).toBe(true)
     }
   }
+  // The same risk-acceptance path must release a hand-in cap too, not only a quality cap.
+  expect(getProject(store, project.id)!.status).toBe('blocked')
+  for (const defect of getProject(store, project.id)!.defects ?? []) {
+    deferProjectDefect(store, project.id, defect.id, '已与需求方确认：本迭代只保金额边界，其余文案问题下期处理', 'Admin')
+  }
+  const released = getProject(store, project.id)!
+  expect(released.workItems.some(work => work.status === 'blocked')).toBe(false)
+  expect(released.status).not.toBe('blocked')
 })
 
 it('停用座位按岗位复用，不新建同名员工；同名不同岗在写入前就报错', () => {

@@ -142,6 +142,9 @@ it('demands a screenshot for a UI-only ticket even when the requester declared n
     patch: ['diff --git a/src/client/settings.tsx b/src/client/settings.tsx', '--- a/src/client/settings.tsx',
       '+++ b/src/client/settings.tsx', '@@ -1 +1 @@', '<button />', '<button className="rounded" />'].join('\n'),
     files: [{ path: 'src/client/settings.tsx', additions: 1, deletions: 1 }], truncated: false })
+  // The ready report must already demand the screenshot, not defer the check until merge.
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+    .rejects.toThrow(/Ready needs a screenshot/)
   const check = h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!
   expect(check.ok).toBe(false)
   expect(check.detail).toContain('缺少')
