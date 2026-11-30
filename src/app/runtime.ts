@@ -11,8 +11,9 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-subprocess'
-import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
 import { access, constants } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { lockSync } from 'proper-lockfile'
@@ -550,13 +551,31 @@ export class Runtime extends Service implements SourceHost {
   private async captureTicketReview(ticket: Ticket): Promise<void> {
     const directory = ticket.execution?.directory
     if (!directory) return
+    const head = await this.git(directory, ['rev-parse', 'HEAD']).catch(() => '')
+    const tree = head ? await this.workingTree(directory, head) : ''
     const record = await captureChatReview((argv, cwd, signal) => runAsWorker(this.ctx.subprocess, argv, cwd, signal), directory,
-      this.lifetime).catch(() => undefined)
+      this.lifetime, new Date().toISOString(), undefined, tree || undefined).catch(() => undefined)
     if (record) this.store.set(KV.chat.review(ticket.id), record)
   }
   /** Run one git command in a workspace, returning trimmed stdout or throwing with stderr. */
   private async git(directory: string, args: string[]): Promise<string> {
     return (await runAsWorker(this.ctx.subprocess, ['git', ...args], directory, this.lifetime)).trim()
+  }
+  /** Run git with an explicit environment, used for a throwaway index that never touches the worker's own index. */
+  private async gitWithEnv(directory: string, args: string[], env: Record<string, string>): Promise<string> {
+    return (await runAsWorker(this.ctx.subprocess, ['git', ...args], directory, this.lifetime, env)).trim()
+  }
+  /** The tree of the whole worktree, including untracked files, built in a temporary index. */
+  private async workingTree(directory: string, revision: string): Promise<string> {
+    if (!revision) return ''
+    const scratch = mkdtempSync(join(tmpdir(), 'dsh-tree-'))
+    try {
+      const env = { GIT_INDEX_FILE: join(scratch, 'index') }
+      await this.gitWithEnv(directory, ['read-tree', revision], env)
+      await this.gitWithEnv(directory, ['add', '-A'], env)
+      const tree = await this.gitWithEnv(directory, ['write-tree'], env)
+      return /^[0-9a-f]{7,40}$/.test(tree) ? tree : ''
+    } catch { return '' } finally { rmSync(scratch, { recursive: true, force: true }) }
   }
   /**
    * Capture one Assignment's own start/end evidence. A dirty tree is fingerprinted with `git stash create`, so the
@@ -587,18 +606,17 @@ export class Runtime extends Service implements SourceHost {
         return
       }
       if (previous?.endedAt) return
-      const record = await captureChatReview((argv, cwd, signal) => runAsWorker(this.ctx.subprocess, argv, cwd, signal), directory,
-        this.lifetime, new Date().toISOString(), previous?.base).catch(() => undefined)
       const committed = await this.git(directory, ['rev-parse', 'HEAD']).catch(() => previous?.head ?? '')
       // Record the end snapshot of the worktree, not just HEAD: a worker often leaves its reviewed edits uncommitted.
       const working = await this.git(directory, ['status', '--porcelain']).catch(() => '')
       const snapshot = working ? await this.git(directory, ['stash', 'create']).catch(() => '') : ''
       const head = snapshot && /^[0-9a-f]{7,40}$/.test(snapshot) ? snapshot : committed
-      // A stash commit hash changes on every `stash create`, even for identical content; the tree hash is the stable
-      // fingerprint the merge checkpoint and screenshots must share.
-      const tree = head
-        ? await this.git(directory, ['rev-parse', `${head}^{tree}`]).catch(() => '')
-        : ''
+      // A stash commit hash changes on every `stash create`, even for identical content, and a stash excludes untracked
+      // files that `mergeTicket`'s `git add -A` would still commit. The stable tree is built from a temporary index that
+      // includes both tracked edits and untracked files, so a new file cannot ride in behind an old screenshot binding.
+      const tree = committed ? await this.workingTree(directory, committed) : ''
+      const record = await captureChatReview((argv, cwd, signal) => runAsWorker(this.ctx.subprocess, argv, cwd, signal), directory,
+        this.lifetime, new Date().toISOString(), previous?.base, tree || undefined).catch(() => undefined)
       const evidence: AttemptEvidence = { ticket: ticketId, assignmentId,
         index: previous?.index ?? ticket.assignments.findIndex(item => item.id === assignmentId) + 1,
         at: new Date().toISOString(), ...((assignment.startedAt ?? previous?.startedAt) ? { startedAt: assignment.startedAt ?? previous?.startedAt } : {}),
@@ -628,10 +646,11 @@ export class Runtime extends Service implements SourceHost {
         }
       }
       const directory = ticket.execution?.directory
-      const review = this.store.get(KV.chat.review(ticket.id)) ?? (directory ? await captureChatReview(
-        (argv, cwd, signal) => runAsWorker(this.ctx.subprocess, argv, cwd, signal), directory, this.lifetime).catch(() => undefined) : undefined)
+      // Finalization recaptures the review instead of trusting one written earlier: a rework or a new untracked file
+      // must not leave the checkpoint bound to an old diff.
+      if (directory) await this.captureTicketReview(ticket)
+      const review = this.store.get(KV.chat.review(ticket.id))
       if (review) {
-        this.store.set(KV.chat.review(ticket.id), review)
         this.governance.recordFlow(ticket.id, 'review', 'done', `${review.files.length} file(s) reviewed`)
       }
       if (last?.report?.state === 'ready') this.governance.recordFlow(ticket.id, 'quality', 'done', 'report ready + diff captured')

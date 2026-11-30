@@ -181,7 +181,7 @@ export function governanceView(input: {
       const flowQuality = (store.keys(`${KV.governance.flow.prefix}${ticket.id}:`).flatMap(key => store.get(key) ?? []) as FlowEvent[])
         .some(event => event.node === 'quality' && event.status === 'done')
       // UI work and a run on a declared device must hand over the real screen; the panel shows it beside the diff.
-      const needShots = screenshotRequirement(ticket, latest?.files ?? review?.files ?? [])
+      const needShots = screenshotRequirement(ticket, latest?.files?.length ? latest.files : review?.files ?? [])
       const shotRecord = store.get(KV.governance.screenshots(ticket.id))
       // A screenshot is evidence for one attempt and one exact diff; an old screenshot must not make the current
       // attempt look covered. Use the same attempt/tree/patch binding as the runtime merge gate.

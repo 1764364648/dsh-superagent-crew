@@ -46,11 +46,12 @@ function filesOf(numstat: string): ChatReviewFile[] {
 }
 
 /** Captures the review for one ticket directory; returns undefined when git cannot describe any change. */
-export async function captureChatReview(run: Run, cwd: string, signal: AbortSignal, at = new Date().toISOString(), baseOverride?: string):
+export async function captureChatReview(run: Run, cwd: string, signal: AbortSignal, at = new Date().toISOString(), baseOverride?: string, treeOverride?: string):
   Promise<ChatReviewRecord | undefined> {
   const base = baseOverride && /^[0-9a-f]{7,40}$/.test(baseOverride) ? baseOverride : await baseOf(run, cwd, signal)
   // With a base, `git diff <base>` spans commits plus the worker's uncommitted edits; without one, fall back to the working tree.
-  const range = base ? [base, '--'] : ['HEAD', '--']
+  // A tree built from a throwaway index already contains untracked files, so compare base against it directly.
+  const range = treeOverride ? [base ?? 'HEAD', treeOverride] : base ? [base, '--'] : ['HEAD', '--']
   let stat: string, patch: string, numstat: string
   try {
     [stat, patch, numstat] = await Promise.all([

@@ -174,6 +174,51 @@ it('does not count a legacy screenshot record without an assignment id as eviden
   expect(check.ok).toBe(false)
 })
 
+it('refuses an old screenshot when an untracked file appeared after submission', async () => {
+  h = await startRuntime()
+  const trigger = feishu('6', '@bot 把审批页按钮改成圆角')
+  h.runtime.receive(trigger)
+  await h.runtime.idle()
+  const result = await h.route({ kind: 'accept', trigger_id: trigger.id, title: '审批页按钮圆角', worktree_name: 'untracked-after-shot',
+    acknowledgement: '收到，改审批页按钮。' })
+  await h.runtime.idle()
+  const ticket = h.runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
+  const directory = ticket.execution!.directory!
+  mkdirSync(join(directory, 'src/client'), { recursive: true })
+  writeFileSync(join(directory, 'src/client/governance.tsx'), 'export const rounded = true\n')
+  const baseSpawn = h.subprocess.spawn.getMockImplementation()!
+  const text = (value: string) => ({ readFrom: () => ({ text: value, nextOffset: value.length, lossy: false }) })
+  const done = Promise.resolve({ exitCode: 0, signal: null })
+  const patch = 'diff --git a/src/client/governance.tsx b/src/client/governance.tsx\nindex 1111111..2222222 100644\n--- a/src/client/governance.tsx\n+++ b/src/client/governance.tsx\n@@ -1 +1,2 @@\n export const rounded = true\n+// rounded button evidence\n'
+  let tree = 'def5678'
+  h.subprocess.spawn.mockImplementation(spec => {
+    const argv = [...spec.argv]
+    while (argv[0] === 'env' || /^[A-Z_]+=/.test(argv[0] ?? '')) argv.shift()
+    if (argv[0] !== 'git') return baseSpawn(spec)
+    const command = argv.slice(1).join(' ')
+    if (command === 'config --get dsh.base') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command.startsWith('merge-base ')) return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
+    if (command === 'rev-parse HEAD') return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
+    if (command === 'rev-parse abc1234^{tree}') return { done, collected: { stdout: text('base-tree'), stderr: text('') } }
+    if (command === 'read-tree abc1234' || command === 'add -A') return { done, collected: { stdout: text(''), stderr: text('') } }
+    // The throwaway index includes the untracked file; the real HEAD tree does not.
+    if (command === 'write-tree') return { done, collected: { stdout: text(tree), stderr: text('') } }
+    if (command === 'status --porcelain') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command.includes('diff --numstat')) return { done, collected: { stdout: text('2\t0\tsrc/client/governance.tsx'), stderr: text('') } }
+    if (command.includes('diff --stat')) return { done, collected: { stdout: text(' src/client/governance.tsx | 2 ++'), stderr: text('') } }
+    if (command.includes('diff --find-renames')) return { done, collected: { stdout: text(patch), stderr: text('') } }
+    return baseSpawn(spec)
+  })
+  const shot = screenshot(h, ticket.id, 'settings-before-untracked.png')
+  await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页' }] })
+  // A new untracked UI file changes the tree that merge's git add -A would commit, but not HEAD or the tracked patch.
+  writeFileSync(join(directory, 'src/client/evil.tsx'), 'export const evil = true\n')
+  tree = 'def9999'
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+    .rejects.toThrow(/Ready needs a screenshot/)
+  expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!.ok).toBe(false)
+})
+
 it('uses the ticket review fallback when the attempt itself captured no files', async () => {
   h = await startRuntime()
   const trigger = feishu('5', '@bot 把提交控件改圆润')
@@ -241,6 +286,8 @@ it('accepts a screenshot submitted before ready, with no edit in between', async
     if (command.startsWith('merge-base ')) return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
     if (command === 'rev-parse HEAD') return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
     if (command === 'rev-parse abc1234^{tree}') return { done, collected: { stdout: text('def5678'), stderr: text('') } }
+    if (command === 'read-tree abc1234' || command === 'add -A') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command === 'write-tree') return { done, collected: { stdout: text('def5678'), stderr: text('') } }
     if (command === 'status --porcelain') return { done, collected: { stdout: text(''), stderr: text('') } }
     if (command.includes('diff --numstat')) return { done, collected: { stdout: text('2\t0\tsrc/client/governance.tsx'), stderr: text('') } }
     if (command.includes('diff --stat')) return { done, collected: { stdout: text(' src/client/governance.tsx | 2 ++'), stderr: text('') } }
@@ -283,6 +330,8 @@ it('keeps a screenshot valid through the real submit→ready→merge sequence fo
     if (command.startsWith('merge-base ')) return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
     if (command === 'rev-parse HEAD') return { done, collected: { stdout: text('abc1234'), stderr: text('') } }
     if (command === 'rev-parse abc1234^{tree}') return { done, collected: { stdout: text(tree), stderr: text('') } }
+    if (command === 'read-tree abc1234' || command === 'add -A') return { done, collected: { stdout: text(''), stderr: text('') } }
+    if (command === 'write-tree') return { done, collected: { stdout: text(tree), stderr: text('') } }
     if (command === 'status --porcelain') return { done, collected: { stdout: text(''), stderr: text('') } }
     if (command.includes('diff --numstat')) return { done, collected: { stdout: text('2\t0\tsrc/client/governance.tsx'), stderr: text('') } }
     if (command.includes('diff --stat')) return { done, collected: { stdout: text(' src/client/governance.tsx | 2 ++'), stderr: text('') } }
