@@ -657,7 +657,8 @@ export class Runtime extends Service implements SourceHost {
     // Screenshots from an earlier assignment say nothing about the current hand-in: after a rework they are stale.
     const record = this.governance.screenshots(ticketId)
     const last = ticket.assignments.at(-1)?.id
-    const images = !record || (record.assignmentId && last && record.assignmentId !== last) ? [] : record.images
+    // A record from before assignment ids cannot prove the current attempt: if a current assignment exists, it is stale.
+    const images = !record || (last && record.assignmentId !== last) ? [] : record.images
     return images.length > 0 ? undefined : requirement
   }
   /**
@@ -716,7 +717,7 @@ export class Runtime extends Service implements SourceHost {
     // review is not silently exempt.
     const needShots = screenshotRequirement(ticket, filesForReview)
     const shotRecord = this.governance.screenshots(ticketId)
-    const shots = !shotRecord || (shotRecord.assignmentId && last?.id && shotRecord.assignmentId !== last.id)
+    const shots = !shotRecord || (last?.id && shotRecord.assignmentId !== last.id)
       ? [] : shotRecord.images
     // A merge checkpoint with no line-level diff is a card a person cannot judge ("0 个文件"): withdraw it here and
     // leave the gate shut, instead of parking an empty approval in the queue.

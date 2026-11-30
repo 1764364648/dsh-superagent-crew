@@ -148,6 +148,20 @@ it('demands a screenshot for a UI-only ticket even when the requester declared n
   expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!.ok).toBe(true)
 })
 
+it('does not count a legacy screenshot record without an assignment id as evidence for the current hand-in', async () => {
+  h = await startRuntime()
+  const { ticket } = await dispatched(h)
+  h.runtime.store.set(KV.chat.review(ticket.id), { at: '2026-11-30T00:00:00Z', stat: ' src/client/settings.tsx | 2 +-',
+    patch: ['diff --git a/src/client/settings.tsx b/src/client/settings.tsx', '--- a/src/client/settings.tsx',
+      '+++ b/src/client/settings.tsx', '@@ -1 +1 @@', '<button />', '<button className="rounded" />'].join('\n'),
+    files: [{ path: 'src/client/settings.tsx', additions: 1, deletions: 1 }], truncated: false })
+  // A pre-assignment record has no id; it cannot speak for the newest attempt even though it has an image path.
+  h.runtime.store.set(KV.governance.screenshots(ticket.id), { ticket: ticket.id, at: '2026-11-30T00:00:00Z',
+    images: [{ path: 'shots/legacy.png', caption: '旧截图', bytes: 0 }] })
+  const check = h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!
+  expect(check.ok).toBe(false)
+})
+
 it('asks no interface screenshot of an Android app nobody declared a device for, but still asks it of desktop work', () => {
   const android = [{ path: 'app/src/main/java/com/loglens/ui/SettingsScreen.kt' }]
   const desktop = [{ path: 'src/client/settings.tsx' }]

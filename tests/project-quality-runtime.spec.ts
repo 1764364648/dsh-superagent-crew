@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { addProjectDefect, getProject, markDefectsFixed, planProject, saveProject, updateProjectVerification } from '../src/app/projects.ts'
+import { addProjectDefect, getProject, IMPLEMENT_ROLES, markDefectsFixed, planProject, saveProject, updateProjectVerification } from '../src/app/projects.ts'
 import { recordReview } from '../src/app/verification.ts'
 import { startRuntime, type Host } from './fixtures/host.ts'
 
@@ -34,4 +34,34 @@ it('runProjectQuality closes a fixed defect only after the same command passes i
   const defect = (getProject(h.runtime.store, project.id)!.defects ?? [])[0]!
   expect(defect.status).toBe('closed')
   expect(defect.verifiedBy).toBe('Admin')
+})
+
+it('a red quality run requeues the item and opens a fresh in-progress defect, not only a green run', async () => {
+  h = await startRuntime()
+  directory = mkdtempSync(join(tmpdir(), 'project-quality-red-'))
+  let project = planProject(h.runtime.store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low',
+    repository: directory }, 'Admin')
+  saveProject(h.runtime.store, project)
+  project = updateProjectVerification(h.runtime.store, project.id, { enforced: true, reviewPasses: 1, required: ['unit'] }, 'Admin')
+  recordReview(project, { verdict: 'passed', summary: '已复核', findings: [] }, '审查员', 1)
+  // A real red run can only requeue a finished implementation item; mark one done without touching the hand-in gate.
+  project.workItems = project.workItems.map(item => IMPLEMENT_ROLES.includes(item.role) ? { ...item, status: 'done' as const } : item)
+  saveProject(h.runtime.store, project)
+  // The host fixture runs subprocesses with exit 0; make this one red so the failure path is the runtime's own.
+  const reader = (text: string) => ({ readFrom: () => ({ text, nextOffset: text.length, lossy: false }) })
+  h.subprocess.spawn.mockImplementation((spec: { argv: readonly string[] }) => {
+    const argv = [...spec.argv]
+    const failing = argv.join(' ').includes('process.exit(1)')
+    return { done: Promise.resolve({ exitCode: failing ? 1 : 0, signal: null }),
+      collected: { stdout: reader(failing ? 'boom' : ''), stderr: reader('') } }
+  })
+
+  const failed = await h.runtime.runProjectQuality(project.id, { checks: [{ kind: 'unit', command: 'node -e "process.exit(1)"' }] }, 'Admin')
+  expect(failed.qualityRun?.status).toBe('failed')
+  const after = getProject(h.runtime.store, project.id)!
+  const defect = (after.defects ?? [])[0]!
+  expect(defect.status).toBe('in-progress')
+  expect(defect.command).toBe('node -e "process.exit(1)"')
+  expect(defect.rootCause).toBeUndefined()
+  expect(after.workItems.some(item => IMPLEMENT_ROLES.includes(item.role) && (item.reworkRounds ?? 0) > 0)).toBe(true)
 })

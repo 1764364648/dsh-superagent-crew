@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { crc32 } from 'node:zlib'
+import { crc32, deflateSync } from 'node:zlib'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
@@ -245,6 +245,14 @@ it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文
   const emptyIdat = pngChunk('IDAT', Buffer.alloc(0))
   const iend = pngChunk('IEND', Buffer.alloc(0))
   expect(screenshotImageOk('shot.png', Buffer.concat([header, emptyIdat, iend, Buffer.alloc(9000)]))).toContain('IDAT')
+  // A decompressed 1x1 RGBA image whose row starts with an impossible filter (7) is not decodable.
+  const badFilter = pngChunk('IDAT', deflateSync(Buffer.from([7, 0, 0, 0, 0])))
+  expect(screenshotImageOk('shot.png', Buffer.concat([header, badFilter, iend, Buffer.alloc(9000)]))).toContain('filter')
+  // Color type 3 (palette) without PLTE is not a decodable image, even if its IDAT inflates to the declared length.
+  const palette = Buffer.from(header)
+  palette[25] = 3
+  palette.writeUInt32BE(crc32(palette.subarray(12, 29)) >>> 0, 29)
+  expect(screenshotImageOk('shot.png', Buffer.concat([palette, badFilter, iend, Buffer.alloc(9000)]))).toContain('PLTE')
   // A real PNG with a 70 KB ancillary chunk before IDAT is a normal large screenshot; it must not be called truncated.
   const textData = Buffer.from('k\0' + 'x'.repeat(69_990))
   const text = pngChunk('tEXt', textData)
@@ -256,6 +264,10 @@ it('截图证据要能解出真实尺寸：零长度 IDAT、SOF-only JPEG 和文
     0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01])
   expect(screenshotImageOk('shot.jpg', fakeJpeg)).toContain('SOS')
   expect(screenshotImageOk('shot.jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))).toContain('SOF')
+  // SOF+SOS+one filler byte+EOI is not a decodable scan; it must not pass just because the markers line up.
+  const fakeScanJpeg = Buffer.concat([fakeJpeg, Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f,
+    0x00, 0x00, 0xff, 0xd9]), Buffer.alloc(9000)])
+  expect(screenshotImageOk('shot.jpg', fakeScanJpeg)).toContain('JPEG')
   // A corrupted chunk CRC is not a valid screenshot, even if the chunk layout and sizes look plausible.
   const badCrc = pngChunk('IDAT', onePixelPng.subarray(41, 41 + onePixelPng.readUInt32BE(33)))
   badCrc[badCrc.length - 1] = (badCrc[badCrc.length - 1]! ^ 0xff)

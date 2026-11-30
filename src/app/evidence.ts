@@ -3,6 +3,7 @@
  * files count as a screenshot. UI work and any run on a declared test device are evidence-bearing by definition.
  */
 import { crc32, inflateSync } from 'node:zlib'
+import { decode as decodeJpeg } from 'jpeg-js'
 import type { Ticket } from '../core/index.ts'
 
 /** Paths that put a ticket on the interface side: front-end source trees and UI file types. */
@@ -34,6 +35,7 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
       && file[4] === 0x0d && file[5] === 0x0a && file[6] === 0x1a && file[7] === 0x0a
     if (!signature) return 'PNG 文件头不对'
     if (file.length < 33 || file.toString('ascii', 12, 16) !== 'IHDR') return 'PNG 缺少 IHDR，无法读出尺寸'
+    if (file.readUInt32BE(8) !== 13) return 'PNG 的 IHDR 长度不对，不是一张完整截图'
     const width = file.readUInt32BE(16)
     const height = file.readUInt32BE(20)
     const bitDepth = file[24]!
@@ -41,6 +43,7 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
     const interlace = file[28]!
     if (![1, 2, 4, 8, 16].includes(bitDepth)) return `PNG 位深非法：${bitDepth}`
     if (colorType === 3 ? ![1, 2, 4, 8].includes(bitDepth) : ![8, 16].includes(bitDepth)) return `PNG 位深与颜色类型不匹配：${bitDepth}/${colorType}`
+    if (interlace !== 0 && interlace !== 1) return `PNG 的 interlacing 非法：${interlace}`
     const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 3 ? 1 : colorType === 4 ? 2 : colorType === 6 ? 4 : 0
     if (!channels) return `PNG 颜色类型非法：${colorType}`
     if (!width || !height || width > 20_000 || height > 20_000) return `PNG 尺寸非法：${width}×${height}`
@@ -49,6 +52,7 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
     let offset = 8
     const idat: Buffer[] = []
     let sawIend = false
+    let sawPlte = false
     while (offset + 12 <= file.length) {
       const length = file.readUInt32BE(offset)
       const type = file.toString('ascii', offset + 4, offset + 8)
@@ -57,30 +61,40 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
       const storedCrc = file.readUInt32BE(offset + 8 + length)
       const actualCrc = crc32(file.subarray(offset + 4, offset + 8 + length)) >>> 0
       if (storedCrc !== actualCrc) return `PNG 的 ${type || '未知'} 块 CRC 校验失败`
+      if (type === 'PLTE') sawPlte = true
       if (type === 'IDAT' && length > 0) idat.push(file.subarray(offset + 8, offset + 8 + length))
       if (type === 'IEND') { sawIend = true; break }
       offset += 12 + length
     }
     if (!sawIend) return 'PNG 缺少 IEND，不是完整图片'
     if (!idat.length) return 'PNG 没有 IDAT 图像数据'
+    if (colorType === 3 && !sawPlte) return 'PNG 调色板图缺少 PLTE，不是一张可读截图'
     let raw: Buffer
     const bitsPerPixel = channels * bitDepth
     const rowBytes = (pixels: number) => Math.ceil(pixels * bitsPerPixel / 8)
+    const rowStarts: number[] = []
     let expected = 0
-    if (interlace === 0) expected = height * (1 + rowBytes(width))
-    else {
+    if (interlace === 0) {
+      for (let y = 0; y < height; y += 1) { rowStarts.push(expected); expected += 1 + rowBytes(width) }
+    } else {
       // Adam7: seven passes, each with its own filtered rows. A pass with no pixels contributes nothing.
       const passes = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] as const
       for (const [x, y, dx, dy] of passes) {
         const passWidth = Math.ceil((width - x) / dx)
         const passHeight = Math.ceil((height - y) / dy)
-        if (passWidth > 0 && passHeight > 0) expected += passHeight * (1 + rowBytes(passWidth))
+        if (passWidth <= 0 || passHeight <= 0) continue
+        for (let row = 0; row < passHeight; row += 1) { rowStarts.push(expected); expected += 1 + rowBytes(passWidth) }
       }
     }
     if (expected > 64 * 1024 * 1024) return `PNG 解压后过大（${expected} 字节），不是一张截图`
     try { raw = inflateSync(Buffer.concat(idat), { maxOutputLength: Math.max(1, expected) }) }
     catch { return 'PNG 图像数据无法解压或长度超出声明尺寸，不是一张可读截图' }
     if (raw.length !== expected) return `PNG 图像数据长度不对（${raw.length} != ${expected}），不是一张完整截图`
+    // Every PNG row starts with a filter type 0-4. A row starting with 5-255 is not decodable; an image whose only
+    // decompressed content is an impossible filter used to pass a length-only check.
+    for (const start of rowStarts) {
+      if (raw[start]! > 4) return `PNG 第 ${rowStarts.indexOf(start) + 1} 行 filter 非法：${raw[start]}`
+    }
     return undefined
   }
   if (ext === 'webp') {
@@ -114,6 +128,8 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
   // entropy-coded data and end with EOI, otherwise a fake SOF-only blob would pass.
   let offset = 2
   let sawSof = false
+  let jpegWidth = 0
+  let jpegHeight = 0
   while (offset + 4 <= file.length) {
     if (file[offset] !== 0xff) { offset += 1; continue }
     let marker = file[offset + 1]!
@@ -128,6 +144,8 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
       const height = file.readUInt16BE(offset + 5)
       const width = file.readUInt16BE(offset + 7)
       if (!width || !height) return 'JPEG 尺寸非法'
+      jpegWidth = width
+      jpegHeight = height
       sawSof = true
       offset += 2 + length
       continue
@@ -137,6 +155,15 @@ export function screenshotImageOk(path: string, file: Buffer): string | undefine
       const scanStart = offset + 2 + length
       const eoi = file.indexOf(Buffer.from([0xff, 0xd9]), scanStart)
       if (eoi <= scanStart) return 'JPEG 没有扫描数据，不是一张完整截图'
+      // Marker walking alone cannot tell a real scan from arbitrary bytes. Decode the entropy-coded data so a fake
+      // SOF+SOS+filler+EOI file is rejected instead of being counted as screenshot evidence.
+      if (jpegWidth * jpegHeight > 64_000_000) return `JPEG 像素过多：${jpegWidth}×${jpegHeight}`
+      try {
+        const decoded = decodeJpeg(file, { useTArray: true, formatAsRGBA: true })
+        if (!decoded.width || !decoded.height || decoded.data.length < decoded.width * decoded.height * 4) {
+          return 'JPEG 解码结果为空，不是一张可读截图'
+        }
+      } catch { return 'JPEG 扫描数据无法解码，不是一张可读截图' }
       return undefined
     }
     offset += 2 + length
