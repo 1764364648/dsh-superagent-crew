@@ -963,6 +963,7 @@ function Attempts({ data, open, check, merge, revert, evalFrom }: { data: Govern
         <div className="ct-inline">
           <Button size="sm" variant="outline" onClick={() => void check(ticket.ticketId)}>重新检查门禁</Button>
           <ConfirmButton label={ticket.merge.merged ? '再次合并' : '合并到仓库'} title="合并工单"
+            disabled={!ticket.merge.allowed} disabledReason={`合入门禁未通过：${ticket.merge.reason}`}
             message={`将 ${ticket.ticketId.slice(0, 12)} 合并到当前仓库分支？`} onConfirm={() => merge(ticket.ticketId)} />
           {ticket.merge.merged && <ConfirmButton label="回滚这次合并" title="回滚合并"
             message={`回滚 ${ticket.merge.mergeCommit?.slice(0, 12) ?? ''}？`} onConfirm={() => revert(ticket.ticketId)} />}

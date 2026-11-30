@@ -8,6 +8,7 @@ import { listWakers } from '../wakers.ts'
 import { listProjects, type Project } from '../projects.ts'
 import type { AgentRecord, Approval, AuditEvent, ConfigSnapshot, EvalCase, EvalResult, FlowEvent, KillSwitch, KnowledgeEntry, MergeRecord, PolicyConfig, TokenUsage, TraceRecord } from '../governance.ts'
 import { flowSkillHealth, flowSkillsFor, type FlowNodeKey, type FlowSkillHealth, type FlowSkillState } from '../flow-skills.ts'
+import { EXECUTOR_TOOL_NAMES } from '../tools/executor.ts'
 
 export interface DoctorCheck { id: string; area: string; status: 'ok' | 'warn' | 'error'; title: string; detail: string; fix?: string }
 export interface DoctorReport { at: string; overall: 'ok' | 'warn' | 'error'; checks: DoctorCheck[] }
@@ -77,10 +78,12 @@ const rate = (part: number, total: number): number => total > 0 ? Math.round(par
 const nodeLabels: Record<FlowEvent['node'], string> = { intake: '接单', dispatch: '点将分派', work: '执行',
   review: '代码审查', quality: '质量与构建', release: '发布', done: '结束' }
 
-/** Workers whose commands are currently known to the deployment; the doctor checks a Waker's tools against this set. */
+/** Workers whose commands are currently known to the deployment; the doctor checks a Waker's tools against this set.
+ *  The executor's own tools are part of it by definition: a role granted memory or knowledge is not unknown. */
 export const KNOWN_WORKER_TOOLS = ['read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'job_output', 'job_list',
   'job_kill', 'web_search', 'web_fetch', 'skill', 'todo_write', 'subagent', 'list_subagent_models', 'send_message', 'list_agents',
-  'interrupt_agent', 'spawn_teammate', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update', 'wait_agent']
+  'interrupt_agent', 'spawn_teammate', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update', 'wait_agent',
+  ...EXECUTOR_TOOL_NAMES]
 
 /** Builds the whole governance projection; the Runtime supplies diagnostics that need live DSH services. */
 export function governanceView(input: {

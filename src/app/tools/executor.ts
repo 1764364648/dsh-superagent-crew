@@ -47,6 +47,12 @@ export interface ExecutorToolsHost {
   sendReplies(): Promise<void>
 }
 
+/** The tool names this deployment registers for an executor Session. The self-check compares a Waker's tool list
+ *  against them, so a role that is granted memory or knowledge is not reported as calling an unknown tool. */
+export const EXECUTOR_TOOL_NAMES = ['orchestrator_verify', 'orchestrator_read', 'orchestrator_evidence', 'orchestrator_memory',
+  'orchestrator_knowledge', 'orchestrator_ack', 'orchestrator_thread_unrelated', 'orchestrator_thread_follow',
+  'orchestrator_trigger_handback', 'orchestrator_report'] as const
+
 export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
   const ticketId = ticket.id
   return [

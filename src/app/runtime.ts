@@ -756,7 +756,7 @@ export class Runtime extends Service implements SourceHost {
       { key: 'base', label: '起点/终点已记录', ok: !!evidence?.base && !!evidence.head, detail: evidence ? `${evidence.base?.slice(0, 8) ?? '?'}..${evidence.head?.slice(0, 8) ?? '?'}` : '缺失' },
       { key: 'review', label: '代码审查事件已记录', ok: this.flowDone(ticketId, 'review'), detail: this.flowDone(ticketId, 'review') ? 'done' : 'pending' },
       { key: 'quality', label: '质量门事件已记录', ok: this.flowDone(ticketId, 'quality'), detail: this.flowDone(ticketId, 'quality') ? 'done' : 'pending' },
-      { key: 'project', label: '项目验证与门禁通过', ok: projectBlockers.length === 0, detail: projectDetail },
+      { key: 'project', label: '项目验证与门禁', ok: projectBlockers.length === 0, detail: projectDetail },
       { key: 'screenshots', label: '界面/测试截图已交', ok: !needShots || shots.length > 0,
         detail: !needShots ? '不适用' : shots.length
           ? `${shots.length} 张：${shots.slice(0, 2).map(image => image.caption ?? basename(image.path)).join('、')}`
