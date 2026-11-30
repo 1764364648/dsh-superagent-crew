@@ -8,7 +8,7 @@ import { KV } from '../src/kv.ts'
 import { acceptProjectRisk, planProject, projectItemRequest, saveProject, updateProjectVerification, type Project } from '../src/app/projects.ts'
 import { buildReviewPacket, checkBlockers, chunkDiff, classifyCheckKind, computeReviewMetrics, dedupeFindings,
   effectiveVerificationMode, gateBlockers, globMatches, matchingIgnoreRule, multiModelBlockers, normalizeIgnoreRules,
-  normalizeRules, normalizeVerificationPolicy, parseMutationScore, recordReview, reviewBlockers, triageReviewFinding,
+  normalizeRules, normalizeVerificationPolicy, parseMutationScore, projectMergeBlockers, recordReview, reviewBlockers, triageReviewFinding,
   type VerificationCheck, type VerificationCheckKind } from '../src/app/verification.ts'
 import { postGitHubReviewComments, reviewCommentBody } from '../src/app/review-comments.ts'
 
@@ -394,3 +394,19 @@ it('posts one inline comment per open blocking finding and still posts the summa
 /** Build the reviewer request without a real worktree; the packet is only a placeholder. */
 const localRequests = (project: Project): string => projectItemRequest(store, project,
   project.workItems.find(item => item.id === 'review')!, { packet: 'BLIND PACKET', resultPath: 'C:/tmp/review.json' })
+
+it('shuts the ticket merge gate when the owning project has red evidence or a denied gate', () => {
+  const project = projectWith('high')
+  project.verification!.checks = [check('typecheck', false)]
+  expect(projectMergeBlockers(project).some(item => item.includes('typecheck'))).toBe(true)
+  const gate = project.gates.find(item => item.id === 'code-review')!
+  gate.status = 'failed'
+  gate.decision = 'failed'
+  gate.evidence = '盲审指出把鉴权逻辑删掉了'
+  expect(projectMergeBlockers(project)).toContain(`${gate.label}已被否决：盲审指出把鉴权逻辑删掉了`)
+  gate.status = 'passed'
+  gate.decision = 'passed'
+  gate.evidence = '两遍盲审通过'
+  project.verification!.checks = [check('typecheck', true)]
+  expect(projectMergeBlockers(project).filter(item => item.includes(gate.label))).toEqual([])
+})

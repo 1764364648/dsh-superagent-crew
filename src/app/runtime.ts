@@ -11,9 +11,9 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-subprocess'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { access, constants } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { lockSync } from 'proper-lockfile'
 import { Engine, key, reasonText, threadKey, type EngineForSettings, type ReceiveResult, type Ticket, type Trigger } from '../core/index.ts'
 import { allowedSender, settingsPolicy } from '../policy.ts'
@@ -21,10 +21,11 @@ import { SourceRegistry } from '../sources/registry.ts'
 import { Commands } from '../infra/commands.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, executionRoot, ticketEnvironment, type Variable } from './execution-environment.ts'
+import { isScreenshotPath, screenshotRequirement } from './evidence.ts'
 import { KNOWN_WORKER_TOOLS, governanceView, type DoctorCheck, type DoctorReport, type GovernanceView } from './views/governance.ts'
 import { listGroups, listWakers, profileOf } from './wakers.ts'
 import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjectTicket, blockProjectItem, cancelProject, decideProjectGate as decideProjectGateModel, finishProjectItem, getProject,
-  listProjects, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, reopenProjectItem as reopenProjectItemModel, saveProject, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember,
+  listProjects, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, recordDefectPrevention, reopenProjectItem as reopenProjectItemModel, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember,
   acceptProjectRisk, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
   triageProjectReviewFinding, updateProjectVerification, type Project, type ProjectPlanInput, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
 import { proposeStaffing } from './staffing.ts'
@@ -32,6 +33,7 @@ import { MemoryService } from './memory.ts'
 import { KnowledgeIndex } from './knowledge.ts'
 import { roleProfileByName } from './projects.ts'
 import { buildReviewPacket, checkBlockers, CHECK_LABELS, classifyCheckKind, effectiveVerificationMode, ensureReviewDirectory, initVerification, parseMutationScore,
+  projectMergeBlockers,
   readReviewFile, recordReviewFailure, reviewFilePath, VERIFICATION_CHECK_KINDS, type ReviewChecklist, type ReviewInput, type ReviewTriage,
   type VerificationCheck, type VerificationCheckKind } from './verification.ts'
 import { collectReviewContext, worktreeReader } from './review-context.ts'
@@ -54,7 +56,7 @@ import { StallWatch } from './stall-watch.ts'
 import { ChatProgress } from './chat-progress.ts'
 import { chatLinkOf, markBriefSent, rememberChatLink, restoreChatLinks } from './chat-links.ts'
 import { findingSummary, scanContent } from './guardrails.ts'
-import { Governance, type AttemptEvidence, type EvalResult, type MergeRecord } from './governance.ts'
+import { Governance, type Approval, type AttemptEvidence, type EvalResult, type MergeRecord } from './governance.ts'
 import { roleBudgetBreach } from './role-budget.ts'
 import { captureChatReview } from './chat-review.ts'
 import { shardSessionIds, triggerSessionId } from './shards.ts'
@@ -141,6 +143,14 @@ export class Runtime extends Service implements SourceHost {
       const report = (error: unknown) => { ctx.logger.warn('dsh-superagent: %s', String(error)) }
       const store = opened = this.store = new Store(join(machine.stateDir, 'orchestrator.sqlite'), report)
       const governance = this.governance = new Governance(store)
+      governance.onDenied(approval => {
+        if (approval.kind !== 'checkpoint') return
+        void this.reworkFromApproval(approval).catch(error => {
+          ctx.logger.warn('dsh-superagent could not start rework for denied approval %s: %s', approval.id, String(error))
+          governance.audit({ kind: 'approval', actor: 'system', action: 'rework-failed', ticket: approval.ticket,
+            detail: `${approval.id}: ${String(error).slice(0, 240)}` })
+        })
+      })
       const memory = new MemoryService(store, event => { governance.audit(event) })
       const repoRoot = process.env.DSH_SUPERAGENT_ROOT ? join(process.env.DSH_SUPERAGENT_ROOT, 'repo') : process.cwd()
       const knowledge = new KnowledgeIndex(repoRoot, event => { governance.audit(event) })
@@ -184,6 +194,10 @@ export class Runtime extends Service implements SourceHost {
           const config = store.settings().executor
           const usage = governance.usage(ticket)
           const total = usage?.totalTokens ?? 0
+          // Every turn re-sends the same system prompt, so cache reads dominated the counter and any real ticket crossed
+          // its ceiling in a couple of minutes. Ceilings count billable tokens (total minus cached re-reads); the panel
+          // still shows the raw total.
+          const billable = usage ? Math.max(0, usage.totalTokens - (usage.cacheReadTokens ?? 0)) : 0
           // Price the ticket from the same counters the panel shows; cache reads use the
           // input price and cache writes the output price as a conservative estimate.
           const costCny = usage
@@ -197,7 +211,7 @@ export class Runtime extends Service implements SourceHost {
           if (roleBudget && !this.budgetStopped.has(`role:${ticket}`)) {
             const started = Date.parse(ticketRecord?.createdAt ?? '')
             const elapsedMinutes = Number.isFinite(started) ? Math.max(0, (Date.now() - started) / 60_000) : 0
-            const breach = roleBudgetBreach(roleBudget, { totalTokens: total, elapsedMinutes, costCny })
+            const breach = roleBudgetBreach(roleBudget, { totalTokens: billable, elapsedMinutes, costCny })
             if (breach) {
               this.budgetStopped.add(`role:${ticket}`)
               governance.audit({ kind: 'budget', actor: 'executor', action: `role-${breach.metric}-limit`, ticket,
@@ -208,12 +222,12 @@ export class Runtime extends Service implements SourceHost {
                 `工单 ${ticket} 已达到岗位 ${owner?.name ?? owner?.role ?? ''} 的 ${label}上限 ${breach.limit}，已自动停止；调整岗位预算或拆分任务后重试。`)
             }
           }
-          if (config.ticketTokenLimit > 0 && total >= config.ticketTokenLimit && !this.budgetStopped.has(`ticket:${ticket}`)) {
+          if (config.ticketTokenLimit > 0 && billable >= config.ticketTokenLimit && !this.budgetStopped.has(`ticket:${ticket}`)) {
             this.budgetStopped.add(`ticket:${ticket}`)
             governance.audit({ kind: 'budget', actor: 'executor', action: 'ticket-limit', ticket,
-              detail: `Ticket reached ${total} tokens (limit ${config.ticketTokenLimit}); stopping it` })
+              detail: `Ticket reached ${billable} billable tokens (limit ${config.ticketTokenLimit}); stopping it` })
             this.engine?.stopTicket(ticket)
-            sessions.notify(`budget:${ticket}`, { ticket, limit: config.ticketTokenLimit, used: total },
+            sessions.notify(`budget:${ticket}`, { ticket, limit: config.ticketTokenLimit, used: billable },
               `工单 ${ticket} 已达到单工单 token 上限 ${config.ticketTokenLimit}，已自动停止；调整预算或拆分任务后重试。`)
           }
           if (config.monthTokenLimit > 0 && governance.monthUsage().totalTokens >= config.monthTokenLimit && !this.budgetStopped.has('month')) {
@@ -228,7 +242,8 @@ export class Runtime extends Service implements SourceHost {
         chat: {
           settings: () => store.settings().chatRouter,
           tools: agent => chatRouterTools({
-            submit: (title, request, context, name, role) => this.dispatchChatTask(agent.id, title, request, context, name, role),
+            submit: (title, request, context, name, role, testResources) => this.dispatchChatTask(agent.id, title, request, context, name, role, true,
+              undefined, testResources),
             status: async () => this.chatStatus(),
             answer: (ticketId, text) => this.answerChatTicket(agent.id, ticketId, text),
             followUp: (ticketId, text) => this.followUpChatTicket(agent.id, ticketId, text),
@@ -342,6 +357,8 @@ export class Runtime extends Service implements SourceHost {
         profileFor: ticketId => roleProfileByName(store.tickets.get(ticketId)?.execution?.waker?.role),
         get github() { return runtime.context({ kind: 'github', health: ['github'] }) },
         verification,
+        evidence: { submit: (ticketId, images, note) => this.submitScreenshots(ticketId, images, note),
+          required: ticketId => this.requiredScreenshot(ticketId) },
         requestPass: () => { passes.request() }, sendReplies: () => outbox.sent(),
         quietly: run => { this.quiet++; try { return run() } finally { this.quiet-- } } }
       this.ready = this.initialize()
@@ -467,7 +484,8 @@ export class Runtime extends Service implements SourceHost {
    * which keeps the core byte-identical to upstream while the worker Session still reads it.
    */
   private async dispatchChatTask(sessionId: string, title: string, request: string, context?: string, name?: string, role?: string,
-    link = true, staffing?: { projectId: string; itemId: string; kind: 'waker' | 'group'; id: string; name: string; role: string }): Promise<DispatchedTask> {
+    link = true, staffing?: { projectId: string; itemId: string; kind: 'waker' | 'group'; id: string; name: string; role: string },
+    testResources?: string[]): Promise<DispatchedTask> {
     const at = now()
     if (this.governance.killSwitch().active) throw new Error('全局刹车已启用：新工单不会派发。请在治理页解除后再派。')
     const requestGuard = scanContent(request, 'input')
@@ -505,7 +523,8 @@ export class Runtime extends Service implements SourceHost {
     const short = title.trim().slice(0, 120)
     const decision = this.engine.decide(id, { kind: 'accept', title: short, scope: short, reason: { code: 'explicitRouted' },
       acknowledgement: `已为「${short}」建立独立工单并派出执行。`,
-      name: name ?? `chat-task-${Date.now().toString(36).slice(-5)}` })
+      name: name ?? `chat-task-${Date.now().toString(36).slice(-5)}`,
+      ...(testResources?.length ? { testResources: testResources.map(item => item.trim()).filter(Boolean).slice(0, 12) } : {}) })
     if (decision.kind !== 'accept' || !decision.ticketId) throw new Error(`The Engine did not create a ticket for "${short}"`)
     if (link) {
       this.chatTickets.set(decision.ticketId, sessionId)
@@ -623,6 +642,43 @@ export class Runtime extends Service implements SourceHost {
   private flowDone(ticket: string, node: 'review' | 'quality' | 'release'): boolean {
     return this.governance.flows(ticket).some(event => event.node === node && event.status === 'done')
   }
+  /** The screenshot rule this ticket has not met yet, or undefined when none applies or a screenshot already exists. */
+  requiredScreenshot(ticketId: string): string | undefined {
+    const ticket = this.store.tickets.get(ticketId)
+    if (!ticket) return undefined
+    const requirement = screenshotRequirement(ticket)
+    if (!requirement) return undefined
+    return (this.governance.screenshots(ticketId)?.images.length ?? 0) > 0 ? undefined : requirement
+  }
+  /**
+   * Copy screenshots a worker submitted out of its worktree into the state directory, then record them as this ticket's
+   * evidence. A path outside the worktree, a non-image, or a stub too small to be a real capture is refused.
+   */
+  async submitScreenshots(ticketId: string, images: { path: string; caption?: string }[], note?: string) {
+    const ticket = this.store.tickets.get(ticketId)
+    if (!ticket) throw new Error('Ticket not found')
+    const root = ticket.execution?.directory
+    if (!root) throw new Error('This ticket has no workspace, so it has no screenshots to submit')
+    if (!images.length) throw new Error('Submit at least one screenshot')
+    const dest = join(this.machine.stateDir, 'screenshots', ticketId.replace(/[^A-Za-z0-9_.-]/g, '_'))
+    mkdirSync(dest, { recursive: true, mode: 0o700 })
+    const saved: { path: string; caption?: string; bytes: number }[] = []
+    for (const image of images) {
+      if (!isScreenshotPath(image.path)) throw new Error(`"${image.path}" is not an image; submit a PNG, JPEG or WebP screenshot of the screen`)
+      const source = resolve(root, image.path)
+      const inside = relative(resolve(root), source)
+      if (inside.startsWith('..') || isAbsolute(inside)) throw new Error(`"${image.path}" is outside this ticket's workspace; screenshots must come from the work you did here`)
+      const bytes = statSync(source, { throwIfNoEntry: false })?.size ?? 0
+      if (bytes < 8_000) throw new Error(`"${image.path}" is ${bytes} bytes, which is not a real screenshot; capture the actual interface or device screen`)
+      const target = join(dest, `${saved.length + 1}-${basename(source).replace(/[^A-Za-z0-9_.-]/g, '_')}`)
+      copyFileSync(source, target)
+      saved.push({ path: target, ...(image.caption ? { caption: image.caption } : {}), bytes })
+    }
+    const record = this.governance.saveScreenshots(ticketId, saved, ticket.assignments.at(-1)?.id, note)
+    const requirement = screenshotRequirement(ticket)
+    return { saved: saved.length, total: record.images.length, paths: saved.map(item => item.path),
+      ...(requirement ? { requirement } : {}) }
+  }
   /** Recompute the real merge gate; this is the single authority used by the panel and the merge action. */
   mergeCheck(ticketId: string): { allowed: boolean; checks: { key: string; label: string; ok: boolean; detail: string }[]; record?: MergeRecord } {
     const ticket = this.store.tickets.get(ticketId)
@@ -635,15 +691,46 @@ export class Runtime extends Service implements SourceHost {
     const record = this.store.get(KV.governance.merge(ticketId))
     const pending = this.governance.approvals().some(item => item.ticket === ticketId && item.state === 'pending')
     const checkpoint = this.governance.approvedCheckpoint(ticketId, 'merge')
+    // A UI change or a run on a declared device must hand over the real screen; the gate refuses without one.
+    const needShots = screenshotRequirement(ticket, evidence?.files ?? [])
+    const shots = this.governance.screenshots(ticketId)?.images ?? []
     // A merge is a human checkpoint by default: the first check raises one pending request with the head and report as evidence.
     // A reverted merge is not merged, so it needs a fresh checkpoint before it can be merged again.
     if (!checkpoint && (!record || record.revertedAt)) {
+      const repository = this.store.settings().executor.repository || 'repository'
+      const files = evidence?.files ?? []
+      const fileLines = files.slice(0, 10).map(file => {
+        const add = file.additions === null ? '?' : `+${file.additions}`
+        const del = file.deletions === null ? '?' : `-${file.deletions}`
+        return `${file.path}  ${add} ${del}`
+      })
+      const evidenceText = [
+        `仓库：${repository}`,
+        `提交：${evidence?.base?.slice(0, 8) ?? '?'}..${evidence?.head?.slice(0, 8) ?? '?'}`,
+        `改动：${files.length} 个文件`,
+        ...fileLines,
+        files.length > 10 ? `…还有 ${files.length - 10} 个文件` : '',
+        evidence?.stat ? `统计：\n${evidence.stat.slice(0, 1200)}` : '',
+        evidence?.reportSummary ? `报告：${evidence.reportSummary.slice(0, 300)}` : '',
+      ].filter(Boolean).join('\n').slice(0, 3800)
       this.governance.requestCheckpoint({ ticket: ticketId, subject: 'merge',
-        detail: `Merge ${ticket.title} into ${this.store.settings().executor.repository || 'repository'}`,
-        evidence: `report=${report ?? 'none'}; head=${evidence?.head ?? 'unknown'}; files=${evidence?.files.length ?? 0}`,
+        detail: `Merge ${ticket.title} into ${repository}`,
+        evidence: evidenceText,
+        diff: evidence?.patch,
+        diffTruncated: evidence?.truncated,
+        ...(shots.length ? { screenshots: shots.map(image => ({ path: image.path,
+          ...(image.caption ? { caption: image.caption } : {}) })) } : {}),
         minutes: 120 })
     }
     const repository = this.store.settings().executor.repository
+    // A ticket that came from a project inherits that project's hard verification gate. Without this, a failed blind
+    // review, a red typecheck, or an open defect could still merge through the ticket route while the project route
+    // stays shut — the exact hole where a model's broken edit slips into the repository.
+    const owner = listProjects(this.store).find(item => item.workItems.some(work => work.ticketId === ticketId))
+    const projectBlockers = owner ? projectMergeBlockers(owner) : []
+    const projectDetail = !owner ? '不属于任何项目，靠合并人审'
+      : !owner.verification?.policy?.enforced ? '项目未启用强验证，靠合并人审'
+        : projectBlockers.length ? projectBlockers.slice(0, 4).join('；') : '验证证据齐全'
     const checks = [
       { key: 'ended', label: '工单已结束', ok: !!ticket.ended, detail: ticket.ended?.at ?? '仍开放' },
       { key: 'report', label: '最新报告 ready', ok: report === 'ready', detail: report ?? '没有报告' },
@@ -651,6 +738,11 @@ export class Runtime extends Service implements SourceHost {
       { key: 'base', label: '起点/终点已记录', ok: !!evidence?.base && !!evidence.head, detail: evidence ? `${evidence.base?.slice(0, 8) ?? '?'}..${evidence.head?.slice(0, 8) ?? '?'}` : '缺失' },
       { key: 'review', label: '代码审查事件已记录', ok: this.flowDone(ticketId, 'review'), detail: this.flowDone(ticketId, 'review') ? 'done' : 'pending' },
       { key: 'quality', label: '质量门事件已记录', ok: this.flowDone(ticketId, 'quality'), detail: this.flowDone(ticketId, 'quality') ? 'done' : 'pending' },
+      { key: 'project', label: '项目验证与门禁未通过', ok: projectBlockers.length === 0, detail: projectDetail },
+      { key: 'screenshots', label: '界面/测试截图已交', ok: !needShots || shots.length > 0,
+        detail: !needShots ? '不适用' : shots.length
+          ? `${shots.length} 张：${shots.slice(0, 2).map(image => image.caption ?? basename(image.path)).join('、')}`
+          : `缺少：${needShots}` },
       { key: 'approval', label: '没有待审批命令', ok: !pending, detail: pending ? '仍有 pending 审批' : '无' },
       { key: 'checkpoint', label: '合并人审已通过', ok: !!checkpoint, detail: checkpoint ? `审批 ${checkpoint.id}` : '需要一位人审批准合并检查点（已发起）' },
       { key: 'repository', label: '仓库已配置', ok: !!repository, detail: repository || 'execution.repository 为空' },
@@ -819,9 +911,16 @@ export class Runtime extends Service implements SourceHost {
   }
 
   /** Reopen a blocked item and dispatch a fresh ticket for the same role. */
-  reopenProjectItem(id: string, itemId: string, reason: string, actor: string): Project {
+  async reopenProjectItem(id: string, itemId: string, reason: string, actor: string): Promise<Project> {
     const project = reopenProjectItemModel(this.store, id, itemId, reason, actor)
     this.governance.audit({ kind: 'config', actor, action: 'project-reopen', detail: `${id} ${itemId}: ${reason}` })
+    // A reopened item only becomes pending, and nothing else wakes the scheduler for a project whose last ticket already
+    // ended; the promise this method makes of a fresh ticket needs the dispatch here or the item waits forever.
+    if (project.status === 'active' && nextReadyItems(project).some(ready => ready.id === itemId)) {
+      try { return await this.startProject(id, itemId, actor) } catch (error) {
+        this.ctx.logger.warn('dsh-superagent could not dispatch reopened item %s of %s: %s', itemId, id, String(error))
+      }
+    }
     return project
   }
   /** Attach a real GitHub PR and its check rollup to the project; the release gate reads the rollup. */
@@ -1044,6 +1143,20 @@ export class Runtime extends Service implements SourceHost {
       detail: `${project.id} ${item.id}: ${result.verdict}, ${result.findings?.length ?? 0} findings, ${result.coverage ?? 'complete'}`
         + `${model ? `, model ${model.provider}/${model.model}` : ', model unknown'}`
         + `${usage?.totalTokens ? `, ${usage.totalTokens} tokens` : ''}${durationMs !== undefined ? `, ${Math.round(durationMs / 1000)}s` : ''}` })
+    // A failed blind review is the same contract as a failed check: the work goes back, with the finding.
+    if (result.verdict === 'failed') {
+      const run = recorded.verification?.reviews.filter(item => item.pass === pass).at(-1)
+      const blocking = (run?.findings ?? []).filter(finding =>
+        !finding.ignored && !finding.resolved && (finding.severity === 'critical' || finding.severity === 'major'))
+      const summary = result.summary ? `：${result.summary}` : ''
+      const reason = `盲审第 ${pass} 遍未通过（${blocking.length} 条阻塞发现）${summary}`
+      this.governance.audit({ kind: 'system', actor: 'System', action: 'project-rework',
+        detail: `${project.id} ${item.id}: ${reason.slice(0, 200)}` })
+      // One defect per blocking finding: severity travels with it, so a `major` cannot be closed as a cosmetic note.
+      return requeueAfterFailedQuality(this.store, project.id, reason, 'System', 3,
+        blocking.map(finding => ({ title: `盲审：${finding.issue}`, severity: finding.severity,
+          evidence: finding.evidence ?? finding.issue })))
+    }
     return recorded
   }
 
@@ -1139,6 +1252,17 @@ export class Runtime extends Service implements SourceHost {
     return project
   }
   /** Run tool evidence as QA: commands are classified so the gate can tell typecheck/build/test/SAST/mutation apart. */
+  /**
+   * A person (or the fixer's report pipeline) records the cause and the regression case a defect owes. Nothing here
+   * closes a defect: the QA run still has to come back green afterwards.
+   */
+  recordProjectDefectPrevention(id: string, defectId: string, input: { rootCause?: string; regressionCase?: string }, actor: string): Project {
+    const project = recordDefectPrevention(this.store, id, defectId, input, actor)
+    this.governance.audit({ kind: 'system', actor, action: 'defect-prevention',
+      detail: `${id} ${defectId}: 根因 ${input.rootCause ? '已记' : '未给'}；回归用例 ${input.regressionCase ? '已记' : '未给'}` })
+    return project
+  }
+
   async runProjectQuality(id: string, input: string[] | { commands?: string[]; checks?: { kind?: string; command: string }[] }, actor: string): Promise<Project> {
     const project = getProject(this.store, id)
     if (!project) throw new Error('项目不存在')
@@ -1184,6 +1308,34 @@ export class Runtime extends Service implements SourceHost {
     saveProject(this.store, project)
     this.governance.audit({ kind: 'system', actor, action: 'project-quality',
       detail: `${id}: ${checks.filter(check => check.ok).length}/${checks.length} check(s) passed · ${checks.map(check => `${check.kind}${check.mutationScore !== undefined ? ` ${check.mutationScore}%` : ''}`).join(', ')}` })
+    if (status === 'failed') {
+      const failed = checks.filter(check => !check.ok)
+      const reason = failed.length ? `质量检查不合格：${failed.map(check => `${CHECK_LABELS[check.kind]}未通过：${check.command}`).join('；')}`
+        : `质量检查不合格：${checkBlockers(project, false).join('；')}`
+      // Each failing command is its own defect carrying the command and its output tail.
+      const failures = failed.length
+        ? failed.map(check => ({ title: `${CHECK_LABELS[check.kind]}未通过：${check.command}`, severity: 'major' as const,
+          checkKind: check.kind, command: check.command,
+          evidence: `${check.command}\n${check.output.slice(-1200)}` }))
+        : checkBlockers(project, false).map(blocker => ({ title: blocker, severity: 'major' as const, evidence: blocker }))
+      const requeued = requeueAfterFailedQuality(this.store, id, reason, actor, 3, failures)
+      this.governance.audit({ kind: 'system', actor, action: 'project-rework',
+        detail: `${id}: ${reason.slice(0, 200)}` })
+      return requeued
+    }
+    // A green run is the verification evidence: defects the implementer fixed close only when cause and regression
+    // case are on record; otherwise they stay in `verification` and the gate keeps refusing.
+    if ((project.defects ?? []).some(defect => defect.status === 'fixed' || defect.status === 'verification')) {
+      const proof = checks.map(check => `${check.kind} ✓ ${check.command}`).join('；')
+      const settled = settleDefectsAfterQuality(this.store, id, true, proof, actor)
+      this.governance.audit({ kind: 'system', actor, action: 'defect-closed',
+        detail: `${id}: 关闭 ${settled.closed.join('、') || '无'}，验证证据 ${proof.slice(0, 160)}` })
+      if (settled.refused.length) {
+        this.governance.audit({ kind: 'system', actor, action: 'defect-close-refused',
+          detail: `${id}: 质检全绿但 ${settled.refused.join('；')}，缺陷留在验证中，门禁继续拦` })
+      }
+      return settled.project
+    }
     return project
   }
 
@@ -1458,6 +1610,50 @@ export class Runtime extends Service implements SourceHost {
     return this.followUpChatTicket(chatId, ticketId, text)
   }
 
+  /**
+   * A denied checkpoint is a human rework request: attach a follow-up with the denial reason to the
+   * ticket's own worker, resuming an ended ticket in the worktree it already owns. The worker must
+   * triage the reason first and ask the approver when it is not actionable, rather than guessing.
+   */
+  async reworkFromApproval(approval: Approval): Promise<{ ticket_id: string; trigger_id: string; resumed: boolean }> {
+    if (approval.state !== 'denied') throw new Error(`Approval ${approval.id} is not denied`)
+    if (approval.kind !== 'checkpoint') throw new Error(`Approval ${approval.id} is not a checkpoint`)
+    const reason = (approval.note ?? '').trim()
+    if (!reason) throw new Error(`Approval ${approval.id} was denied without a reason`)
+    const ticket = this.store.tickets.get(approval.ticket)
+    if (!ticket) throw new Error(`Unknown ticket ${approval.ticket}`)
+    const label = approval.subject ?? approval.category ?? 'checkpoint'
+    const id = key('approval-rework', approval.id, String(Date.now()), Math.random().toString(36).slice(2, 8))
+    const text = [
+      '上一轮审批被拒绝，现在要求返工。',
+      `审批：${approval.id}（${label}）`,
+      `工单：${ticket.id}`,
+      `拒绝理由：${reason}`,
+      '',
+      '先判断这个理由是否明确到可以直接执行，不要先改代码。',
+      '只有理由能落到具体文件、位置、行为或期望结果时，才开始修改。',
+      '如果理由模糊、矛盾、只表达“不对/再改改/优化一下”却没说什么不对，或你无法确定要改哪里：',
+      '1. 不要猜，不要编辑任何文件，不要提交审批；',
+      '2. 立即调用 orchestrator_report，state=progress，summary 写“需要审批人澄清”，human_action 用中文提出 1 到 3 个具体问题；',
+      '3. 问题里要写清你已经理解的部分、卡住的地方，以及请审批人选择或补充的具体项；',
+      '4. 工单保持打开，等审批人回答；回答到达后再继续。',
+      '',
+      '只有理由明确，或你通过提问拿到了回答后，才基于当前工作区做最小修改，只修这个理由指出的问题；不要重做已完成的工作，不要绕过审批门禁。改完重新提交当前审批，并在报告里逐条说明你如何满足该理由。',
+    ].join('\n')
+    const trigger: Trigger = {
+      id, source: 'chat', threads: [{ source: 'chat', id: chatThreadKey(`approval:${ticket.id}`) }],
+      actor: { source: 'chat', id: 'approval-gate' }, human: true, addressed: 'direct', at: now(), text,
+      meta: { approval: approval.id, ticket: ticket.id, rework: true, reason },
+    }
+    const received = this.engine.receive(trigger)
+    if (received !== 'stored') throw new Error(`Rework trigger was not stored: ${received}`)
+    this.engine.attach(ticket.id, id, `Rework after denied approval ${approval.id}`)
+    this.governance.audit({ kind: 'approval', actor: 'system', action: 'rework', ticket: ticket.id,
+      detail: `${approval.id}: ${reason.slice(0, 240)}` })
+    this.governance.recordFlow(ticket.id, 'work', 'active', `rework ${approval.id}`)
+    return { ticket_id: ticket.id, trigger_id: id, resumed: !!ticket.ended }
+  }
+
   /** Live startup diagnostics plus every governance projection; a check never changes configuration. */
   private async governanceReport(): Promise<DoctorReport> {
     const checks: DoctorCheck[] = []
@@ -1584,6 +1780,7 @@ export class Runtime extends Service implements SourceHost {
       runProjectRelease: (id, input, actor) => this.runProjectRelease(id, input, actor),
       rollbackProjectRelease: (id, evidence, actor) => this.rollbackProjectRelease(id, evidence, actor),
       runProjectQuality: (id, commands, actor) => this.runProjectQuality(id, commands, actor),
+      recordProjectDefectPrevention: (id, defectId, input, actor) => this.recordProjectDefectPrevention(id, defectId, input, actor),
       refreshProjectIntake: (id, actor) => this.refreshProjectIntake(id, actor),
       retryProjectIntegration: (id, actor) => this.retryProjectIntegration(id, actor),
       cancelProject: (id, actor) => this.cancelProject(id, actor),

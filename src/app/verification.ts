@@ -866,14 +866,33 @@ export function checkBlockers(project: Project, includeMutation = true): string[
   return blockers
 }
 
+const DEFECT_LABELS: Record<string, string> = { open: '待修复', 'in-progress': '修复中', fixed: '待验证',
+  verification: '验证中', reopened: '复验未通过' }
+
+/** A defect that is not `closed` keeps the gate shut; the fixer cannot self-close and QA evidence must close it. */
+function defectBlockers(project: Project): string[] {
+  return (project.defects ?? [])
+    .filter(defect => defect.status !== 'closed' && defect.status !== 'deferred')
+    .map(defect => {
+      const head = `缺陷 ${defect.id}（${defect.severity}·${DEFECT_LABELS[defect.status] ?? defect.status}`
+        + `${defect.recurring ? `·复发 ${defect.recurring} 次` : ''}）未关闭：${defect.title}`
+      // A fixed defect still owes its definition of done; say which part is missing instead of a bare "not closed".
+      if (defect.status !== 'fixed' && defect.status !== 'verification') return head
+      const gaps = [!defect.rootCause?.trim() ? '根因分析' : '', !defect.regressionCase?.trim() ? '回归用例' : '']
+        .filter(Boolean)
+      return gaps.length ? `${head}（缺${gaps.join('、')}）` : head
+    })
+}
+
 /** Gate-specific blockers, shared by the gate state machine and the approve endpoint. */
 export function gateBlockers(project: Project, gateId: ProjectGate['id']): string[] {
   const policy = project.verification?.policy
   if (!policy?.enforced) return []
-  if (gateId === 'code-review') return reviewBlockers(project)
-  if (gateId === 'qa') return checkBlockers(project, false)
+  const defects = defectBlockers(project)
+  if (gateId === 'code-review') return [...reviewBlockers(project), ...defects]
+  if (gateId === 'qa') return [...checkBlockers(project, false), ...defects]
   if (gateId === 'release') {
-    const blockers = [...reviewBlockers(project), ...checkBlockers(project, true)]
+    const blockers = [...reviewBlockers(project), ...checkBlockers(project, true), ...defects]
     const securityGate = project.gates.find(gate => gate.id === 'security')
     if (project.risk === 'high' && securityGate && securityGate.status !== 'passed')
       blockers.push('高风险项目的安全门尚未通过')
@@ -883,7 +902,19 @@ export function gateBlockers(project: Project, gateId: ProjectGate['id']): strin
 }
 
 export function verificationBlockers(project: Project): string[] {
-  return [...reviewBlockers(project), ...checkBlockers(project, true)]
+  return [...reviewBlockers(project), ...checkBlockers(project, true), ...defectBlockers(project)]
+}
+
+/**
+ * The project's verdict against a ticket that belongs to it: the same evidence the project gate refuses on, plus any
+ * gate a person already denied. A ticket merge must respect this, otherwise a failed review or a red check could still
+ * reach the repository through the ticket route while the project route stays shut.
+ */
+export function projectMergeBlockers(project: Project): string[] {
+  const denied = (project.gates ?? [])
+    .filter(gate => gate.status === 'failed' || gate.decision === 'failed')
+    .map(gate => `${gate.label}已被否决：${gate.evidence?.slice(0, 120) || '未写理由'}`)
+  return [...verificationBlockers(project), ...denied]
 }
 
 /** Compact lines for the panel and events; no model verdict is presented as a passed gate. */
