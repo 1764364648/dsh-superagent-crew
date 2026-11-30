@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-subprocess'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { access, constants } from 'node:fs/promises'
@@ -565,13 +565,19 @@ export class Runtime extends Service implements SourceHost {
   private async gitWithEnv(directory: string, args: string[], env: Record<string, string>): Promise<string> {
     return (await runAsWorker(this.ctx.subprocess, ['git', ...args], directory, this.lifetime, env)).trim()
   }
-  /** The tree of the whole worktree, including untracked files, built in a temporary index. */
+  /** The tree of the whole worktree, including untracked and already-staged (even ignored) files, built in a
+   * temporary copy of the real index so `git add -A` at merge time cannot commit anything the review never saw. */
   private async workingTree(directory: string, revision: string): Promise<string> {
     if (!revision) return ''
     const scratch = mkdtempSync(join(tmpdir(), 'dsh-tree-'))
     try {
       const env = { GIT_INDEX_FILE: join(scratch, 'index') }
-      await this.gitWithEnv(directory, ['read-tree', revision], env)
+      // Starting from HEAD alone would drop a force-added ignored file that is already in the real index; merge's
+      // `git add -A` still commits it. Copy the real index first, then fold in the working tree.
+      const indexPath = await this.git(directory, ['rev-parse', '--git-path', 'index']).catch(() => '')
+      const source = indexPath ? (isAbsolute(indexPath) ? indexPath : join(directory, indexPath)) : ''
+      if (source && existsSync(source)) copyFileSync(source, env.GIT_INDEX_FILE)
+      else await this.gitWithEnv(directory, ['read-tree', revision], env)
       await this.gitWithEnv(directory, ['add', '-A'], env)
       const tree = await this.gitWithEnv(directory, ['write-tree'], env)
       return /^[0-9a-f]{7,40}$/.test(tree) ? tree : ''
