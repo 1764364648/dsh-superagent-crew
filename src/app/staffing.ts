@@ -4,14 +4,15 @@
  * The project manager model is the only staffing authority: it decides how many seats this project needs and which
  * named digital employee fills each seat. The server does not impose a type baseline, a core-seat list, a head-count
  * cap, a UI keyword rule or a deterministic fallback roster. It only checks facts that would make the answer unusable:
- * real role ids, real enabled employee ids, no duplicate seat or person, at least one person, and every person the
- * requirement explicitly pinned. If the model cannot answer, project creation fails instead of inventing a team.
+ * real role ids, real enabled employee ids, no duplicate seat or person, at least one person, every person the
+ * requirement explicitly pinned, and the independent review/QA seats that are the quality checks themselves. If the
+ * model cannot answer, project creation fails instead of inventing a team.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-llm'
 import type { RoleModel } from '../policy.ts'
 import type { Store } from './store.ts'
-import { checkedStaffingRoles, classifyRequirement, classifyRisk,
+import { assuranceWaiversFrom, checkedStaffingRoles, classifyRequirement, classifyRisk, requiredAssuranceRoles,
   ROLE_LIBRARY, type ProjectRisk, type ProjectRoleId, type ProjectStaffing, type ProjectType } from './projects.ts'
 import { listWakers, type Waker } from './wakers.ts'
 
@@ -104,9 +105,9 @@ export const STAFFING_SYSTEM_PROMPT = [
   '你是这个项目的项目经理（项目负责人），也是唯一决定项目派谁上场的人。你自己判断这个项目需要几个岗位、具体点哪几个数字员工，不套用任何固定编组、固定人数或关键词规则。',
   '你负责回答“这个项目要哪几个岗位、每个岗位由谁做、为什么”，不写代码、不替岗位做方案、不替产品定需求、不替技术定架构。',
   '编组方法：先把需求还原成这次真正要交付的结果，再列出必须发生的工作（例如澄清范围、设计、实现、验证、审查、发布、运营）；判断每块工作是全程持续、阶段出现，还是可以合并到别的岗位；再看工作量、并行分支、依赖关系、风险高低和验收强度。最后由这些事实推导人数，而不是先套一个团队规模。',
-  '人数判断：项目范围越大、交付物越多、可并行的独立工作越多、风险或验收要求越高，通常需要越多岗位；范围小、工作强依赖、一个人能连续完成时，就少点人甚至只点一个人。没有默认团队规模，没有必须包含的岗位，没有按项目类型规定的核心工序，也没有人数上限。不要为了看起来完整而凑岗位，也不要因为项目小就默认少点人。',
+  '人数判断：项目范围越大、交付物越多、可并行的独立工作越多、风险或验收要求越高，通常需要越多岗位；范围小、工作强依赖、一个人能连续完成时，就少点人。没有默认团队规模，没有按项目类型规定的核心工序，也没有人数上限。但除非用户明确说不需要，独立代码审查 role=reviewer 和 QA role=qa 是质量门本身，必须各有一个岗位，不能合并、不能省略；高风险或安全项目同样默认必须有 security 岗位。',
   '点名原则：每个岗位只能点一个人；同一个人不能同时占两个岗位；只能点员工名单里已启用的人；只能使用岗位库里的岗位 id；用户点名必须上场的人不能漏掉。这些是让点名结果能落地的基本完整性，不是固定编组。',
-  '职责怎么切由你判断：你可以把实现、验证、审查合并进少数岗位，也可以拆成多个独立岗位；如果拆出独立审查或 QA，就让不同的人来做。高风险项目是否需要独立安全岗、是否需要独立发布岗，也由你根据风险判断。',
+  '职责怎么切由你判断：实现工作可以合并、可以拆分；但除非用户明确说不需要，独立代码审查和 QA 必须由不同的人承担，不能由实现者自审或自证。高风险或安全项目默认还要有独立的安全岗；发布岗是否需要由你根据发布范围判断。',
   '实现顺序由你负责判断，也必须由你给出一条理由：如果用户明确说先前端后后端，就按用户说的顺序；用户没有明确说时，你自己判断先做哪一个实现岗位，并明确说明为什么它必须在前。不要留空，不要套用“后端天然在前”，也不要因为岗位名称顺手排。',
   '需求没有写清的地方按最小范围假设，并在 rationale 标注；不要编造人数、工期、预算、员工或岗位。只输出 JSON，不要 Markdown 代码块。',
 ].join('\n')
@@ -173,7 +174,11 @@ const promptFor = (input: StaffingInput, type: ProjectType, risk: ProjectRisk, r
   `需求：${input.title ? `${input.title}\n` : ''}${input.requirement}`,
   '',
   `项目类型参考：${TYPE_NAMES[type]}；风险参考：${risk === 'high' ? '高' : risk === 'medium' ? '中' : '低'}。这两个只是背景，不限制你选哪些岗位、选几个人。`,
-  '现在由你决定：这个项目要开几个岗位，每个岗位具体点哪一个已启用的数字员工。没有默认人数，也没有必须包含的岗位。',
+  '现在由你决定：这个项目要开几个岗位，每个岗位具体点哪一个已启用的数字员工。人数和其余岗位由你决定，没有默认人数。',
+  '检查岗规则：默认独立代码审查（reviewer）和 QA 必须各有一个岗位；高风险或安全项目默认还必须有 security。只有用户明确说不需要某个检查岗时，才允许不安排该岗位；模型不能自行省略。这不是固定编组，你仍然决定由谁担任。',
+  ...(assuranceWaiversFrom(input.requirement).length
+    ? [`用户已明确说明这些检查岗不需要上场：${assuranceWaiversFrom(input.requirement).map(role => ROLE_LIBRARY[role].name).join('、')}。这些岗位可以不安排，其余岗位仍由你判断。`]
+    : []),
   pinned.length
     ? `用户点名必须上场：${pinned.map(waker => `${waker.id}（${waker.name}）`).join('、')}。请把他们放进团队，并为他们各选一个合适岗位。`
     : '用户没有指定必须上场的员工。',
@@ -188,7 +193,7 @@ const promptFor = (input: StaffingInput, type: ProjectType, risk: ProjectRisk, r
   roleCatalog(),
   '',
   '输出要求：',
-  '1. 你可以只点 1 个人，也可以点多个；人数完全由你决定。',
+  '1. 默认 reviewer 和 qa 必须各占一个岗位，缺一个都会被退回；用户已明确豁免的检查岗除外。',
   '2. 每个岗位点一个人；同一个人不能占两个岗位；不要重复岗位。',
   '3. 用户点名的人必须出现在 team 里。',
   '4. 如果团队里有两个以上会改代码/产出的实现岗位（例如 frontend、backend、mobile、implementer、data），你必须在 order 数组里给出先后顺序，并用 orderReason 说明为什么这样排；只有一个实现岗位时 order 为 []、orderReason 为空字符串。',
@@ -199,11 +204,16 @@ const promptFor = (input: StaffingInput, type: ProjectType, risk: ProjectRisk, r
   '{"team":[{"role":"implementer","wakerId":"w-xxxx","reason":"这个人负责实现"}],"order":[],"orderReason":"","rationale":"一句话说明人数与分工"}',
 ].join('\n')
 
-const checkedProposal = (proposal: Proposal, roster: Waker[], pinnedIds: string[], type: ProjectType,
-  statedOrder: readonly ProjectRoleId[] = []):
+const checkedProposal = (proposal: Proposal, roster: Waker[], pinnedIds: string[], type: ProjectType, risk: ProjectRisk,
+  statedOrder: readonly ProjectRoleId[] = [], waivers: readonly ProjectRoleId[] = []):
   { roles: ProjectRoleId[]; assignments: { role: ProjectRoleId; wakerId: string }[]; order: ProjectRoleId[]; orderReason: string } => {
   if (!proposal.team.length) throw new Error('team 为空：项目经理模型没有点名任何员工')
   const roles = checkedStaffingRoles(proposal.team.map(entry => entry.role))
+  const missingAssurance = requiredAssuranceRoles(risk, type, waivers).filter(role => !roles.includes(role))
+  if (missingAssurance.length) {
+    throw new Error(`缺少独立检查岗位：${missingAssurance.map(role => ROLE_LIBRARY[role].name).join('、')}；`
+      + '默认必须保留独立审查和 QA。只有用户明确说不需要某个检查岗时才能豁免')
+  }
   const assignedRoles = new Set<ProjectRoleId>()
   const assignedIds = new Set<string>()
   const assignments: { role: ProjectRoleId; wakerId: string }[] = []
@@ -271,7 +281,8 @@ export const proposeStaffing = async (ctx: Context, store: Store, input: Staffin
         ? prompt
         : `${prompt}\n\n上一次输出：\n${proposal ? compactProposal(proposal) : ''}\n校验错误：${errorText}\n请只输出修正后的 JSON，不要解释。`, 8000)
       proposal = parseProposal(answer)
-      const checked = checkedProposal(proposal, roster, pinned.map(waker => waker.id), type, input.executionOrder)
+      const checked = checkedProposal(proposal, roster, pinned.map(waker => waker.id), type, risk, input.executionOrder,
+        assuranceWaiversFrom(input.requirement))
       const effectiveReason = input.executionOrder?.length
         ? (input.executionOrderReason?.trim() || '用户指定') : checked.orderReason
       return {

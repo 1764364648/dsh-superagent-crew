@@ -26,6 +26,29 @@ export type ProjectRoleId = 'pm' | 'delivery' | 'research' | 'tech-lead' | 'dba'
 export const PROJECT_ROLE_IDS = ['pm', 'delivery', 'research', 'tech-lead', 'dba', 'ux', 'security', 'frontend',
   'backend', 'mobile', 'data', 'performance', 'compliance', 'implementer', 'debugger', 'reviewer', 'qa',
   'ui-operator', 'devops', 'docs', 'release'] as const
+/** The two independent checks every project must keep, whoever the model names. Without them there is no review or
+ *  QA path at all. This is a checkpoint invariant, not a fixed roster: the model still chooses every employee and
+ *  every other seat. A person can explicitly opt out of a check; then that seat's gate is waived. */
+export const ASSURANCE_ROLES: readonly ProjectRoleId[] = ['reviewer', 'qa']
+/** Explicit user opt-outs, never inferred from project type or risk by the server. */
+export function assuranceWaiversFrom(text: string): ProjectRoleId[] {
+  const patterns: { role: ProjectRoleId; after: RegExp; before: RegExp }[] = [
+    { role: 'reviewer', after: /(不需要|不用|跳过|免去|别安排|不要)[^，。；,;]{0,10}(代码审查|代码评审|审查岗|评审岗|reviewer|code review)/i,
+      before: /(代码审查|代码评审|审查岗|评审岗|reviewer|code review)[^，。；,;]{0,10}(不用|不需要|跳过|免去|别安排|不要)/i },
+    { role: 'qa', after: /(不需要|不用|跳过|免去|别安排|不要)[^，。；,;]{0,10}(qa|质量保证|质量岗|测试岗|测试人员|测试员|测试工程师|测试(?!环境|数据|账号|服务器|用例|覆盖|工具|框架))/i,
+      before: /(qa|质量保证|质量岗|测试岗|测试人员|测试员|测试工程师|测试(?!环境|数据|账号|服务器|用例|覆盖|工具|框架))[^，。；,;]{0,10}(不用|不需要|跳过|免去|别安排|不要)/i },
+    { role: 'security', after: /(不需要|不用|跳过|免去|别安排|不要)[^，。；,;]{0,10}(安全审查|安全评审|安全岗|security)/i,
+      before: /(安全审查|安全评审|安全岗|security)[^，。；,;]{0,10}(不用|不需要|跳过|免去|别安排|不要)/i },
+  ]
+  return patterns.filter(pattern => pattern.after.test(text) || pattern.before.test(text)).map(pattern => pattern.role)
+}
+/** Seats that cannot be omitted for this project's risk/type unless the person explicitly waived them. */
+export function requiredAssuranceRoles(risk: ProjectRisk, type: ProjectType, waivers: readonly ProjectRoleId[] = []): ProjectRoleId[] {
+  const waived = new Set(waivers)
+  const roles: ProjectRoleId[] = ASSURANCE_ROLES.filter(role => !waived.has(role))
+  if ((risk === 'high' || type === 'security') && !waived.has('security')) roles.push('security')
+  return roles
+}
 /** Roles that change the source: a failed quality run or a denied approval must reach one of them, never only the
  *  generic implementer. A UI project's `implement` seat is `frontend`, and it owns rework and defect hand-in too. */
 export const IMPLEMENT_ROLES: readonly ProjectRoleId[] = ['implementer', 'debugger', 'frontend', 'backend', 'mobile', 'data']
@@ -264,6 +287,8 @@ export interface Project {
   rationale: string
   /** Provenance of the team composition; absent on projects created before model-led staffing. */
   staffing?: ProjectStaffing
+  /** Check seats the person explicitly said not to staff; absent means the default assurance seats are mandatory. */
+  assuranceWaivers?: ProjectRoleId[]
   currentItemId?: string
   /** Implementation seats in the order work must happen; absent when no order has been declared. */
   executionOrder?: ProjectRoleId[]
@@ -1239,13 +1264,12 @@ function withFlowSkills(items: ProjectWorkItem[]): ProjectWorkItem[] {
 }
 
 /** Add the high-risk security checkpoint before implementation; it is a real ticket, not a paper sign-off. */
-function workItemsFor(project: Pick<Project, 'type' | 'risk' | 'team' | 'requirement'>): ProjectWorkItem[] {
-  const staffed = new Set(project.team.map(member => member.role))
+function workItemsFor(project: Pick<Project, 'type' | 'risk' | 'team' | 'requirement' | 'assuranceWaivers'>): ProjectWorkItem[] {
   // Build the full template, then remove unstaffed seats in `pruneWorkItems`. Filtering first would erase the
   // intermediate stage (for example devops) before its downstream task could inherit what that stage used to wait for.
   const items = baseWorkItemsFor(project)
-  if (project.risk !== 'high' || project.type === 'security' || !staffed.has('security')) {
-    return withFlowSkills(pruneWorkItems(withSpecialistWorkItems(project, items), project.team))
+  if (project.risk !== 'high' || project.type === 'security') {
+    return withFlowSkills(pruneWorkItems(withSpecialistWorkItems(project, items), project))
   }
   const member = project.team.find(item => item.role === 'security')
   const designId = project.type === 'release' ? '' : project.type === 'ui' ? 'ux-spec' : project.type === 'bugfix' ? 'triage' : 'tech-design'
@@ -1266,7 +1290,7 @@ function workItemsFor(project: Pick<Project, 'type' | 'risk' | 'team' | 'require
   if (release && !items.some(item => item.id === 'implement' || item.id === 'fix')) {
     release.dependsOn = [...new Set([...release.dependsOn, 'security-review'])]
   }
-  return withFlowSkills(pruneWorkItems(withSpecialistWorkItems(project, items), project.team))
+  return withFlowSkills(pruneWorkItems(withSpecialistWorkItems(project, items), project))
 }
 
 /** Add real work for signal-selected specialists, then wire the existing review/QA/release chain around them. */
@@ -1375,9 +1399,19 @@ function withSpecialistWorkItems(project: Pick<Project, 'type' | 'team'>, items:
   return result
 }
 
-function pruneWorkItems(items: ProjectWorkItem[], team: Project['team']): ProjectWorkItem[] {
-  const staffed = new Set(team.map(member => member.role))
-  const kept = items.filter(item => staffed.has(item.role))
+function pruneWorkItems(items: ProjectWorkItem[], project: Pick<Project, 'type' | 'risk' | 'team' | 'assuranceWaivers'>): ProjectWorkItem[] {
+  const staffed = new Set(project.team.map(member => member.role))
+  const waived = new Set(project.assuranceWaivers ?? [])
+  // Review and QA are not optional stages that disappear with an unstaffed seat. They stay in the DAG even when the
+  // model forgot the seat, so a project stops at the missing checkpoint instead of letting release inherit the
+  // implementation directly. Only a person's explicit opt-out removes the checkpoint. High-risk security work is
+  // protected the same way.
+  const mandatory = new Set<string>()
+  if (!waived.has('reviewer')) { mandatory.add('review'); mandatory.add('review-2') }
+  if (!waived.has('qa')) mandatory.add('qa')
+  if (project.risk === 'high' && !waived.has('security')) mandatory.add('security-review')
+  if (project.type === 'security' && !waived.has('security')) mandatory.add('threat-model')
+  const kept = items.filter(item => staffed.has(item.role) || mandatory.has(item.id))
   const ids = new Set(kept.map(item => item.id))
   const byId = new Map(items.map(item => [item.id, item]))
   // When a seat is removed, its stage must not vanish from the dependency chain. Keep any surviving direct dependency;
@@ -1525,7 +1559,8 @@ function baseWorkItemsFor(project: Pick<Project, 'type' | 'risk' | 'team' | 'req
 }
 
 /** Build the four gates from the task template; a high-risk project needs the owner's explicit release approval. */
-function gatesFor(project: Pick<Project, 'type' | 'risk' | 'workItems' | 'requiredApprovals'>): ProjectGate[] {
+function gatesFor(project: Pick<Project, 'type' | 'risk' | 'workItems' | 'requiredApprovals' | 'assuranceWaivers'>): ProjectGate[] {
+  const waived = new Set(project.assuranceWaivers ?? [])
   const ids = (name: string): string[] => project.workItems
     .filter(item => item.id === name || (name === 'review' && item.id === 'review-2'))
     .map(item => item.id)
@@ -1535,19 +1570,25 @@ function gatesFor(project: Pick<Project, 'type' | 'risk' | 'workItems' | 'requir
   const securityId = project.risk === 'high' ? (project.type === 'security' ? 'threat-model' : 'security-review') : ''
   const securityItems = securityId ? ids(securityId) : []
   const codeItems = ids('review'), qaItems = ids('qa'), releaseItems = ids('release')
+  const securityWaived = securityId !== '' && waived.has('security')
+  const reviewWaived = waived.has('reviewer')
+  const qaWaived = waived.has('qa')
   return [
     { id: 'design', label: '设计 / 方案评审', status: designItems.length ? 'pending' : 'waived', required: designItems.length > 0,
       ownerRoles: project.type === 'security' ? ['security', 'tech-lead'] : project.type === 'ui' ? ['ux', 'tech-lead'] : ['tech-lead'],
       itemIds: designItems, detail: designItems.length ? '方案先过评审，再进入实现。' : '这次没有设计工序，不单设设计门。',
       ownerApproval: false },
-    ...(securityId ? [{ id: 'security' as const, label: '安全门', status: securityItems.length ? 'pending' as const : 'waived' as const,
-      required: securityItems.length > 0, ownerRoles: ['security' as const], itemIds: securityItems,
-      detail: securityItems.length ? '高风险项目先完成威胁建模与安全评审；安全岗不能由实现者兼任。' : '这次没有点安全岗，不设安全门。',
+    ...(securityId ? [{ id: 'security' as const, label: '安全门', status: securityItems.length ? 'pending' as const : securityWaived ? 'waived' as const : 'failed' as const,
+      required: !securityWaived, ownerRoles: ['security' as const], itemIds: securityItems,
+      detail: securityWaived ? '用户已明确说明不需要安全审查岗，本项目安全门按豁免处理。'
+        : securityItems.length ? '高风险项目先完成威胁建模与安全评审；安全岗不能由实现者兼任。' : '高风险项目缺少安全评审工序，安全门直接判失败。',
       ownerApproval: false }] : []),
-    { id: 'code-review', label: '独立代码评审', status: codeItems.length ? 'pending' : 'waived', required: codeItems.length > 0, ownerRoles: ['reviewer'],
-      itemIds: codeItems, detail: codeItems.length ? '代码作者不能自审；由独立代码审查员过门。' : '这次没有点审查岗，不设代码评审门。', ownerApproval: false },
-    { id: 'qa', label: 'QA / 构建门', status: qaItems.length ? 'pending' : 'waived', required: qaItems.length > 0, ownerRoles: ['qa'],
-      itemIds: qaItems, detail: qaItems.length ? '构建、回归和验收由 QA 独立判断，不接受开发者自证。' : '这次没有点 QA 岗，不设 QA 门。', ownerApproval: false },
+    { id: 'code-review', label: '独立代码评审', status: codeItems.length ? 'pending' : reviewWaived ? 'waived' : 'failed', required: !reviewWaived, ownerRoles: ['reviewer'],
+      itemIds: codeItems, detail: reviewWaived ? '用户已明确说明不需要代码审查岗，本门按豁免处理。'
+        : codeItems.length ? '代码作者不能自审；由独立代码审查员过门。' : '独立代码评审门没有工序，项目不能继续。', ownerApproval: false },
+    { id: 'qa', label: 'QA / 构建门', status: qaItems.length ? 'pending' : qaWaived ? 'waived' : 'failed', required: !qaWaived, ownerRoles: ['qa'],
+      itemIds: qaItems, detail: qaWaived ? '用户已明确说明不需要 QA 岗，本门按豁免处理。'
+        : qaItems.length ? '构建、回归和验收由 QA 独立判断，不接受开发者自证。' : 'QA 门没有工序，项目不能继续。', ownerApproval: false },
     { id: 'release', label: '发布门', status: releaseItems.length ? 'pending' : 'waived', required: releaseItems.length > 0, ownerRoles: ['release'],
       itemIds: releaseItems, detail: project.risk === 'high' ? '高风险项目：发布前需要负责人确认一次。' : '普通项目：发布检查通过即可，不逐 PR 找人批。',
       ownerApproval: project.risk === 'high', requiredApprovals: 1 },
@@ -1622,6 +1663,13 @@ export function syncProjectStatus(project: Project): Project {
   syncProjectGates(project)
   project.blockers = project.team.filter(member => member.missing)
     .map(member => `岗位空缺：${member.roleName}（需要一名已启用的数字员工）`)
+  // A protected assurance item whose seat is missing is a hard stop, even when the role never entered the team list.
+  for (const item of project.workItems) {
+    if (item.status === 'done' || findMember(project, item.role)) continue
+    if (!['review', 'review-2', 'qa', 'security-review', 'threat-model'].includes(item.id)) continue
+    if ((project.assuranceWaivers ?? []).includes(item.role)) continue
+    project.blockers.push(`检查岗空缺：${item.roleName}（「${item.title}」没有可执行的员工，检查不能被跳过）`)
+  }
   if (project.blockers.length) { project.status = 'blocked'; return project }
   if (project.workItems.some(item => item.status === 'blocked')) { project.status = 'blocked'; return project }
   // A denied gate is a stop sign, not a badge on a report: downstream items must not keep running while it is failed.
@@ -1666,6 +1714,14 @@ export function planProject(store: Store, input: ProjectPlanInput, actor = 'Admi
   // names both the seats and the employee for each seat. A missing proposal blocks creation instead of inventing a team.
   if (!input.staffing?.roles?.length) throw new Error('没有项目经理模型的点名结果，不能立项')
   const roles = checkedStaffingRoles(input.staffing.roles)
+  // Default: review and QA are mandatory check seats. A person can explicitly say one is not needed; only that
+  // explicit opt-out waives the seat and its gate. The model cannot waive it by simply omitting the role.
+  const assuranceWaivers = assuranceWaiversFrom(requirement)
+  const missingAssurance = requiredAssuranceRoles(risk.risk, type, assuranceWaivers).filter(role => !roles.includes(role))
+  if (missingAssurance.length) {
+    throw new Error(`缺少独立检查岗位：${missingAssurance.map(role => ROLE_LIBRARY[role].name).join('、')}；`
+      + '默认必须保留独立审查和 QA。只有用户明确说不需要某个检查岗时才能豁免，请补岗或明确说明豁免')
+  }
   const roster = listWakers(store)
   const pinnedIds = [...new Set(input.pinnedWakerIds ?? [])]
   for (const id of pinnedIds) {
@@ -1710,11 +1766,14 @@ export function planProject(store: Store, input: ProjectPlanInput, actor = 'Admi
       + (input.staffing?.source === 'model'
         ? `项目经理模型（${input.staffing.model ?? '已配置模型'}）点将：${roles.map(role => ROLE_LIBRARY[role].name).join('、')}。`
         : '')
-      + (pinnedNames.length ? `你指定了 ${pinnedNames.join('、')} 必须上场。` : ''),
+      + (pinnedNames.length ? `你指定了 ${pinnedNames.join('、')} 必须上场。` : '')
+      + (assuranceWaivers.length ? `用户明确豁免检查岗：${assuranceWaivers.map(role => ROLE_LIBRARY[role].name).join('、')}。` : ''),
     ...(input.staffing ? { staffing: { ...input.staffing, roles: [...roles] } } : {}),
+    ...(assuranceWaivers.length ? { assuranceWaivers } : {}),
     createdAt: at, updatedAt: at, createdBy: actor,
     events: [{ at, actor, action: 'plan', detail: `立项：${TYPE_LABELS[type]} / 风险${RISK_LABELS[risk.risk]} / ${team.length} 个岗位`
-      + (pinnedNames.length ? `；指定上场：${pinnedNames.join('、')}` : '') }],
+      + (pinnedNames.length ? `；指定上场：${pinnedNames.join('、')}` : '')
+      + (assuranceWaivers.length ? `；用户豁免检查岗：${assuranceWaivers.join('、')}` : '') }],
   }
   project.workItems = workItemsFor(project)
   // The order is explicit: a person's input wins over the project-manager model's proposal. Nothing here derives it

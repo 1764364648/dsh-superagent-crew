@@ -894,27 +894,57 @@ function defectBlockers(project: Project): string[] {
 }
 
 /** Gate-specific blockers, shared by the gate state machine and the approve endpoint. */
-export function gateBlockers(project: Project, gateId: ProjectGate['id']): string[] {
-  const policy = project.verification?.policy
-  if (!policy?.enforced) return []
-  const defects = defectBlockers(project)
-  if (gateId === 'code-review') return [...reviewBlockers(project), ...defects]
-  if (gateId === 'qa') return [...checkBlockers(project, false), ...defects]
-  if (gateId === 'release') {
-    const blockers = [...reviewBlockers(project), ...checkBlockers(project, true), ...defects]
-    const securityGate = project.gates.find(gate => gate.id === 'security')
-    if (project.risk === 'high' && securityGate && securityGate.status !== 'passed')
-      blockers.push('高风险项目的安全门尚未通过')
-    return blockers
+/**
+ * Gates that must already be passed before a release can be approved or executed. Review and QA are the two checks
+ * that make a release meaningful, so a missing or waived one is a blocker, not a shortcut. Other required gates
+ * (design, security) keep their own state. This check is independent of whether verification evidence is enforced:
+ * turning policy evidence off must never turn the review/QA checkpoints off.
+ */
+export function workflowGateBlockers(project: Project, gateId: ProjectGate['id']): string[] {
+  if (gateId !== 'release') return []
+  const blockers = new Set<string>()
+  const gates = project.gates ?? []
+  const waived = new Set(project.assuranceWaivers ?? [])
+  for (const id of ['code-review', 'qa'] as const) {
+    if (waived.has(id === 'code-review' ? 'reviewer' : 'qa')) continue
+    const gate = gates.find(candidate => candidate.id === id)
+    if (!gate) { blockers.add(`${id === 'code-review' ? '独立代码评审' : 'QA / 构建'}门不存在`); continue }
+    if (gate.status !== 'passed') blockers.add(`${gate.label}尚未通过（当前：${gate.status}）`)
   }
-  return []
+  for (const gate of gates) {
+    if (gate.id === 'release' || gate.id === 'code-review' || gate.id === 'qa' || !gate.required) continue
+    if (gate.status !== 'passed') blockers.add(`${gate.label}尚未通过（当前：${gate.status}）`)
+  }
+  if (project.risk === 'high' && !waived.has('security')) {
+    const security = gates.find(gate => gate.id === 'security')
+    if (!security) blockers.add('高风险项目的安全门不存在')
+    else if (security.status !== 'passed') blockers.add('高风险项目的安全门尚未通过')
+  }
+  return [...blockers]
+}
+
+export function gateBlockers(project: Project, gateId: ProjectGate['id']): string[] {
+  const workflow = workflowGateBlockers(project, gateId)
+  const policy = project.verification?.policy
+  if (!policy?.enforced) return workflow
+  const defects = defectBlockers(project)
+  const waived = new Set(project.assuranceWaivers ?? [])
+  if (gateId === 'code-review') return [...workflow, ...(waived.has('reviewer') ? [] : reviewBlockers(project)), ...defects]
+  if (gateId === 'qa') return [...workflow, ...(waived.has('qa') ? [] : checkBlockers(project, false)), ...defects]
+  if (gateId === 'release') {
+    return [...workflow, ...(waived.has('reviewer') ? [] : reviewBlockers(project)),
+      ...(waived.has('qa') ? [] : checkBlockers(project, true)), ...defects]
+  }
+  return workflow
 }
 
 export function verificationBlockers(project: Project): string[] {
   // Match gateBlockers: without an enforced policy these are advisory records, and the merge relies on the human
   // approval instead. Otherwise a project whose card says “靠合并人审” would still be refused by a recorded defect.
   if (!project.verification?.policy?.enforced) return []
-  return [...reviewBlockers(project), ...checkBlockers(project, true), ...defectBlockers(project)]
+  const waived = new Set(project.assuranceWaivers ?? [])
+  return [...(waived.has('reviewer') ? [] : reviewBlockers(project)),
+    ...(waived.has('qa') ? [] : checkBlockers(project, true)), ...defectBlockers(project)]
 }
 
 /**

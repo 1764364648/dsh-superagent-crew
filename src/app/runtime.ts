@@ -39,7 +39,7 @@ import { KnowledgeIndex } from './knowledge.ts'
 import { roleProfileByName } from './projects.ts'
 import { buildReviewPacket, checkBlockers, CHECK_LABELS, classifyCheckKind, effectiveVerificationMode, ensureReviewDirectory, initVerification, parseMutationScore,
   projectMergeBlockers,
-  parseReviewInput, readReviewFile, recordReviewFailure, reviewFilePath, VERIFICATION_CHECK_KINDS, type ReviewChecklist, type ReviewInput, type ReviewTriage,
+  parseReviewInput, readReviewFile, recordReviewFailure, reviewFilePath, VERIFICATION_CHECK_KINDS, workflowGateBlockers, type ReviewChecklist, type ReviewInput, type ReviewTriage,
   type VerificationCheck, type VerificationCheckKind } from './verification.ts'
 import { collectReviewContext, worktreeReader } from './review-context.ts'
 import { postGitHubReviewComments } from './review-comments.ts'
@@ -1786,6 +1786,11 @@ export class Runtime extends Service implements SourceHost {
     if (project.status === 'cancelled' || project.status === 'completed') throw new Error('项目已经结束')
     const gate = project.gates.find(candidate => candidate.id === 'release')
     if (!gate || gate.status !== 'passed') throw new Error('发布门尚未通过，不能执行发布')
+    // The gate object alone is not enough: a direct HTTP call must not skip the upstream review/QA gates, and the
+    // project must have reached the one status that means every required gate has actually passed.
+    const blockers = workflowGateBlockers(project, 'release')
+    if (blockers.length) throw new Error(`发布前置检查未完成：${blockers.join('；')}`)
+    if (project.status !== 'awaiting-release') throw new Error('项目还没有进入待发布状态，不能执行发布')
     const evidence = input.evidence.trim()
     if (!evidence) throw new Error('执行发布必须写发布说明或审批依据')
     const directory = project.integration?.directory || project.repositoryPath || this.store.settings().executor.repository

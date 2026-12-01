@@ -62,15 +62,22 @@ const validTeam = [
   { role: 'devops', wakerId: 'w-devops' },
   { role: 'release', wakerId: 'w-release' },
 ]
+/** Add the two independent check seats every valid proposal now needs. */
+const withAssurance = (team: { role: string; wakerId: string }[]) => [
+  ...team,
+  ...(team.some(entry => entry.role === 'reviewer') ? [] : [{ role: 'reviewer', wakerId: 'w-review' }]),
+  ...(team.some(entry => entry.role === 'qa') ? [] : [{ role: 'qa', wakerId: 'w-qa' }]),
+]
 
-it('states that the project manager alone decides the head-count and the names, with no fixed roster', () => {
+it('states that the project manager decides the team, except the independent review and QA checks', () => {
   expect(STAFFING_SYSTEM_PROMPT).toContain('你自己判断这个项目需要几个岗位')
   expect(STAFFING_SYSTEM_PROMPT).toContain('没有默认团队规模')
-  expect(STAFFING_SYSTEM_PROMPT).toContain('没有必须包含的岗位')
+  expect(STAFFING_SYSTEM_PROMPT).not.toContain('没有必须包含的岗位')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('role=reviewer')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('role=qa')
   expect(STAFFING_SYSTEM_PROMPT).toContain('由这些事实推导人数')
   expect(STAFFING_SYSTEM_PROMPT).toContain('项目范围越大')
   expect(STAFFING_SYSTEM_PROMPT).not.toContain('7±2')
-  expect(STAFFING_SYSTEM_PROMPT).not.toContain('必须有')
 })
 
 it('accepts a model answer that names every employee, and records the ids', async () => {
@@ -83,20 +90,26 @@ it('accepts a model answer that names every employee, and records the ids', asyn
   expect(staffing.rationale).toContain('七个人各管一段')
 })
 
-it('accepts a one-person team when the project manager decides one person is enough', async () => {
-  const staffing = await proposeStaffing(contextWith([answer([{ role: 'implementer', wakerId: 'w-dev' }], '一个小改动，一个人做完')]),
-    store, { requirement: '给导出功能加一个开关' })
-  expect(staffing.roles).toEqual(['implementer'])
-  expect(staffing.assignments).toEqual([{ role: 'implementer', wakerId: 'w-dev' }])
+it('refuses a one-person team because review and QA cannot be omitted', async () => {
+  await expect(proposeStaffing(contextWith([answer([{ role: 'implementer', wakerId: 'w-dev' }], '一个小改动，一个人做完'),
+    answer([{ role: 'implementer', wakerId: 'w-dev' }], '还是一个人')]),
+  store, { requirement: '给导出功能加一个开关' })).rejects.toThrow('缺少独立检查岗位')
+})
+
+it('accepts a team without reviewer and QA only when the user explicitly waived them', async () => {
+  const staffing = await proposeStaffing(contextWith([
+    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'implementer', wakerId: 'w-dev' }], '用户明确说不用审查和 QA'),
+  ]), store, { requirement: '给导出功能加一个开关；不需要代码审查和QA上场' })
+  expect(staffing.roles).toEqual(['pm', 'implementer'])
 })
 
 it('sends a malformed answer back once for repair and accepts the corrected team', async () => {
   const staffing = await proposeStaffing(contextWith([
     JSON.stringify({ roles: ['pm', 'implementer'], rationale: '只列了岗位，没有点名' }),
-    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'implementer', wakerId: 'w-dev' }], '修正后点名两个人'),
+    answer(withAssurance([{ role: 'pm', wakerId: 'w-pm' }, { role: 'implementer', wakerId: 'w-dev' }]), '修正后点名两个人'),
   ]), store, { requirement: '给导出功能加一个开关' })
-  expect(staffing.roles).toEqual(['pm', 'implementer'])
-  expect(staffing.assignments?.map(entry => entry.wakerId)).toEqual(['w-pm', 'w-dev'])
+  expect(staffing.roles).toEqual(['pm', 'implementer', 'reviewer', 'qa'])
+  expect(staffing.assignments?.map(entry => entry.wakerId)).toEqual(['w-pm', 'w-dev', 'w-review', 'w-qa'])
 })
 
 it('has no rule roster fallback when both model answers fail', async () => {
@@ -112,32 +125,32 @@ it('does not invent a rule roster when no model provider is registered', async (
 
 it('rejects an answer that drops a user-pinned employee', async () => {
   await expect(proposeStaffing(contextWith([
-    answer([{ role: 'pm', wakerId: 'w-pm' }], '漏掉了指定的人'),
-    answer([{ role: 'pm', wakerId: 'w-pm' }], '还是没有'),
+    answer(withAssurance([{ role: 'pm', wakerId: 'w-pm' }]), '漏掉了指定的人'),
+    answer(withAssurance([{ role: 'pm', wakerId: 'w-pm' }]), '还是没有'),
   ]), store, { requirement: '给导出功能加一个开关', pinnedWakerIds: ['w-dev'] }))
     .rejects.toThrow('用户指定上场的员工没有被点名')
 })
 
 it('rejects one employee being named into two seats', async () => {
   await expect(proposeStaffing(contextWith([
-    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'implementer', wakerId: 'w-pm' }]),
-    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'implementer', wakerId: 'w-pm' }]),
+    answer(withAssurance([{ role: 'pm', wakerId: 'w-pm' }, { role: 'implementer', wakerId: 'w-pm' }])),
+    answer(withAssurance([{ role: 'pm', wakerId: 'w-pm' }, { role: 'implementer', wakerId: 'w-pm' }])),
   ]), store, { requirement: '给导出功能加一个开关' })).rejects.toThrow('同一个数字员工被派进两个岗位')
 })
 
 it('records the model\'s own order and reason when a project needs two implementation seats', async () => {
   const staffing = await proposeStaffing(contextWith([
-    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }],
+    answer(withAssurance([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }]),
       '前后端各一人', ['frontend', 'backend'], '先出可点击的页面验证交互，再接接口')
   ]), store, { requirement: '做一个任务看板', type: 'feature' })
-  expect(staffing.roles).toEqual(['pm', 'frontend', 'backend'])
+  expect(staffing.roles).toEqual(['pm', 'frontend', 'backend', 'reviewer', 'qa'])
   expect(staffing.executionOrder).toEqual(['frontend', 'backend'])
   expect(staffing.executionOrderReason).toBe('先出可点击的页面验证交互，再接接口')
 })
 
 it('keeps the person\'s stated order and reason when the model would choose another order', async () => {
   const staffing = await proposeStaffing(contextWith([
-    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }],
+    answer(withAssurance([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }]),
       '前后端各一人', ['frontend', 'backend'], '先做页面')
   ]), store, { requirement: '做一个任务看板', type: 'feature',
     executionOrder: ['backend', 'frontend'], executionOrderReason: '接口契约先定' })
@@ -147,9 +160,9 @@ it('keeps the person\'s stated order and reason when the model would choose anot
 
 it('sends back a multi-seat order with no reason and refuses to invent one', async () => {
   const ctx = contextWith([
-    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }],
+    answer(withAssurance([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }]),
       '前后端各一人', ['frontend', 'backend']),
-    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }],
+    answer(withAssurance([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }]),
       '前后端各一人', ['frontend', 'backend']),
   ])
   await expect(proposeStaffing(ctx, store, { requirement: '做一个任务看板', type: 'feature' }))
@@ -158,9 +171,9 @@ it('sends back a multi-seat order with no reason and refuses to invent one', asy
 
 it('rejects an order that leaves out one of the implementation seats', async () => {
   const ctx = contextWith([
-    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }],
+    answer(withAssurance([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }]),
       '前后端各一人', ['backend'], '后端先定接口'),
-    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }],
+    answer(withAssurance([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }]),
       '前后端各一人', ['backend'], '后端先定接口'),
   ])
   await expect(proposeStaffing(ctx, store, { requirement: '做一个任务看板', type: 'feature' }))

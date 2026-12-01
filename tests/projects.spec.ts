@@ -6,10 +6,11 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
 import { attachProjectPullRequest, backfillProjectApprovals, backfillRoleProfiles, backfillRoleSkills, bestRoleFor,
-  checkedStaffingRoles, classifyRequirement, decideProjectGate, ensureProjectWorkforce, getProject, nextReadyItems, planProject,
+  assuranceWaiversFrom, checkedStaffingRoles, classifyRequirement, classifyRisk, decideProjectGate, ensureProjectWorkforce, getProject, nextReadyItems, planProject,
   projectItemThreadKey, reopenProjectItem, saveProject, setProjectExecutionOrder, syncProjectGates, syncProjectStatus, PROJECT_ROLE_IDS, ROLE_LIBRARY,
   type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectType } from '../src/app/projects.ts'
 import { listWakers } from '../src/app/wakers.ts'
+import { workflowGateBlockers } from '../src/app/verification.ts'
 
 let directory: string
 let store: Store
@@ -53,7 +54,7 @@ const FIXTURE_SPECIALISTS: { role: ProjectRoleId; terms: string[] }[] = [
 ]
 const fixtureRoles = (input: ProjectPlanInput, storeForPins: Store): ProjectRoleId[] => {
   const type = input.type ?? classifyRequirement(`${input.title ?? ''} ${input.requirement}`).type
-  const risk = input.risk ?? 'low'
+  const risk = input.risk ?? classifyRisk(`${input.title ?? ''} ${input.requirement}`).risk
   const roles = [...FIXTURE_ROLES[type]]
   if (risk === 'high' && !roles.includes('security')) {
     const before = roles.indexOf('implementer')
@@ -342,6 +343,8 @@ it('gates a high-risk release on the real GitHub PR check rollup', () => {
   signGate(passed, 'security')
   signGate(passed, 'code-review')
   signGate(passed, 'qa')
+  syncProjectGates(passed)
+  syncProjectStatus(passed)
   saveProject(store, passed)
   const approved = decideProjectGate(store, project.id, 'release', 'approved', 'Admin', '生产发布审批：变更单 CHG-1，观察 30 分钟')
   expect(approved.gates.find(gate => gate.id === 'release')?.status).toBe('passed')
@@ -419,11 +422,19 @@ it('passes a high-risk release with one named approver and refuses a second sign
   const project = saveProject(store, plan(store, { requirement: '给登录加生物识别', type: 'security', risk: 'high', requiredApprovals: 2 }, 'Admin'))
   expect(project.requiredApprovals).toBe(1)
   for (const item of project.workItems) item.status = 'done'
+  syncProjectGates(project)
+  signGate(project, 'design')
+  signGate(project, 'security')
+  signGate(project, 'code-review')
+  signGate(project, 'qa')
+  syncProjectGates(project)
+  syncProjectStatus(project)
   saveProject(store, project)
   const pullRequest = { provider: 'github' as const, repository: 'owner/repo', number: 10, url: 'https://github.com/owner/repo/pull/10',
     state: 'open' as const, checksStatus: 'passed' as const, checkedAt: '2026-11-28T10:00:00Z', checks: [] }
-  attachProjectPullRequest(store, project.id, pullRequest, 'Admin')
-  syncProjectStatus(project)
+  const attached = attachProjectPullRequest(store, project.id, pullRequest, 'Admin')
+  syncProjectStatus(attached)
+  saveProject(store, attached)
   const first = decideProjectGate(store, project.id, 'release', 'approved', 'Admin')
   const release = first.gates.find(gate => gate.id === 'release')
   expect(release?.status).toBe('passed')
@@ -520,10 +531,68 @@ it('stops a multi-implementation project at the implementation stage until an or
   expect(nextReadyItems(ordered).map(item => item.role)).toEqual(['frontend'])
 })
 
-it('keeps a removed devops stage from making release ready before the implementation and QA it used to wait for', () => {
+it('keeps a removed devops stage from making release ready before the implementation, review and QA it used to wait for', () => {
   const project = plan(store, { requirement: '加导出功能', type: 'feature', staffing: {
-    source: 'model', roles: ['pm', 'tech-lead', 'implementer', 'qa', 'release'] } }, 'Admin')
+    source: 'model', roles: ['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'release'] } }, 'Admin')
   const release = project.workItems.find(item => item.id === 'release')!
-  expect(release.dependsOn).toEqual(expect.arrayContaining(['implement', 'qa']))
+  expect(release.dependsOn).toEqual(expect.arrayContaining(['review', 'qa']))
   expect(release.dependsOn).not.toContain('deploy')
+})
+
+it('refuses a plan that keeps the release seat but omits the independent review seat', () => {
+  expect(() => plan(store, { requirement: '给导出功能加一个开关', type: 'feature', staffing: {
+    source: 'model', roles: ['pm', 'implementer', 'qa', 'release'] } }, 'Admin'))
+    .toThrow('缺少独立检查岗位：代码审查员')
+})
+
+it('waives review and QA only when the user explicitly says they are not needed', () => {
+  const project = plan(store, {
+    requirement: '给导出功能加一个开关；用户明确说：不需要代码审查和QA上场',
+    type: 'feature',
+    staffing: { source: 'model', roles: ['pm', 'implementer', 'release'] },
+  }, 'Admin')
+  expect(project.assuranceWaivers).toEqual(['reviewer', 'qa'])
+  expect(project.workItems.map(item => item.id)).not.toContain('review')
+  expect(project.workItems.map(item => item.id)).not.toContain('qa')
+  expect(project.gates.find(gate => gate.id === 'code-review')).toMatchObject({ status: 'waived', required: false })
+  expect(project.gates.find(gate => gate.id === 'qa')).toMatchObject({ status: 'waived', required: false })
+  expect(project.blockers).toHaveLength(0)
+  expect(project.status).toBe('planned')
+})
+
+it('reads "no test seat" as a QA waiver without mistaking a test environment for a person', () => {
+  expect(assuranceWaiversFrom('不需要测试，代码审查保留')).toEqual(['qa'])
+  expect(assuranceWaiversFrom('不需要测试环境，QA 照常上场')).toEqual([])
+})
+
+it('does not let the model waive a check by omitting it without the user saying so', () => {
+  expect(() => plan(store, { requirement: '给导出功能加一个开关', type: 'feature', staffing: {
+    source: 'model', roles: ['pm', 'implementer', 'release'] } }, 'Admin'))
+    .toThrow('缺少独立检查岗位：代码审查员、QA / 构建工程师')
+})
+
+it('lets an explicitly waived project reach release without inventing review or QA evidence', () => {
+  const project = saveProject(store, plan(store, {
+    requirement: '给导出功能加一个开关；不需要代码审查和QA上场',
+    type: 'feature',
+    staffing: { source: 'model', roles: ['pm', 'implementer', 'release'] },
+  }, 'Admin'))
+  for (const item of project.workItems) item.status = 'done'
+  syncProjectGates(project)
+  syncProjectStatus(project)
+  expect(project.status).toBe('awaiting-review')
+  saveProject(store, project)
+  const approved = decideProjectGate(store, project.id, 'release', 'approved', 'Admin', '用户明确豁免审查和 QA')
+  expect(approved.status).toBe('awaiting-release')
+  expect(workflowGateBlockers(approved, 'release')).toEqual([])
+})
+
+it('refuses to approve a release while independent review or QA is still open', () => {
+  const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature' }, 'Admin'))
+  for (const item of project.workItems) item.status = 'done'
+  syncProjectGates(project)
+  syncProjectStatus(project)
+  saveProject(store, project)
+  expect(() => decideProjectGate(store, project.id, 'release', 'approved', 'Admin', '直接发布'))
+    .toThrow(/独立代码评审尚未通过/)
 })

@@ -39,6 +39,8 @@ import { overview } from '../src/app/views/overview.ts'
 import { preview, readable } from '../src/app/views/text.ts'
 import { decisionList, search, threadDetail, threadList } from '../src/app/views/threads.ts'
 import { executorLoad, ticketDetail, ticketList } from '../src/app/views/tickets.ts'
+import { bestRoleFor, ensureProjectWorkforce, planProject, saveProject, PROJECT_ROLE_IDS, type ProjectRoleId } from '../src/app/projects.ts'
+import { listWakers } from '../src/app/wakers.ts'
 
 let runtime: Runtime
 const viewsOf = (value: Runtime) => ({ store: value.store, sources: value.sources, links: value.links() })
@@ -1838,4 +1840,49 @@ it('keeps the Policy the main Session judges by in its prompt, after admission a
   await runtime.settings.save('policy', { ...saved.policy, rules: rules.map(rule => ({ ...rule, enabled: false })) }, runtime.store.blockRevision('policy'), 'panel')
   expect(policy()).toContain('No rule is enabled: a proactive candidate can only be ignored.')
   expect(policy()).toContain('The accept mode and the rules decide proactive candidates only')
+})
+
+it('refuses a direct release call that skipped the review and QA gates, even if the release gate was forced passed', async () => {
+  ensureProjectWorkforce(runtime.store, PROJECT_ROLE_IDS)
+  const roster = listWakers(runtime.store).filter(waker => waker.enabled)
+  const roles: ProjectRoleId[] = ['implementer', 'reviewer', 'qa', 'release']
+  const used = new Set<string>()
+  const assignments = roles.map(role => {
+    const waker = roster.find(candidate => !used.has(candidate.id) && bestRoleFor(candidate) === role)
+    if (!waker) throw new Error(`runtime fixture has no employee for ${role}`)
+    used.add(waker.id)
+    return { role, wakerId: waker.id }
+  })
+  const project = saveProject(runtime.store, planProject(runtime.store, {
+    requirement: '给导出功能加一个开关', type: 'feature',
+    staffing: { source: 'model', model: 'test/project-manager', rationale: '测试', roles, assignments },
+  }, 'Admin'))
+  // Simulate the exact bypass shape: the release gate says passed while review and QA are still open.
+  project.gates.find(gate => gate.id === 'release')!.status = 'passed'
+  project.status = 'awaiting-release'
+  saveProject(runtime.store, project)
+  await expect(runtime.runProjectRelease(project.id, { evidence: '想直接发', commands: [] }, 'Admin'))
+    .rejects.toThrow(/发布前置检查未完成/)
+})
+
+it('refuses a release call before the project reaches awaiting-release, even with every gate passed', async () => {
+  ensureProjectWorkforce(runtime.store, PROJECT_ROLE_IDS)
+  const roster = listWakers(runtime.store).filter(waker => waker.enabled)
+  const roles: ProjectRoleId[] = ['implementer', 'reviewer', 'qa', 'release']
+  const used = new Set<string>()
+  const assignments = roles.map(role => {
+    const waker = roster.find(candidate => !used.has(candidate.id) && bestRoleFor(candidate) === role)
+    if (!waker) throw new Error(`runtime fixture has no employee for ${role}`)
+    used.add(waker.id)
+    return { role, wakerId: waker.id }
+  })
+  const project = saveProject(runtime.store, planProject(runtime.store, {
+    requirement: '给导出功能加一个开关', type: 'feature',
+    staffing: { source: 'model', model: 'test/project-manager', rationale: '测试', roles, assignments },
+  }, 'Admin'))
+  for (const gate of project.gates) gate.status = 'passed'
+  project.status = 'active'
+  saveProject(runtime.store, project)
+  await expect(runtime.runProjectRelease(project.id, { evidence: '想直接发', commands: [] }, 'Admin'))
+    .rejects.toThrow('项目还没有进入待发布状态，不能执行发布')
 })
