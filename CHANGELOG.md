@@ -20,8 +20,9 @@ without changing the bundle's tool surface.
   `active`, and the item still points at *that* ticket. A completed stage resumed by a follow-up, a rework
   attachment, or a re-dispatched item is refused at the tool gate and at the resume path, so an old employee
   cannot write into the shared worktree after the baton moved. Non-project tickets keep their existing resume
-  behavior. `assignments.started` now accepts only the newest assignment, and `assignments.read` ignores a
-  late read event whose input was delivered to an earlier assignment.
+  behavior. `assignments.started` now accepts only the newest assignment, `assignments.read` ignores a
+  late read event whose input was delivered to an earlier assignment, and the executor drops the idle of a
+  cancelled old turn instead of recording it as the next assignment's turn end.
 - **A chat project starts only after a real human confirmation** (`src/app/projects.ts`, `src/app/sessions.ts`,
   `src/app/runtime.ts`): `chat_project start` requires the project to be created in the same chat and a
   `user/message` newer than the plan. A model that calls `plan` and `start` in one turn is told to show the

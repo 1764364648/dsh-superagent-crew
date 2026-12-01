@@ -428,7 +428,11 @@ export class DshExecutor implements Executor {
     const sessionId = workerSessionId(ticket.id)
     this.host.store.afterCommit(() => {
       this.settling.get(ticket.id)?.abort()
-      if (!ownTurn) this.host.context.agents.get(sessionId as SessionId)?.cancel({ kind: 'user' }, { keepInbox: false })
+      const agent = this.host.context.agents.get(sessionId as SessionId)
+      // A cancelled old turn still emits one idle after the next assignment is attached. Mark that turn so its idle is
+      // dropped instead of being recorded as the new assignment's turn end.
+      if (!ownTurn && agent && agent.status !== 'idle') cancelled.add(agent)
+      if (!ownTurn) agent?.cancel({ kind: 'user' }, { keepInbox: false })
       // Its shell jobs and subagents stop with it, also those of a worker that ends its own turn.
       this.stopWork(ticket.id, reason)
       this.left.get(ticket.id)?.collect.abort(); this.left.delete(ticket.id); this.personal.delete(ticket.id)
