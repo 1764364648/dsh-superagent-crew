@@ -494,6 +494,21 @@ it('lets the same project put the backend first without changing any role name',
   expect(backend.dependsOn).not.toContain(frontend.id)
 })
 
+it('takes the project-manager model order only as a declared contract, and lets the person override it', () => {
+  const staffing = { ...namedStaffing(FIXTURE_ROLES.ui), executionOrder: ['backend', 'frontend'] as ProjectRoleId[] }
+  const modelOrdered = plan(store, { requirement: '先做页面再补接口', type: 'ui', staffing }, 'Admin')
+  expect(modelOrdered.executionOrder).toEqual(['backend', 'frontend'])
+  expect(modelOrdered.executionOrderSource).toBe('model')
+  expect(modelOrdered.workItems.find(item => item.role === 'frontend')?.dependsOn).toContain('backend-impl')
+
+  const userOrdered = plan(store, { requirement: '先做页面再补接口', type: 'ui', staffing,
+    executionOrder: ['frontend', 'backend'] }, 'Admin')
+  expect(userOrdered.executionOrder).toEqual(['frontend', 'backend'])
+  expect(userOrdered.executionOrderSource).toBe('user')
+  expect(userOrdered.workItems.find(item => item.id === 'backend-impl')?.dependsOn)
+    .toEqual(expect.arrayContaining(['ux-spec', userOrdered.workItems.find(item => item.role === 'frontend')!.id]))
+})
+
 it('stops a multi-implementation project at the implementation stage until an order is declared', () => {
   const project = plan(store, { requirement: '先做前端页面和交互，再补后端接口', type: 'ui' }, 'Admin')
   project.status = 'active'
