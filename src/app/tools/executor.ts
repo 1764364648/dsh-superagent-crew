@@ -9,6 +9,7 @@ import type { Store } from '../store.ts'
 import { reportRelay, threadFollowedNotice } from '../notices.ts'
 import type { Sessions } from '../sessions.ts'
 import type { Verification } from '../../executor/verification.ts'
+import type { Build } from '../../executor/build.ts'
 import type { MemoryService, MemoryLayer } from '../memory.ts'
 import type { KnowledgeIndex } from '../knowledge.ts'
 import type { RoleProfile } from '../projects.ts'
@@ -36,6 +37,8 @@ export interface ExecutorToolsHost {
   readonly resources: ResourceHost
   /** Optional host-run checks whose receipt a ready report must match. */
   readonly verification?: Pick<Verification, 'enabled' | 'run' | 'ready'>
+  /** The project's host-run build lane; present only when the project configured a build command. */
+  readonly build?: Pick<Build, 'enabled' | 'run'>
   /** GitHub Source context whose pull-request rules govern claiming a reported PR. */
   readonly github: SourceContext
   /** Layered memory and the versioned profile that governs this ticket's role. */
@@ -53,13 +56,19 @@ export interface ExecutorToolsHost {
 
 /** The tool names this deployment registers for an executor Session. The self-check compares a Waker's tool list
  *  against them, so a role that is granted memory or knowledge is not reported as calling an unknown tool. */
-export const EXECUTOR_TOOL_NAMES = ['orchestrator_verify', 'orchestrator_read', 'orchestrator_evidence', 'orchestrator_review_submit',
+export const EXECUTOR_TOOL_NAMES = ['orchestrator_verify', 'orchestrator_build', 'orchestrator_read', 'orchestrator_evidence', 'orchestrator_review_submit',
   'orchestrator_memory', 'orchestrator_knowledge', 'orchestrator_ack', 'orchestrator_thread_unrelated', 'orchestrator_thread_follow',
   'orchestrator_trigger_handback', 'orchestrator_report'] as const
 
 export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
   const ticketId = ticket.id
   return [
+    ...host.build?.enabled(ticketId) ? [tool({
+      name: 'orchestrator_build',
+      description: 'Run this project\'s operator-configured build on the host in this ticket worktree and return the real exit status and output. Use it instead of running the compiler yourself: the Windows ACL sandbox cannot create the pipes Java/Gradle need. A failed build is returned as ok=false with its output; fix the cause, commit, and run it again.',
+      schema: z.object({}).strict(),
+      execute: async (_args, signal) => host.build!.run(ticketId, signal),
+    })] : [],
     ...host.verification?.enabled ? [tool({
       name: 'orchestrator_verify',
       description: 'Run the operator-configured checks in this workspace and record their actual success. Required before ready; rerun after code or request changes.',

@@ -270,6 +270,12 @@ export interface Project {
   /** The worktree/branch that accumulates the project's implementation; a PR is opened from it. */
   integration?: { directory: string; branch: string; base: string; repository: string; remote?: string; commit?: string; pushedAt?: string
     mergedItems?: string[]; error?: string }
+  /**
+   * The project's build command, run by the host (not the confined worker) in the ticket worktree.
+   * Windows ACL workers cannot create the pipes Java/Gradle need, so a build that must spawn a compiler runs here,
+   * under the operator's own process, and the worker sees the real output and exit code through orchestrator_build.
+   */
+  build?: { command: string; timeoutMinutes?: number }
   /** How this project is actually released: environment plus deploy, rollback and post-release checks. */
   releasePlan?: { environment?: string; commands?: string[]; rollback?: string[]; monitor?: string[] }
   /** The recorded execution of the release plan, including log tails and the exact failing command. */
@@ -2464,6 +2470,18 @@ export function updateProjectVerification(store: Store, projectId: string, input
   project.events.push({ at: now(), actor, action: 'verification-policy',
     detail: `mode=${state.policy.mode}, passes=${state.policy.reviewPasses}, context=${state.policy.maxContextFiles}, rules=${state.policy.rules.length}, known=${state.policy.knownNonIssues.length}` })
   syncProjectStatus(project)
+  return saveProject(store, project)
+}
+
+/** Set or clear the project's host-run build command; an empty command removes it. */
+export function updateProjectBuild(store: Store, projectId: string, input: { command?: string; timeoutMinutes?: number }, actor = 'Admin'): Project {
+  const project = getProject(store, projectId)
+  if (!project) throw new Error('项目不存在')
+  const command = (input.command ?? '').trim()
+  if (!command) delete project.build
+  else project.build = { command: command.slice(0, 500), timeoutMinutes: Math.min(Math.max(input.timeoutMinutes ?? 20, 1), 120) }
+  project.events.push({ at: now(), actor, action: 'build-command',
+    detail: project.build ? `${project.build.command} (${project.build.timeoutMinutes} min, host-run)` : 'cleared' })
   return saveProject(store, project)
 }
 

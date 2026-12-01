@@ -58,7 +58,7 @@ it('saves the Eval block on the Policy settings and the Executor with its execut
   expect(server.settings.executor).toEqual({ maxWorkers: 5, directory: '/srv/work', workspace: 'shared', lengthContinuations: 1,
     verify: '', routerShards: 1,
     prepare: 'git worktree add "$DSH_SUPERAGENT_DIR"', blockedCommands: ['gh-personal', 'gh.other'], model: { provider: 'worker-provider',
-      model: 'worker-model', reasoningEffort: 'high' }, fallbackModel: null, repository: '', ticketTokenLimit: 0, monthTokenLimit: 0,
+      model: 'worker-model', reasoningEffort: 'high' }, fallbackModel: null, repository: '', ticketTokenLimit: 5000000, monthTokenLimit: 0,
     inputPricePerMillion: 0, outputPricePerMillion: 0 })
   expect(server.requests.filter(request => request.method === 'PUT').map(request => request.path)).toEqual(['settings/eval',
     'settings/executor'])

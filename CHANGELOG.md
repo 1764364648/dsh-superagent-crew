@@ -6,6 +6,24 @@ without changing the bundle's tool surface.
 
 ## 0.4.0 — 2026-12-01
 
+### Fixed
+
+- **Long-running sessions no longer resend every superseded system prompt or old tool result** (`src/context/governor.ts`, `src/app/sessions.ts`, `src/app/runtime.ts`): a model-free `agent/pre-step` governor keeps only the latest system prompt and replaces tool observations older than six assistant steps with the tool name, call id, exit code, character count and the path of the complete output written under `<stateDir>/context/<session>/`. Every change is a surface `replace`; the durable log keeps the original events, so replay and audit are unchanged. Skill catalogues stay with DSH, which publishes a complete replacement and retires earlier names; the session surface does not apply a `replace` to a `skill-catalog` message, so the plugin does not attempt it. Old reasoning is not replaced: DSH forbids `sourceEventSeqs` on `assistant/message`, so a request-level strip is left to `compaction-basic`.
+- **Ticket token budgets count what is actually sent** (`src/app/runtime.ts`, `src/policy.ts`): the
+  default per-ticket ceiling is 5,000,000 raw total tokens, cache reads included, instead of an
+  effectively unlimited ceiling and a cache-read deduction.
+
+- **Windows workers can write a ticket worktree that already contains files**
+  (`src/infra/environment.ts`, `src/executor/dsh.ts`, `tests/sandbox-grant.spec.ts`):
+  DSH applies its capability SID and Low mandatory label only to the workspace root. Windows
+  does not retroactively inherit a new parent ACE into children that already exist, so a
+  worktree populated before the first confined command left `app/`, `docs/` and every file
+  read-only or undeletable to the worker. The executor now materializes the exact DSH grant on
+  the root, then labels every object with `L /T` and adds inheritance only to directories with
+  `(OI)(CI)L /T`; a single `(OI)(CI)` pass leaves files at Medium and still breaks delete and
+  overwrite. Verified with a real `AclSandbox` child: a pre-existing file can be deleted and
+  overwritten, and a temp directory can be created and removed.
+
 ### Changed
 
 - **Project staffing is now fully decided by the project-manager model**
@@ -24,6 +42,11 @@ without changing the bundle's tool surface.
   of blocking the project. Two release/high-risk dependency cycles were fixed.
 - **Panel copy describes model staffing** instead of the old scoring/fallback behaviour, and
   the project detail page shows the model's headcount rationale next to the named team.
+- **Main chat can create a project through the same project-manager model**
+  (`src/chat-router/tools.ts`, `src/app/runtime.ts`): `chat_project` supports
+  `action="plan"` to let the PM model name the seats and employees without starting work,
+  and `action="start"` only after the person confirms the returned roster. Ordinary one-off
+  requests still go through `chat_dispatch` as a single ticket.
 - `README.md` now explains every product surface with a success-state screenshot captured
   from the real panel.
 

@@ -9,7 +9,7 @@ import { key, latestAssignment, latestReport, liveTicket, runningAssignment, thr
 import type { AssessmentOutcome, Assignment, EngineForExecutor, Execution, Executor, Mandate, PolicyEffect, Ticket, TicketInput, Trigger }
   from '../core/index.ts'
 import type { Machine } from '../deployment.ts'
-import { runAsWorker, verifyDirectory } from '../infra/environment.ts'
+import { ensureWorkspaceGrant, runAsWorker, verifyDirectory } from '../infra/environment.ts'
 import type { Settings } from '../policy.ts'
 import type { Store } from '../app/store.ts'
 import { Later, type Effects } from '../app/effects.ts'
@@ -579,6 +579,12 @@ export class DshExecutor implements Executor {
       await this.prepareDirectory(ticket)
       if (!current()) return
     }
+    if (!current()) return
+    // A worktree populated before its first confined command keeps the ACL it had at creation, so the sandbox grant
+    // on the workspace root would not reach its existing files. Repair the whole tree before the worker starts, and
+    // repeat it on every assignment because a retry may reuse a directory prepared under an older grant.
+    await ensureWorkspaceGrant(workspace, this.host.context.subprocess,
+      AbortSignal.any([this.host.lifetime, AbortSignal.timeout(PREPARE_TIMEOUT_MS)]))
     if (!current()) return
     const sessionId = workerSessionId(ticket.id)
     const agent = await this.host.sessions.ensure(sessionId, workspace, ticket.title, 'worker')

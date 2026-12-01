@@ -52,6 +52,8 @@
     "licenses:check": "node scripts/check-licenses.mjs",
     "licenses:report": "node scripts/check-licenses.mjs --write docs/licenses.md",
     "secrets:check": "node scripts/check-secrets.mjs",
+    "sandbox:patch": "node scripts/patch-windows-sandbox.mjs",
+    "context:policy": "node scripts/install-context-policy.mjs",
     "role:baseline": "node --experimental-transform-types scripts/role-eval.ts",
     "role:live": "node --experimental-transform-types scripts/role-live-eval.ts"
   },

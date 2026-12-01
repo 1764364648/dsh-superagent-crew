@@ -3,8 +3,8 @@ import { z } from 'zod'
 import type { RoleModel } from '../policy.ts'
 import { MAX_TEAM_ROLES } from './tool-groups.ts'
 
-/** Tools the chief of staff needs to dispatch, check and answer. These are never removed while the feature is on. */
-export const CHAT_TOOLS = ['chat_dispatch', 'chat_status', 'chat_answer', 'chat_followup'] as const
+/** Tools the chief of staff needs to dispatch, plan a project, check and answer. These are never removed while the feature is on. */
+export const CHAT_TOOLS = ['chat_dispatch', 'chat_project', 'chat_status', 'chat_answer', 'chat_followup'] as const
 /** Read-only tools kept by the `standard` preset; none of them can modify files or run commands. */
 export const READ_TOOLS = ['read', 'read_image', 'glob', 'grep', 'skill'] as const
 /** Characters of a role's instruction shown in the roster; the full text still travels with the task. */

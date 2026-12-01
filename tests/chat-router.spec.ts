@@ -5,9 +5,20 @@ import { allowedChatTools, briefOf, ChatRouterSettingsSchema, DEFAULT_WORKER_PRE
 import { chatThreadKey, isChatRouterSession } from '../src/chat-router/match.ts'
 import { chatRouterTools } from '../src/chat-router/tools.ts'
 import { CUSTOM_TOOL_GROUPS, MAX_TEAM_ROLES } from '../src/chat-router/tool-groups.ts'
+import type { Project } from '../src/app/projects.ts'
 
 const settings = ChatRouterSettingsSchema.parse({})
 const agent = (id: string, parent?: string) => ({ id, session: { header: parent === undefined ? {} : { parentSession: parent } } })
+const projectFixture = (status: Project['status'] = 'planned'): Project => ({
+  id: 'p1', title: '桌面端导出', status, repository: 'acme/app', rationale: 'project rationale',
+  team: [
+    { role: 'tech-lead', roleName: '技术负责人', profileName: '阿岚', profileKind: 'waker', missing: false, charter: '拆解与交付' },
+    { role: 'qa', roleName: '测试', profileName: '小测', profileKind: 'waker', missing: false, charter: '验收' },
+  ],
+  staffing: { source: 'model', model: 'deepseek', rationale: '两个人覆盖实现与验收' },
+  blockers: [], workItems: [{ id: 'i1', title: '实现导出', role: 'tech-lead', status: 'planned', acceptance: [], dependsOn: [] }],
+} as unknown as Project)
+const projectHost = () => ({ planProject: async () => projectFixture(), startProject: async () => projectFixture('active') })
 
 describe('chat router settings', () => {
   it('is off by default, so no existing chat loses a tool until someone opts in', () => {
@@ -37,12 +48,12 @@ describe('chat router settings', () => {
     expect(openChatTickets(map, id => tickets[id], 'chat-3')).toEqual([])
   })
   it('keeps only dispatch in strict, adds read-only tools in standard, and exactly what is listed in custom', () => {
-    expect(allowedChatTools({ ...settings, tools: { preset: 'strict', allow: [] } })).toEqual(['chat_dispatch', 'chat_status', 'chat_answer',
-      'chat_followup'])
+    expect(allowedChatTools({ ...settings, tools: { preset: 'strict', allow: [] } })).toEqual(['chat_dispatch', 'chat_project', 'chat_status',
+      'chat_answer', 'chat_followup'])
     expect(allowedChatTools({ ...settings, tools: { preset: 'standard', allow: [] } }))
-      .toEqual(['chat_dispatch', 'chat_status', 'chat_answer', 'chat_followup', 'read', 'read_image', 'glob', 'grep', 'skill'])
+      .toEqual(['chat_dispatch', 'chat_project', 'chat_status', 'chat_answer', 'chat_followup', 'read', 'read_image', 'glob', 'grep', 'skill'])
     expect(allowedChatTools({ ...settings, tools: { preset: 'custom', allow: ['grep', 'chat_dispatch'] } }))
-      .toEqual(['chat_dispatch', 'chat_status', 'chat_answer', 'chat_followup', 'grep'])
+      .toEqual(['chat_dispatch', 'chat_project', 'chat_status', 'chat_answer', 'chat_followup', 'grep'])
   })
   it('trims a brief to whole characters and marks the cut', () => {
     expect(briefOf('a\n\nb  \nc')).toBe('a\nb\nc')
@@ -114,7 +125,7 @@ describe('chat tools', () => {
       : { ticketId: 't1', triggerId: 't1', result: 'stored' as const })
     const answer = vi.fn(async () => ({ ticket_id: 't1', attached: true }))
     const followUp = vi.fn(async () => ({ ticket_id: 't1', attached: true, resumed: false }))
-    const tools = chatRouterTools({ submit, status: async () => ({ tickets: [] }), answer, followUp })
+    const tools = chatRouterTools({ submit, status: async () => ({ tickets: [] }), answer, followUp, ...projectHost() })
     const dispatch = tools.find(tool => tool.name === 'chat_dispatch')!
     const result = await dispatch.execute({ tasks: [{ title: 'one', request: 'do it' }, { title: 'dup', request: 'again' }] }, {} as never)
     expect(result).toEqual({ results: [
@@ -132,7 +143,7 @@ describe('chat tools', () => {
       return { ticketId: 't9', triggerId: 't9', result: 'stored' as const }
     })
     const tools = chatRouterTools({ submit, status: async () => ({ tickets: [] }), answer: async () => ({}),
-      followUp: async () => ({}) })
+      followUp: async () => ({}), ...projectHost() })
     const dispatch = tools.find(tool => tool.name === 'chat_dispatch')!
     const result = await dispatch.execute({ tasks: [
       { title: '审查', request: '看这个 PR', role: 'reviewer' },
@@ -145,10 +156,34 @@ describe('chat tools', () => {
   it('forwards a review reason and the instruction to the same worker instead of dispatching a duplicate', async () => {
     const followUp = vi.fn(async () => ({ ticket_id: 't3', attached: true, resumed: true }))
     const tools = chatRouterTools({ submit: async () => ({ triggerId: 't', result: 'filtered' }), status: async () => ({ tickets: [] }),
-      answer: async () => ({}), followUp })
+      answer: async () => ({}), followUp, ...projectHost() })
     const tool = tools.find(item => item.name === 'chat_followup')!
     expect(await tool.execute({ ticket_id: 't3', text: '补上空值判断', reason: '第 3 行' }, {} as never))
       .toEqual({ ticket_id: 't3', attached: true, resumed: true })
     expect(followUp).toHaveBeenCalledWith('t3', '第 3 行\n\n补上空值判断')
+  })
+  it('plans through the project-manager model and starts only in a separate confirmed call', async () => {
+    const planProject = vi.fn(async () => projectFixture())
+    const startProject = vi.fn(async () => projectFixture('active'))
+    const tools = chatRouterTools({ submit: async () => ({ triggerId: 't', result: 'filtered' }), status: async () => ({ tickets: [] }),
+      answer: async () => ({}), followUp: async () => ({}), planProject, startProject })
+    const tool = tools.find(item => item.name === 'chat_project')!
+    const planned = await tool.execute({ action: 'plan', requirement: '做桌面端导出', title: '桌面端导出', risk: 'high' }, {} as never) as {
+      action: string; project_id: string; status: string; team_count: number; team: Record<string, unknown>[]; next: string }
+    expect(planProject).toHaveBeenCalledWith({ requirement: '做桌面端导出', title: '桌面端导出', risk: 'high' })
+    expect(planned).toMatchObject({ action: 'planned', project_id: 'p1', status: 'planned', team_count: 2 })
+    expect(planned.team[0]).toMatchObject({ role: 'tech-lead', role_name: '技术负责人', employee: '阿岚' })
+    expect(planned.next).toContain('action="start"')
+    expect(startProject).not.toHaveBeenCalled()
+    const started = await tool.execute({ action: 'start', project_id: 'p1' }, {} as never) as { action: string; status: string }
+    expect(startProject).toHaveBeenCalledWith('p1')
+    expect(started).toMatchObject({ action: 'started', status: 'active' })
+  })
+  it('refuses a project plan without a requirement and a start without a project id', async () => {
+    const tools = chatRouterTools({ submit: async () => ({ triggerId: 't', result: 'filtered' }), status: async () => ({ tickets: [] }),
+      answer: async () => ({}), followUp: async () => ({}), ...projectHost() })
+    const tool = tools.find(item => item.name === 'chat_project')!
+    await expect(tool.execute({ action: 'plan' }, {} as never)).rejects.toThrow('requires requirement')
+    await expect(tool.execute({ action: 'start' }, {} as never)).rejects.toThrow('requires project_id')
   })
 })

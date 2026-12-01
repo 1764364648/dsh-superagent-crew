@@ -4,6 +4,7 @@
  * Provides default-path guardrails rather than an OS-level security boundary, as workers run under the operator's OS user.
  */
 import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import type { SubprocessOutputReader, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
@@ -28,6 +29,94 @@ const WINDOWS = process.platform === 'win32'
 export function sameDirectory(a: string, b: string): boolean {
   const real = (path: string): string => { try { return realpathSync(path) } catch { return resolve(path) } }
   return real(a) === real(b)
+}
+
+/**
+ * Derive the DSH Windows sandbox's per-workspace capability SID. DSH writes this ACE only on the workspace root;
+ * Windows does not retroactively propagate a parent's inheritable ACE to children that already exist, so a ticket
+ * worktree populated before the first confined command leaves every pre-existing file read-only to the worker.
+ */
+export function workspaceWriteSid(workspaceRoot: string): string {
+  const canonical = realpathSync.native(workspaceRoot)
+  const digest = createHash('sha256').update(canonical, 'utf8').digest()
+  return `S-1-4-${digest.readUInt32LE(0) % (2 ** 30 - 1) + 1}-${digest.readUInt32LE(4) % (2 ** 30 - 1) + 1}`
+}
+
+/** Single-quote a value for PowerShell; a literal quote becomes two. */
+const powerShellLiteral = (value: string): string => `'${value.replaceAll("'", "''")}'`
+
+/**
+ * Makes an already-populated ticket directory carry the DSH Windows sandbox grant on every existing child, not just
+ * its root. The service runs elevated, so it can write the DACL and the Low mandatory label; a Medium-integrity host
+ * fails closed here instead of handing the worker a half-writable worktree.
+ */
+export function workspaceGrantScript(root: string, sid: string): string {
+  return [
+    '$ErrorActionPreference = \'Stop\'',
+    `$root = ${powerShellLiteral(root)}`,
+    `$sid = ${powerShellLiteral(sid)}`,
+    // DSH's GRANT_MASK: WRITE_DATA, APPEND_DATA, WRITE_EA, WRITE_ATTR, DELETE_CHILD, DELETE, SYNCHRONIZE.
+    // The numeric cast keeps the same raw mask; .NET's FileSystemRights.Write is GENERIC_WRITE and would not match.
+    '$rights = [System.Security.AccessControl.FileSystemRights]1114454',
+    'function Test-Cap([string]$path) {',
+    '  $acl = Get-Acl -LiteralPath $path',
+    '  return [bool]($acl.Access | Where-Object { $_.IdentityReference.Value -eq $sid -and $_.AccessControlType -eq \'Allow\' })',
+    '}',
+    'function Add-Cap([string]$path, [bool]$container) {',
+    '  $acl = Get-Acl -LiteralPath $path',
+    '  $inheritance = if ($container) { [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit } else { [System.Security.AccessControl.InheritanceFlags]::None }',
+    '  $ace = New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier($sid)), $rights, $inheritance, [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Allow)',
+    '  $acl.AddAccessRule($ace)',
+    '  Set-Acl -LiteralPath $path -AclObject $acl',
+    '}',
+    'if (-not (Test-Cap $root)) { Add-Cap $root $true }',
+    '$acl = Get-Acl -LiteralPath $root',
+    '$deny = $acl.Access | Where-Object { $_.IdentityReference.Value -eq \'S-1-1-0\' -and $_.AccessControlType -eq \'Deny\' -and $_.FileSystemRights.ToString().Contains(\'DeleteSubdirectoriesAndFiles\') }',
+    'if (-not $deny) {',
+    '  $denyAce = New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier(\'S-1-1-0\')), [System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles, [System.Security.AccessControl.InheritanceFlags]::ContainerInherit, [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Deny)',
+    '  $acl.AddAccessRule($denyAce)',
+    '  Set-Acl -LiteralPath $root -AclObject $acl',
+    '}',
+    // A single `(OI)(CI)L /T` pass labels directories but leaves every existing file at Medium, so a Low-integrity
+    // worker can write through the capability ACE yet still be denied by the mandatory label on delete or overwrite.
+    // The first pass labels every object; the second adds inheritance on directories without lowering files back.
+    '& icacls $root /setintegritylevel L /T /C | Out-Null',
+    'if ($LASTEXITCODE -ne 0) { throw "icacls (files) failed with exit code $LASTEXITCODE" }',
+    '& icacls $root /setintegritylevel "(OI)(CI)L" /T /C | Out-Null',
+    'if ($LASTEXITCODE -ne 0) { throw "icacls (directories) failed with exit code $LASTEXITCODE" }',
+    '$missing = @()',
+    'Get-ChildItem -LiteralPath $root -Directory -Force | ForEach-Object { if (-not (Test-Cap $_.FullName)) { $missing += $_.FullName } }',
+    'if ($missing.Count -gt 0) {',
+    '  foreach ($path in $missing) { Add-Cap $path $true; & icacls $path /setintegritylevel "(OI)(CI)L" /T /C | Out-Null }',
+    '  $missing = @()',
+    '  Get-ChildItem -LiteralPath $root -Directory -Force | ForEach-Object { if (-not (Test-Cap $_.FullName)) { $missing += $_.FullName } }',
+    '  if ($missing.Count -gt 0) { throw "sandbox grant is missing on: $($missing -join \', \')" }',
+    '}',
+  ].join('\n')
+}
+
+/**
+ * Makes an already-populated ticket directory carry the DSH Windows sandbox grant on every existing child, not just
+ * its root. The service runs elevated, so it can write the DACL and the Low mandatory label; a Medium-integrity host
+ * fails closed here instead of handing the worker a half-writable worktree.
+ */
+export async function ensureWorkspaceGrant(directory: string, subprocess: SubprocessRuntime, signal: AbortSignal): Promise<void> {
+  if (!WINDOWS) return
+  const root = realpathSync.native(directory)
+  const sid = workspaceWriteSid(root)
+  const encoded = Buffer.from(workspaceGrantScript(root, sid), 'utf16le').toString('base64')
+  // The service inherits a restricted PSModulePath from the sandbox runtime, which can hide Windows PowerShell's
+  // Microsoft.PowerShell.Security module and make Get-Acl unavailable. Pin the system module directories for this
+  // grant pass so the ACL cmdlets load even when the host's ambient PSModulePath is unusual.
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+  const modulePath = [
+    `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\Modules`,
+    `${systemRoot}\\System32\\WindowsPowerShell\\v1.0`,
+    `${process.env.ProgramFiles ?? 'C:\\Program Files'}\\WindowsPowerShell\\Modules`,
+    process.env.PSModulePath,
+  ].filter(Boolean).join(';')
+  await runAsWorker(subprocess, ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+    directory, AbortSignal.any([signal, AbortSignal.timeout(120_000)]), { PSModulePath: modulePath })
 }
 export function withoutDirectory(path: string, dir: string): string {
   return path.split(delimiter).filter(entry => !sameDirectory(entry, dir)).join(delimiter)

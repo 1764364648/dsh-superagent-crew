@@ -56,6 +56,64 @@ worse than the previous bypass. The Windows deployment wrapper therefore re-laun
 `start`, `stop` and `restart` with `Start-Process -Verb RunAs`; the box is configured for
 silent administrator elevation (`ConsentPromptBehaviorAdmin = 0`), so no click is needed.
 
+## Worktrees that already contain files
+
+The ACL backend grants on the workspace **root** and relies on Windows inheritance for
+children. Windows does not apply a newly added inheritable ACE retroactively to a directory
+that already exists. A git worktree is populated by `git worktree add` *before* the worker's
+first confined command, so all of `app/`, `docs/`, `gradle/` and every file in them keep the
+DACL they inherited from the source repository — no capability SID and, more importantly, no
+Low mandatory label.
+
+`src/infra/environment.ts` closes that gap in `ensureWorkspaceGrant`, called from
+`DshExecutor.launch` after preparation and on every assignment (a retry may reuse a directory
+prepared under an older grant). It:
+
+1. Writes DSH's exact capability ACE (`GRANT_MASK` decimal `1114454`, not .NET's generic
+   `Write` bit), the `Everyone` `FILE_DELETE_CHILD` deny, and the Low label on the root.
+2. Runs `icacls <root> /setintegritylevel L /T /C`, which labels **every existing file and
+   directory** and refreshes inherited DACLs.
+3. Runs `icacls <root> /setintegritylevel "(OI)(CI)L" /T /C`, which gives existing directories
+   the inheritable Low label for future children. This pass skips files, so files keep the
+   non-inheriting `Low` label from step 2.
+4. Re-checks every top-level directory for the capability ACE and fails closed if any is still
+   missing.
+
+The two label passes are not interchangeable. A single `(OI)(CI)L /T` pass reports success
+but leaves files at Medium: a Low-integrity worker can then create files yet `Files.delete`
+returns success without removing them, and Gradle's create-temp-then-delete pattern cannot
+run. This was reproduced on a scratch tree with a pre-existing `app/` file before the second
+pass was added.
+
+Verification used the real `@deepseek-ai/dsh-sandbox-windows-acl` `AclSandbox` in
+`workspace-write` mode, not an elevated shell: after the grant, a confirmed Low-integrity child
+deleted a file that predated the grant, overwrote another, created a temporary directory and
+removed it. A 731-object real ticket worktree then reported `capMissing=0`, `lowMissing=0`.
+
+## Java and Gradle through the restricted token
+
+A child that starts another process needs a pipe for `CreatePipe`. DSH's restricted token
+merges the workspace and temp capability SIDs into the token's default DACL, and Windows
+performs two access checks on the same pipe handle. The second check fails, so JDK 21 and
+JDK 17 both returned `CreatePipe error=5` even though the workspace grant was correct.
+
+The installed sandbox package must add the logon SID, not only the capability SIDs, when it
+builds that default DACL:
+
+```js
+setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
+```
+
+`scripts/patch-windows-sandbox.mjs` applies this to the installed
+`@deepseek-ai/dsh-sandbox-windows-acl`, keeps an `.orig` backup, and supports `--check`,
+`--revert` and `--package <dir>`. After the patch, a real `AclSandbox` child ran JDK 21 and
+JDK 17 (`nested-ok`, `wait=0`) and `gradle --version` exited 0. Run
+`pnpm sandbox:patch --check` before a release; `pnpm sandbox:patch` after installing DSH.
+
+`ensureWorkspaceGrant` also passes `PSModulePath` into `runAsWorker`. A High-integrity
+PowerShell launched from a Low child otherwise loses the system module path, and the
+`Get-Acl`/`Set-Acl` calls in the grant script fail before any ACL is written.
+
 ## Probe evidence (2026-11-29)
 
 Run under an elevated token with `DSH_PERMISSION_MODE=workspace-write`, cwd

@@ -16,6 +16,7 @@ import { mandateInstructions, ticketOfSession } from '../executor/dsh.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { forbiddenCommand } from './command-guard.ts'
 import { CommandAudit, commandAuditFile } from './command-audit.ts'
+import { governContext, type ContextPolicy } from '../context/governor.ts'
 import { AgentDelivery, messageId } from './delivery.ts'
 import type { Effects } from './effects.ts'
 import type { Variable } from './execution-environment.ts'
@@ -46,6 +47,8 @@ export interface SessionsHost {
   routerIds(): string[]
   /** State directory of this instance, where the command audit lives; absent when a caller builds Sessions without one. */
   readonly stateDir?: string
+  /** Deterministic context governance policy applied before every managed model step. */
+  readonly contextPolicy: ContextPolicy
   readonly lifetime: AbortSignal
   closing(): boolean
   /** Execution environment variables for `ticket`, rendered into its worker's system prompt. */
@@ -409,14 +412,19 @@ export class Sessions {
       if (chat && isChatRouterSession(agent, { routerIds: host.routerIds(), settings: chat.settings() })) {
         const binding: SessionBinding = { disposers: [] }
         this.bindings.set(agent, binding)
+        this.bindContext(agent, binding)
         await this.bindChat(agent, binding, chat)
         return
       }
+      const binding: SessionBinding = { disposers: [] }
+      this.bindings.set(agent, binding)
+      this.bindContext(agent, binding)
       this.limitSubagent(agent)
       return
     }
     const binding: SessionBinding = { disposers: [] }
     this.bindings.set(agent, binding)
+    this.bindContext(agent, binding)
     this.retryHealth.restore(agent.id, agent.session.snapshotEvents())
     if (agent.status === 'idle') this.retryHealth.clear(agent.id)
     this.updateModelHealth()
@@ -479,6 +487,22 @@ export class Sessions {
       // An Executor Session keeps the profile's work tools it has, which DSH requires to be known; its own tools are not masked.
       binding.disposers.push(...this.workOnly(agent, ticket!.id))
     }
+  }
+  /**
+   * Register the model-free context governor for one managed Session. It runs before every model step, so long turns lose
+   * only superseded observations instead of growing without bound; structured compaction still owns summaries.
+   */
+  private bindContext(agent: Agent, binding: SessionBinding): void {
+    if (!this.host.contextPolicy.enabled) return
+    binding.disposers.push(agent.ctx.on('agent/pre-step', async (_payload, next) => {
+      try {
+        await governContext(agent.session, this.host.contextPolicy, this.host.stateDir)
+      } catch (error: unknown) {
+        // Governance is best-effort: a failed surface rewrite must not block the turn.
+        this.ctx.logger.warn('dsh-superagent context governor failed for %s: %s', agent.id, String(error))
+      }
+      return next()
+    }))
   }
   /**
    * Whether a Session runs the router preset: as DSH's preset registry last selected it, read through the session projection
@@ -552,11 +576,16 @@ export class Sessions {
     const register = this.registerTool(agent, binding)
     const own = chat.tools(agent)
     for (const tool of own) register(tool.name, tool.description, tool.schema, tool.execute)
-    const allow = allowedChatTools(chat.settings()).filter(name => own.some(tool => tool.name === name) || agent.ctx.tools.get(name, parent))
-    const names = new Set(allow)
+    // `restrict` validates only names in the global/restrictable view; the chat tools are registered on this scope, so
+    // naming them there is refused and the session cannot be created. Restrict the inherited tools only: scoped tools
+    // stay visible through the scope chain, and the guard below admits them.
+    const ownNames = new Set<string>(own.map(tool => tool.name))
+    const allowed: string[] = [...allowedChatTools(chat.settings())]
+    const allow: string[] = allowed.filter(name => agent.ctx.tools.get(name, parent) && !ownNames.has(name))
+    const names = new Set<string>(allowed)
     binding.disposers.push(agent.ctx.tools.restrict({ allow }), agent.ctx.tools.guard(execution => {
       if (execution?.name !== undefined && !names.has(execution.name)) {
-        return `This chat dispatches work instead of running tools itself; use chat_dispatch for "${execution.name}"`
+        return `This chat dispatches work instead of running tools itself; use chat_dispatch for a single task or chat_project for a project ("${execution.name}")`
       }
       return undefined
     }))

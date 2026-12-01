@@ -75,6 +75,7 @@ export interface Api {
     maxDiffLines?: number; maxReviewDiffLines?: number; sastBaseline?: string
     mutationThreshold?: number; requireHumanSignoff?: boolean; allowRiskAcceptance?: boolean
     blindReview?: boolean; required?: string[] }; response: Project }
+  'PUT governance/projects/:id/build': { body: { command?: string; timeoutMinutes?: number }; response: Project }
   'POST governance/projects/:id/risk-acceptance': { body: { reason: string }; response: Project }
   'POST governance/projects/:id/release': { body: { state: 'approved' | 'denied'; evidence?: string }; response: Project }
   'POST governance/projects/:id/release/run': { body: { environment?: string; commands?: string[]; rollback?: string[]; monitor?: string[]; evidence: string }; response: Project }

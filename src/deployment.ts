@@ -20,6 +20,12 @@ export const Config = s.object({
     .description('Pages of thread context one assessment may read.').volatile(),
   admissionContextTimeoutMs: s.number().min(LIMITS.admissionContextTimeoutMs.min).max(LIMITS.admissionContextTimeoutMs.max).step(1)
     .default(15000).description('Time limit of one context read during an assessment, in milliseconds.').volatile(),
+  contextGovernor: s.boolean().default(true)
+    .description('Mask superseded system prompts and old tool observations before each model step.').volatile(),
+  contextKeepToolTurns: s.number().min(1).max(50).step(1).default(6)
+    .description('Recent assistant steps whose tool observations stay verbatim.').volatile(),
+  contextMinToolChars: s.number().min(0).max(65536).step(1).default(2048)
+    .description('Tool output below this size is never masked.').volatile(),
 })
 export type DeploymentConfig = ReturnType<typeof Config>
 export interface Machine {
@@ -27,6 +33,9 @@ export interface Machine {
   promptMaxChars: Volatile<number>
   admissionContextMaxPages: Volatile<number>
   admissionContextTimeoutMs: Volatile<number>
+  contextGovernor: Volatile<boolean>
+  contextKeepToolTurns: Volatile<number>
+  contextMinToolChars: Volatile<number>
 }
 const MOVED: Record<string, string> = {
   repository: 'on the GitHub Source', branchPrefix: 'in the prepare command of the Execution settings', github: 'on the GitHub Source',
@@ -38,8 +47,10 @@ const MOVED: Record<string, string> = {
 export function machineOf(config: DeploymentConfig): Machine {
   const unknown = Object.keys(config).filter(key => !(key in (Config.dict ?? {})))
   if (unknown.length) throw new Error(`dsh-superagent configuration has keys it does not use: ${unknown.map(key => MOVED[key] ? `${key} (now ${MOVED[key]})` : key).join(', ')}; docs/006-deployment.md lists the keys`)
-  const { stateDir, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs } = config
-  return { stateDir, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs }
+  const { stateDir, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs,
+    contextGovernor, contextKeepToolTurns, contextMinToolChars } = config
+  return { stateDir, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs,
+    contextGovernor, contextKeepToolTurns, contextMinToolChars }
 }
 
 export const GithubAccountsSchema = z.object({

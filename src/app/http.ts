@@ -100,6 +100,7 @@ export interface HttpHost {
   triageReviewFinding(id: string, pass: 1 | 2, findingId: string, decision: 'open' | 'resolved' | 'ignored', note: string, actor: string): Project
   postReviewComments(id: string, pass: 1 | 2, actor: string): Promise<Project & { posted?: { summary: boolean; inline: number; errors: string[] } }>
   updateVerification(id: string, input: Partial<VerificationPolicy>, actor: string): Project
+  updateBuild(id: string, input: { command?: string; timeoutMinutes?: number }, actor: string): Project
   acceptRisk(id: string, reason: string, actor: string): Project
   runProjectRelease(id: string, input: { environment?: string; commands?: string[]; rollback?: string[]; monitor?: string[]; evidence: string }, actor: string): Promise<Project>
   rollbackProjectRelease(id: string, evidence: string, actor: string): Promise<Project>
@@ -451,6 +452,11 @@ function routes(runtime: HttpHost): Routes {
         required: z.array(z.enum(['typecheck', 'build', 'unit', 'integration', 'sast', 'secret', 'dependency', 'mutation',
           'property', 'differential', 'fuzz', 'formal'])).optional() }).strict().parse(await body())
       return runtime.updateVerification(params.id, request as Partial<VerificationPolicy>, actor)
+    },
+    'PUT governance/projects/:id/build': async ({ actor, params, body }) => {
+      const request = z.object({ command: z.string().trim().max(500).optional(),
+        timeoutMinutes: z.number().int().min(1).max(120).optional() }).strict().parse(await body())
+      return runtime.updateBuild(params.id, request, actor)
     },
     'POST governance/projects/:id/risk-acceptance': async ({ actor, params, body }) => {
       const request = z.object({ reason: z.string().trim().min(10).max(600) }).strict().parse(await body())

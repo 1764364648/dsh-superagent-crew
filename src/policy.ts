@@ -111,8 +111,8 @@ export const ExecutorConfigSchema = z.object({
   /** Router Sessions serving Triggers: one keeps the single Router; more shard Triggers by Thread, after a restart. */
   routerShards: z.number().int().min(LIMITS.routerShards.min).max(LIMITS.routerShards.max).default(1),
   blockedCommands: z.array(CommandNameSchema).default([]),
-  /** Per-ticket and per-calendar-month token ceilings; 0 disables the ceiling. */
-  ticketTokenLimit: z.number().int().min(0).max(1_000_000_000).default(0),
+  /** Per-ticket and per-calendar-month token ceilings; 0 disables the ceiling. A ticket stops at 5M raw tokens. */
+  ticketTokenLimit: z.number().int().min(0).max(1_000_000_000).default(5_000_000),
   monthTokenLimit: z.number().int().min(0).max(1_000_000_000).default(0),
   /** Optional price per million tokens used only by the cost scorecard; 0 leaves cost at zero. */
   inputPricePerMillion: z.number().min(0).max(10_000).default(0),

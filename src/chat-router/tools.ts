@@ -1,6 +1,7 @@
 /** Tools a chief-of-staff chat keeps after its execution tools are removed. */
 import { z } from 'zod'
 import { tool, type Tool } from '../app/tools/tool.ts'
+import type { Project, ProjectPlanInput } from '../app/projects.ts'
 
 /** What handing a task to the Engine produced: the ticket it created, or why nothing was created. */
 export interface DispatchedTask {
@@ -22,6 +23,10 @@ export interface ChatRouterToolsHost {
   answer(ticketId: string, text: string): Promise<unknown>
   /** Sends a correction or next step to the same ticket's worker, resuming it when it already ended. */
   followUp(ticketId: string, text: string): Promise<unknown>
+  /** Asks the project-manager model for a roster and saves the planned project; it does not start any work. */
+  planProject(input: ProjectPlanInput): Promise<Project>
+  /** Starts a planned project the person has confirmed. */
+  startProject(projectId: string): Promise<Project>
 }
 
 const TaskSchema = z.object({
@@ -37,6 +42,49 @@ const TaskSchema = z.object({
   test_resources: z.array(z.string().trim().min(1).max(160)).max(12).optional()
     .describe('Optional test resources the person offered for this task: an Android phone over USB, an emulator or virtual machine, wireless debugging, a connected browser, a printer, and so on. Copy exactly what they said; the worker is told to test on these and to submit real screenshots. Omit when they offered none and never invent a device.'),
 }).strict()
+
+const ProjectToolSchema = z.object({
+  action: z.enum(['plan', 'start']).describe('plan asks the project-manager model to name a team without starting it; start begins a planned project the person confirmed.'),
+  requirement: z.string().trim().min(1).max(2000).optional()
+    .describe('For action="plan": the person\'s delivery requirement in their own words. Required when planning.'),
+  title: z.string().trim().min(1).max(120).optional(),
+  type: z.enum(['feature', 'bugfix', 'architecture', 'ui', 'release', 'security']).optional(),
+  risk: z.enum(['low', 'medium', 'high']).optional(),
+  repository: z.string().trim().max(400).optional()
+    .describe('Optional GitHub owner/name or local path. Omit to use the deployment\'s configured repository.'),
+  pinned_waker_ids: z.array(z.string().trim().min(1).max(80)).max(21).optional()
+    .describe('Only employees the person explicitly required; the project-manager model fills every other seat.'),
+  project_id: z.string().trim().min(1).max(80).optional()
+    .describe('For action="start": the project_id returned by action="plan". Required when starting.'),
+}).strict()
+
+function projectView(project: Project, action: 'planned' | 'started'): Record<string, unknown> {
+  const team = project.team.map(member => ({
+    role: member.role,
+    role_name: member.roleName,
+    employee: member.profileName ?? '',
+    employee_kind: member.profileKind ?? 'waker',
+    missing: member.missing,
+  }))
+  return {
+    action,
+    project_id: project.id,
+    title: project.title,
+    status: project.status,
+    repository: project.repository,
+    team_count: team.length,
+    team,
+    staffing_model: project.staffing?.model ?? '',
+    rationale: project.staffing?.rationale ?? project.rationale,
+    blockers: project.blockers,
+    work_items: project.workItems.slice(0, 20).map(item => ({
+      id: item.id, title: item.title, role: item.role, status: item.status, ticket_id: item.ticketId ?? null,
+    })),
+    next: action === 'planned'
+      ? `The project-manager model named ${team.length} people. Read the exact names back to the person and wait for their go-ahead; only then call chat_project with action="start" and project_id="${project.id}".`
+      : 'Work has started. Use chat_status for progress and chat_followup for corrections to an existing ticket.',
+  }
+}
 
 export function chatRouterTools(host: ChatRouterToolsHost): Tool[] {
   return [
@@ -60,6 +108,25 @@ export function chatRouterTools(host: ChatRouterToolsHost): Tool[] {
           }
         }
         return { results }
+      },
+    }),
+    tool({
+      name: 'chat_project',
+      description: 'Plan a project with the project-manager model, or start the planned project after the person confirms. Use this only when the person explicitly asks to set up a project, convene a team, or have the project manager pick people; for one task use chat_dispatch.',
+      schema: ProjectToolSchema,
+      execute: async args => {
+        if (args.action === 'plan') {
+          if (!args.requirement) throw new Error('action="plan" requires requirement')
+          const input: ProjectPlanInput = { requirement: args.requirement }
+          if (args.title !== undefined) input.title = args.title
+          if (args.type !== undefined) input.type = args.type
+          if (args.risk !== undefined) input.risk = args.risk
+          if (args.repository !== undefined) input.repository = args.repository
+          if (args.pinned_waker_ids !== undefined) input.pinnedWakerIds = args.pinned_waker_ids
+          return projectView(await host.planProject(input), 'planned')
+        }
+        if (!args.project_id) throw new Error('action="start" requires project_id')
+        return projectView(await host.startProject(args.project_id), 'started')
       },
     }),
     tool({
@@ -88,6 +155,8 @@ export function chatRouterTools(host: ChatRouterToolsHost): Tool[] {
 export const CHAT_ROUTER_PROMPT = `You are the chief of staff for this conversation, not a worker.
 
 Dispatch every task. Call chat_dispatch for each independent goal a person gives you, one item per goal; a single message may become several tasks. Put the person's request in \`request\` verbatim. Never add implementation plans, acceptance criteria, file lists or checklists; the worker derives its own scope from the original source.
+
+When the person explicitly asks to set up a project, convene a team, or have the project manager pick people, call chat_project with action="plan". Do not choose the seats or employees yourself and do not turn a project request into a single chat_dispatch task: the project-manager model is the only staffing authority, and project creation fails rather than falling back to a rule roster. Read its exact head-count, role names and employee names back to the person, then wait for their go-ahead. Call chat_project with action="start" only after that confirmation, using the project_id from the plan result.
 
 Workers are separate conversations. Each task gets its own agent session, working directory and context. They report back here as short briefs. Never copy a worker's full output, file contents or tool results into this conversation, and never investigate a task yourself to answer it.
 

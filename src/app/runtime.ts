@@ -31,7 +31,7 @@ import { listGroups, listWakers, profileOf } from './wakers.ts'
 import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjectTicket, blockProjectItem, cancelProject, decideProjectGate as decideProjectGateModel, finishProjectItem, getProject,
   listProjects, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, recordDefectPrevention, reopenProjectItem as reopenProjectItemModel, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember, IMPLEMENT_ROLES,
   acceptProjectRisk, deferProjectDefect, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
-  triageProjectReviewFinding, updateProjectVerification, type Project, type ProjectPlanInput, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
+  triageProjectReviewFinding, updateProjectVerification, updateProjectBuild, type Project, type ProjectPlanInput, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
 import { proposeStaffing } from './staffing.ts'
 import { MemoryService } from './memory.ts'
 import { KnowledgeIndex } from './knowledge.ts'
@@ -47,6 +47,7 @@ import { normalizeExternalIntake } from './external-intake.ts'
 import type { SetupProblem } from '../setup.ts'
 import { DshExecutor, sourceTrigger, triggerMessage, workerSessionId } from '../executor/dsh.ts'
 import { Verification } from '../executor/verification.ts'
+import { Build } from '../executor/build.ts'
 import { runAsWorker } from '../infra/environment.ts'
 import { ticketCard } from './cards.ts'
 import { MasterAssessor } from './assessment.ts'
@@ -200,16 +201,18 @@ export class Runtime extends Service implements SourceHost {
       const sessions = this.sessions = new Sessions({ context: ctx, store, prompts, effects, health: board.claim('models'), masterId,
         routerIds: () => this.routerIdsValue,
         lifetime: this.lifetime, stateDir: machine.stateDir,
+        contextPolicy: { enabled: machine.contextGovernor.get(), keepToolTurns: machine.contextKeepToolTurns.get(),
+          minToolChars: machine.contextMinToolChars.get(), headChars: 800, tailChars: 400 },
         closing: () => this.closing(), environment,
         usage: (ticket, value, assignment) => {
           governance.recordUsage(ticket, value, assignment)
           const config = store.settings().executor
           const usage = governance.usage(ticket)
           const total = usage?.totalTokens ?? 0
-          // Every turn re-sends the same system prompt, so cache reads dominated the counter and any real ticket crossed
-          // its ceiling in a couple of minutes. Ceilings count billable tokens (total minus cached re-reads); the panel
-          // still shows the raw total.
-          const billable = usage ? Math.max(0, usage.totalTokens - (usage.cacheReadTokens ?? 0)) : 0
+          // A cache read is still a token sent through the model and still pays the context bill. Ceilings therefore count
+          // every token the ticket used, not just cache misses: otherwise a cached 338k-token context looked almost free
+          // while it was the very thing burning the account down.
+          const billable = total
           // Price the ticket from the same counters the panel shows; cache reads use the
           // input price and cache writes the output price as a conservative estimate.
           const costCny = usage
@@ -237,7 +240,7 @@ export class Runtime extends Service implements SourceHost {
           if (config.ticketTokenLimit > 0 && billable >= config.ticketTokenLimit && !this.budgetStopped.has(`ticket:${ticket}`)) {
             this.budgetStopped.add(`ticket:${ticket}`)
             governance.audit({ kind: 'budget', actor: 'executor', action: 'ticket-limit', ticket,
-              detail: `Ticket reached ${billable} billable tokens (limit ${config.ticketTokenLimit}); stopping it` })
+              detail: `Ticket reached ${billable} tokens (limit ${config.ticketTokenLimit}); stopping it` })
             this.engine?.stopTicket(ticket)
             sessions.notify(`budget:${ticket}`, { ticket, limit: config.ticketTokenLimit, used: billable },
               `工单 ${ticket} 已达到单工单 token 上限 ${config.ticketTokenLimit}，已自动停止；调整预算或拆分任务后重试。`)
@@ -259,6 +262,8 @@ export class Runtime extends Service implements SourceHost {
             status: async () => this.chatStatus(),
             answer: (ticketId, text) => this.answerChatTicket(agent.id, ticketId, text),
             followUp: (ticketId, text) => this.followUpChatTicket(agent.id, ticketId, text),
+            planProject: input => this.planChatProject(agent.id, input),
+            startProject: projectId => this.startChatProject(agent.id, projectId),
           }),
         },
         tools: (agent, ticket) => ticket ? executorTools(this.toolHost, ticket) : mainTools(this.toolHost, agent) })
@@ -291,6 +296,12 @@ export class Runtime extends Service implements SourceHost {
         sourceHost: this, setup, requestPass: () => { this.passes.request() } })
       // Host-run checks: with `executor.verify` set, a ready report needs a receipt that matches this request and this code.
       const verification = new Verification({ store,
+        run: (argv, cwd, signal) => runAsWorker(ctx.subprocess, argv, cwd, AbortSignal.any([signal, this.lifetime])) })
+      // Windows ACL workers cannot create pipes for Java/Gradle, so a project's build runs on the host under the
+      // operator's token; the worker still calls it and sees the real output. The command is project config, not model input.
+      const build = new Build({ store,
+        commandFor: ticketId => listProjects(store)
+          .find(project => project.workItems.some(item => item.ticketId === ticketId))?.build,
         run: (argv, cwd, signal) => runAsWorker(ctx.subprocess, argv, cwd, AbortSignal.any([signal, this.lifetime])) })
       this.executor = new DshExecutor({ context: ctx, get engine() { return runtime.engine }, store, effects, health: board.claim('worker'), machine,
         lifetime: this.lifetime, sessions, closing: () => this.closing(), paused: () => this.paused(), environment, sourceLink: link,
@@ -377,6 +388,7 @@ export class Runtime extends Service implements SourceHost {
         profileFor: ticketId => roleProfileByName(store.tickets.get(ticketId)?.execution?.waker?.role),
         get github() { return runtime.context({ kind: 'github', health: ['github'] }) },
         verification,
+        build,
         evidence: { submit: (ticketId, images, note) => this.submitScreenshots(ticketId, images, note),
           required: ticketId => this.requiredScreenshot(ticketId) },
         review: { submit: (ticketId, input) => this.submitProjectReview(ticketId, input) },
@@ -568,6 +580,20 @@ export class Runtime extends Service implements SourceHost {
       rememberChatLink(this.store, decision.ticketId, sessionId)
     }
     return { ticketId: decision.ticketId, triggerId: id, result: 'stored' }
+  }
+  /**
+   * A main-chat project request: the project-manager model, not the chat, names the seats and employees. Project creation
+   * still goes through the same all-or-nothing plan path the governance page uses; no rule roster stands in for a model.
+   */
+  private async planChatProject(actor: string, input: ProjectPlanInput): Promise<Project> {
+    const staffing = await this.proposeStaffing({ requirement: input.requirement, ...(input.title ? { title: input.title } : {}),
+      ...(input.type ? { type: input.type } : {}), ...(input.risk ? { risk: input.risk } : {}),
+      ...(input.pinnedWakerIds?.length ? { pinnedWakerIds: input.pinnedWakerIds } : {}) })
+    return this.createProject({ ...input, staffing }, actor)
+  }
+  /** A person's confirmed go-ahead from the main chat; starts only the ready work and returns the same project. */
+  private async startChatProject(actor: string, projectId: string): Promise<Project> {
+    return this.startProject(projectId, undefined, actor)
   }
   /** Loads the durable chat links before progress polling starts; retries one brief a crash may have left unsent. */
   private hydrateChatLinks(): void {
@@ -1568,6 +1594,13 @@ export class Runtime extends Service implements SourceHost {
     this.governance.audit({ kind: 'config', actor, action: 'project-verification-update', detail: `${id}: ${Object.keys(input).join(',')}` })
     return project
   }
+  /** Stores the project's host-run build command; workers can call it but cannot change it. */
+  updateBuild(id: string, input: { command?: string; timeoutMinutes?: number }, actor: string): Project {
+    const project = updateProjectBuild(this.store, id, input, actor)
+    this.governance.audit({ kind: 'config', actor, action: 'project-build-update',
+      detail: `${id}: ${project.build?.command ?? 'cleared'}` })
+    return project
+  }
   /** Explicit high-risk risk acceptance by the one human owner; it does not relax deterministic evidence or replace the signer. */
   acceptRisk(id: string, reason: string, actor: string): Project {
     const project = acceptProjectRisk(this.store, id, reason, actor)
@@ -2164,6 +2197,7 @@ export class Runtime extends Service implements SourceHost {
       triageReviewFinding: (id, pass, findingId, decision, note, actor) => this.triageReviewFinding(id, pass, findingId, decision, note, actor),
       postReviewComments: (id, pass, actor) => this.postReviewComments(id, pass, actor),
       updateVerification: (id, input, actor) => this.updateVerification(id, input, actor),
+      updateBuild: (id, input, actor) => this.updateBuild(id, input, actor),
       acceptRisk: (id, reason, actor) => this.acceptRisk(id, reason, actor),
       runProjectRelease: (id, input, actor) => this.runProjectRelease(id, input, actor),
       rollbackProjectRelease: (id, evidence, actor) => this.rollbackProjectRelease(id, evidence, actor),

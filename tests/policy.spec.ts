@@ -255,7 +255,7 @@ describe('settings migration', () => {
       policy: { rules: [], sources: { feishu: { allowed: [{ id: MEMBER, name: 'A' }], admission: {} }, github: { allowed: [{ id: 'a' }], admission: {} } } },
       eval: { mode: 'auto', timeoutSeconds: 90, model: { provider: 'p', model: 'm' } },
       executor: { model: null, maxWorkers: 5, directory: '', prepare: '', workspace: 'shared', lengthContinuations: 1, verify: '',
-        routerShards: 1, blockedCommands: [], fallbackModel: null, repository: '', ticketTokenLimit: 0, monthTokenLimit: 0,
+        routerShards: 1, blockedCommands: [], fallbackModel: null, repository: '', ticketTokenLimit: 5000000, monthTokenLimit: 0,
         inputPricePerMillion: 0, outputPricePerMillion: 0 },
       chatRouter: { enabled: false, scope: 'allNewChats', tools: { preset: 'standard', allow: [] }, forceDispatch: true,
         worker: { preset: 'dsh-superagent-worker', maxParallel: 3 }, reply: { mode: 'brief', onProgress: false }, team: { roles: [] } },
