@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Engine, MemoryRepositories, UserError, followupOwners, key, runningAssignment, ticketOutcome, ticketStage,
   waitsForPerson } from '../src/core/index.ts'
-import type { Assessor, Assignment, Candidate, EngineOptions, Executor, OutboundMessage, Outcome, Policy, Ticket, Trigger } from '../src/core/index.ts'
+import type { Assessor, Assignment, Candidate, EngineOptions, Executor, OutboundMessage, Outcome, Policy, Ticket, TicketInput, Trigger } from '../src/core/index.ts'
 
 const member = { source: 'chat', id: 'alice' }
 const guest = { source: 'chat', id: 'guest' }
@@ -851,6 +851,33 @@ describe('worker reports', () => {
       .toThrow(new UserError('assignmentEnded'))
     expect(h.repo.tickets.get(ticketId)!.assignments.find(item => item.id === first)!.report).toMatchObject({ state: 'failed' })
     expect(running.report).toBeUndefined()
+  })
+  it('does not revive an older assignment or let its late read mark the newer stage\'s input as seen', () => {
+    const h = harness()
+    const ticketId = accepted(h).ticketId!
+    const first = h.repo.tickets.get(ticketId)!.assignments[0]!
+    // Simulate a person's message that reached the first stage's worker but no step of its turn read.
+    const input: TicketInput = { id: 'input-stage-test', kind: 'trigger', triggerId: '2', at: '2026-09-23T00:00:00.000Z', human: true, readAt: null }
+    const before = h.repo.tickets.get(ticketId)!
+    before.inputs.push(input); before.undelivered.push(input.id)
+    h.repo.tickets.save(before)
+    h.engine.inputsDelivered(ticketId, first.id, [input.id])
+    const delivered = h.repo.tickets.get(ticketId)!.inputs.find(item => item.id === input.id)!
+    expect(delivered.kind === 'trigger' ? delivered.deliveredTo : undefined).toBe(first.id)
+    h.engine.report(ticketId, { state: 'failed', summary: 'first stage failed' }, first.id)
+    h.engine.retryTicket(ticketId)
+    // Start the new stage without settling its delivery, so the old assignment's input is still marked for the old one.
+    h.engine.assignmentStarted(ticketId, h.repo.tickets.get(ticketId)!.assignments.at(-1)!.id)
+    const current = h.repo.tickets.get(ticketId)!.assignments.at(-1)!
+    // A stale start callback for the previous assignment must not put two assignments on the baton.
+    h.engine.assignmentStarted(ticketId, first.id)
+    expect(h.repo.tickets.get(ticketId)!.assignments.find(item => item.id === first.id)!.state).toBe('ended')
+    expect(h.repo.tickets.get(ticketId)!.assignments.at(-1)!.id).toBe(current.id)
+    expect(h.repo.tickets.get(ticketId)!.assignments.at(-1)!.state).toBe('running')
+    // The old assignment did receive this input; the new one has not, so a late read event must not hide it.
+    h.engine.inputsRead(ticketId, [input.id])
+    const lateRead = h.repo.tickets.get(ticketId)!.inputs.find(item => item.id === input.id)!
+    expect(lateRead.kind === 'trigger' ? lateRead.readAt : undefined).toBeNull()
   })
 })
 describe('outcomes', () => {

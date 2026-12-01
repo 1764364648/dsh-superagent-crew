@@ -1809,6 +1809,7 @@ export function takeProjectItem(store: Store, projectId: string, itemId?: string
   if (!project) throw new Error('项目不存在')
   if (project.status === 'completed' || project.status === 'cancelled') throw new Error('项目已经结束，不能再次启动')
   if (project.status === 'awaiting-review' || project.status === 'awaiting-owner') throw new Error('项目在等待门禁判定，不能启动新任务')
+  if (project.status === 'blocked' || project.status === 'awaiting-release') throw new Error('项目已被阻塞或在等待发布，不能启动新任务')
   const active = project.workItems.filter(item => item.status === 'active').length
   if (active >= 1) throw new Error('项目按串行接力执行：等当前任务结束并交棒后，再启动下一棒')
   const item = itemId ? project.workItems.find(candidate => candidate.id === itemId) : nextReadyItem(project)
@@ -2326,6 +2327,52 @@ const outcomeIsDone = (ticket: Ticket): boolean => {
   const outcome = ticket.ended?.outcome
   const report = ticket.assignments.at(-1)?.report
   return !!ticket.ended && (outcome === 'completed' || outcome === 'merged') && report?.state === 'ready'
+}
+
+/**
+ * A chat project may start only in the chat that planned it, and only after a newer human message confirmed it.
+ * Planning alone is not consent: the model must wait for the person to answer.
+ */
+export function projectStartGate(project: Pick<Project, 'createdBy' | 'createdAt'>, actor: string, lastHumanAt?: string): string | undefined {
+  if (project.createdBy !== actor) return '这个项目的名单是在另一个会话里给出的，不能在这里直接开工'
+  if (!lastHumanAt || Date.parse(lastHumanAt) <= Date.parse(project.createdAt))
+    return '名单已经给出，但还没有收到你的确认。确认后回复“开始”，我再让员工开工'
+  return undefined
+}
+
+/** The project item a ticket was dispatched for; `bound` is false for a ticket outside any project. */export function projectTicketOf(store: Store, ticketId: string):
+  { bound: boolean; project?: Project; item?: ProjectWorkItem } {
+  const ticket = store.tickets.get(ticketId)
+  if (!ticket) return { bound: false }
+  const meta = store.triggers.get(ticket.origin.triggerId)?.meta
+  const projectId = typeof meta?.projectId === 'string' ? meta.projectId : undefined
+  const itemId = typeof meta?.projectItem === 'string' ? meta.projectItem : undefined
+  if (!projectId || !itemId) return { bound: false }
+  const project = getProject(store, projectId)
+  return { bound: true, project, item: project?.workItems.find(work => work.id === itemId) }
+}
+
+/**
+ * A project ticket may use tools only while it still holds the baton: its item is active and the project is running.
+ * A stale ticket resumed by a follow-up after the next stage started must not write into the shared worktree.
+ */
+export function projectStageOpen(store: Store, ticketId: string): boolean {
+  const found = projectTicketOf(store, ticketId)
+  if (!found.bound) return true
+  const ticket = store.tickets.get(ticketId)
+  return !!ticket && !ticket.ended && !!found.project && !!found.item
+    && found.item.ticketId === ticketId && found.item.status === 'active' && found.project.status === 'active'
+}
+
+/** Refuse a resume of a project ticket whose stage already ended; non-project tickets keep their existing resume path. */
+export function assertProjectStageOpen(store: Store, ticketId: string): void {
+  const ticket = store.tickets.get(ticketId)
+  if (!ticket) throw new Error(`Unknown ticket ${ticketId}`)
+  const found = projectTicketOf(store, ticketId)
+  if (!found.bound) return
+  if (!found.item || !found.project) throw new Error(`项目任务 ${ticketId} 已不存在，不能恢复这个工单`)
+  if (ticket.ended || found.item.ticketId !== ticketId || found.item.status !== 'active' || found.project.status !== 'active')
+    throw new Error(`项目阶段「${found.item.title}」已结束或不是当前工单，不能恢复旧工单；请用项目重开/新建任务走正确的阶段`)
 }
 
 /** Finish one project item from its ended ticket, then recompute gates and project state. */

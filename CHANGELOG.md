@@ -15,6 +15,17 @@ without changing the bundle's tool surface.
   stage is refused instead of landing on the next stage. Project launch takes one ready item per call and
   claims it atomically, and a ticket can settle only the item that is actually `active`, so a stale ticket
   cannot finish a pending stage and move the project past the employee who holds the baton.
+- **A project stage is a lease, not just a live ticket** (`src/app/projects.ts`, `src/app/sessions.ts`,
+  `src/app/runtime.ts`): a project ticket may use tools only while its own item is `active`, the project is
+  `active`, and the item still points at *that* ticket. A completed stage resumed by a follow-up, a rework
+  attachment, or a re-dispatched item is refused at the tool gate and at the resume path, so an old employee
+  cannot write into the shared worktree after the baton moved. Non-project tickets keep their existing resume
+  behavior. `assignments.started` now accepts only the newest assignment, and `assignments.read` ignores a
+  late read event whose input was delivered to an earlier assignment.
+- **A chat project starts only after a real human confirmation** (`src/app/projects.ts`, `src/app/sessions.ts`,
+  `src/app/runtime.ts`): `chat_project start` requires the project to be created in the same chat and a
+  `user/message` newer than the plan. A model that calls `plan` and `start` in one turn is told to show the
+  roster and wait for the person's reply, instead of treating its own call as consent.
 - **Large tool results are capped before they enter context** (`scripts/install-context-policy.mjs`, `src/context/governor.ts`, `src/app/sessions.ts`, `src/app/runtime.ts`): the install command lowers DSH's native `spill-policy` budget from 12,500 to 3,000 estimated tokens, so every oversized tool result keeps a recoverable head/tail preview plus its full-output path from the first turn; the replacement is append-only, so the cached request prefix survives. DSH's `compaction-tool-result-pruner` (8192/4096/1024) remains the pressure fallback, and `compaction-basic` still owns summaries. The earlier `agent/pre-step` governor is now opt-in (`contextGovernor: true`), keeps ten assistant steps and only masks observations of at least 4,096 characters; system prompts are left to the DSH agent loop, which already keeps the latest non-empty system message and empties older system nodes. Skill catalogues and old reasoning are likewise not rewritten here.
 - **Ticket token budgets count what is actually sent** (`src/app/runtime.ts`, `src/policy.ts`): the
   default per-ticket ceiling is 5,000,000 raw total tokens, cache reads included, instead of an

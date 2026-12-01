@@ -29,6 +29,7 @@ import type { SkillCatalogView } from './views/skills.ts'
 import { installedSkills } from './installed-skills.ts'
 import { listGroups, listWakers, profileOf } from './wakers.ts'
 import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjectTicket, blockProjectItem, cancelProject, decideProjectGate as decideProjectGateModel, finishProjectItem, getProject,
+  assertProjectStageOpen as assertProjectStageOpenModel, projectStageOpen as projectStageOpenModel, projectStartGate,
   listProjects, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, recordDefectPrevention, reopenProjectItem as reopenProjectItemModel, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember, IMPLEMENT_ROLES,
   acceptProjectRisk, deferProjectDefect, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
   triageProjectReviewFinding, updateProjectVerification, updateProjectBuild, type Project, type ProjectPlanInput, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
@@ -253,6 +254,7 @@ export class Runtime extends Service implements SourceHost {
           }
         },
         gate: (ticket, name, input) => governance.commandGate(ticket, name, input),
+        stageOpen: ticket => this.projectStageOpen(ticket),
         audit: (kind, action, detail, ticket) => { governance.audit({ kind, actor: 'executor', action, detail, ...ticket ? { ticket } : {} }) },
         chat: {
           settings: () => store.settings().chatRouter,
@@ -593,6 +595,12 @@ export class Runtime extends Service implements SourceHost {
   }
   /** A person's confirmed go-ahead from the main chat; starts only the ready work and returns the same project. */
   private async startChatProject(actor: string, projectId: string): Promise<Project> {
+    const project = getProject(this.store, projectId)
+    if (!project) throw new Error('项目不存在')
+    // Only the chat that planned this project may start it, and only after a real human message arrived after the plan.
+    // A model can call plan and start in one turn; without this check its own call would count as the person's consent.
+    const refused = projectStartGate(project, actor, this.sessions.lastHumanAt(actor))
+    if (refused) throw new Error(refused)
     return this.startProject(projectId, undefined, actor)
   }
   /** Loads the durable chat links before progress polling starts; retries one brief a crash may have left unsent. */
@@ -1287,6 +1295,17 @@ export class Runtime extends Service implements SourceHost {
     }
   }
   /**
+   * Whether a ticket belongs to a project item that still holds the baton. Non-project tickets are always open while
+   * live; a project ticket stops working the moment its item is done, blocked, or the project is no longer running.
+   */
+  private projectStageOpen(ticketId: string): boolean {
+    return projectStageOpenModel(this.store, ticketId)
+  }
+  /** Refuse to resume a project ticket whose item no longer holds the baton; a generic message explains the right path. */
+  private assertProjectStageOpen(ticketId: string): void {
+    assertProjectStageOpenModel(this.store, ticketId)
+  }
+  /**
    * Start the one ready item that holds the baton. A specific itemId only starts that item; an omitted itemId is the
    * panel's "run now" action and always picks exactly one successor, because the relay is strictly serial.
    */
@@ -1943,6 +1962,7 @@ export class Runtime extends Service implements SourceHost {
   /** Passes a person's answer to the worker that asked, as an Input on the ticket rather than a new task. */
   private async answerChatTicket(sessionId: string, ticketId: string, text: string) {
     if (this.chatTickets.get(ticketId) !== sessionId) throw new Error(`Ticket ${ticketId} was not dispatched from this chat`)
+    this.assertProjectStageOpen(ticketId)
     const at = now()
     const id = key('chat-answer', ticketId, String(Date.now()), Math.random().toString(36).slice(2, 8))
     const trigger: Trigger = { id, source: 'chat', threads: [{ source: 'chat', id: chatThreadKey(sessionId) }],
@@ -1960,6 +1980,7 @@ export class Runtime extends Service implements SourceHost {
     if (this.chatTickets.get(ticketId) !== sessionId) throw new Error(`Ticket ${ticketId} was not dispatched from this chat`)
     const ticket = this.store.tickets.get(ticketId)
     if (!ticket) throw new Error(`Unknown ticket ${ticketId}`)
+    this.assertProjectStageOpen(ticketId)
     const at = now()
     const id = key('chat-followup', ticketId, String(Date.now()), Math.random().toString(36).slice(2, 8))
     const trigger: Trigger = { id, source: 'chat', threads: [{ source: 'chat', id: chatThreadKey(sessionId) }],
@@ -1992,6 +2013,7 @@ export class Runtime extends Service implements SourceHost {
     if (!reason) throw new Error(`Approval ${approval.id} was denied without a reason; a rework needs one`)
     const ticket = this.store.tickets.get(approval.ticket)
     if (!ticket) throw new Error(`Unknown ticket ${approval.ticket}`)
+    this.assertProjectStageOpen(ticket.id)
     const label = approval.subject ?? approval.category ?? 'checkpoint'
     const id = key('approval-rework', approval.id, String(Date.now()), Math.random().toString(36).slice(2, 8))
     const text = [

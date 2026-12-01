@@ -61,6 +61,8 @@ export interface SessionsHost {
   audit?(kind: AuditEvent['kind'], action: string, detail: string, ticket?: string): void
   /** Tools to register on the main Session (`ticket === undefined`) or on `ticket`'s worker Session. */
   tools(agent: Agent, ticket?: Ticket): Tool[]
+  /** Whether a project ticket still holds the baton; absent treats every live ticket as open. */
+  stageOpen?(ticket: string): boolean
   /** The chat chief-of-staff feature; absent when the host does not provide it. */
   readonly chat?: {
     settings(): ChatRouterSettings
@@ -145,6 +147,8 @@ export class Sessions {
   private readonly audit?: CommandAudit
   /** Skills each worker actually loaded successfully, keyed by agent id; the gate reads this, not the prompt. */
   private readonly skillLoads = new Map<string, Set<string>>()
+  /** When a person last typed into a managed Session; a project plan starts only after a later human message. */
+  private readonly humanMessages = new Map<string, string>()
   /** Registers ordered `relay` and `notice` effect handlers that deliver to the main Session. */
   constructor(private readonly host: SessionsHost) {
     this.ctx = host.context
@@ -165,6 +169,8 @@ export class Sessions {
       const agent = ctx.agents.get(session.id)
       const binding = agent && agent.session === session ? this.bindings.get(agent) : undefined
       if (!agent || !binding || binding.subagent) return
+      if (event.type === 'user/message' && event.data.source.kind === 'user')
+        this.humanMessages.set(agent.id, new Date().toISOString())
       this.retryHealth.observe(agent.id, event)
       if (event.type === 'assistant/message') {
         const provider = (event.data as { message?: { source?: { provider?: unknown; kind?: unknown } } }).message?.source
@@ -193,6 +199,8 @@ export class Sessions {
       if (status === 'idle' && !this.host.closing()) { this.retryHealth.clear(agent.id); this.updateModelHealth() }
     })
   }
+  /** When a person last typed into `sessionId`, or undefined when that Session has seen no human message here. */
+  lastHumanAt(sessionId: string): string | undefined { return this.humanMessages.get(sessionId) }
   /** Resolves or creates session `id` in workspace `cwd`, initializes its role model, decorates it with prompts/skills/tools, sets workers to `workspace-write`, and renames it to `title`. */
   async ensure(id: string, cwd: string, title: string, role: 'orchestrator' | 'worker'): Promise<Agent> {
     const ctx = this.ctx
@@ -547,6 +555,10 @@ export class Sessions {
     return [agent.ctx.tools.restrict({ allow }), loadListener, agent.ctx.tools.guard(execution => {
       const current = store.tickets.get(ticketId)
       if (!current || !liveTicket(current)) return 'Ticket ended; new work needs a new authorized ticket'
+      // A project ticket holds the baton only while its item is active. A resumed or reworked old ticket must not write
+      // into the shared worktree after the project handed it to the next stage.
+      if (this.host.stageOpen && !this.host.stageOpen(ticketId))
+        return 'This project stage is no longer active; only the item that holds the baton may work'
       const name = execution?.name
       const gate = skillGateReason(profile, loaded, name, current.execution?.flowSkills)
       if (gate) return gate
@@ -638,6 +650,7 @@ export class Sessions {
     if (!binding) return
     this.bindings.delete(agent)
     this.skillLoads.delete(agent.id)
+    this.humanMessages.delete(agent.id)
     binding.skills?.dispose()
     for (const dispose of binding.disposers.splice(0).reverse()) {
       try { dispose() } catch (error) { this.ctx.logger.warn('dsh-superagent could not release what it registered for a Session: %s', String(error)) }

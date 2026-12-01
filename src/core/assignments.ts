@@ -33,6 +33,8 @@ export class Assignments extends EnginePart {
   /** Marks a non-ended assignment running, queues delivery of waiting undelivered inputs on an open ticket, and emits `assignment.started`. */
   started(ticketId: string, assignmentId: string): void {
     const ticket = this.require(ticketId)
+    // Only the newest assignment may hold the baton; an older non-ended one must not come back to life beside it.
+    if (latestAssignment(ticket)?.id !== assignmentId) return
     const assignment = ticket.assignments.find(item => item.id === assignmentId)
     if (!assignment || assignment.state === 'ended') return
     assignment.state = 'running'; assignment.startedAt ??= this.now()
@@ -60,8 +62,16 @@ export class Assignments extends EnginePart {
   read(ticketId: string, inputIds: string[]): void {
     const ticket = this.require(ticketId)
     if (!liveTicket(ticket)) return
-    for (const input of ticket.inputs) if (input.kind === 'trigger' && inputIds.includes(input.id)) input.readAt ||= this.now()
-    this.repo.tickets.save(ticket)
+    const running = runningAssignment(ticket)
+    // A late read event from an earlier assignment must not mark the current stage's inputs as seen.
+    if (!running) return
+    let changed = false
+    for (const input of ticket.inputs) {
+      if (input.kind === 'trigger' && inputIds.includes(input.id) && (input.deliveredTo === undefined || input.deliveredTo === running.id)) {
+        if (!input.readAt) { input.readAt = this.now(); changed = true }
+      }
+    }
+    if (changed) this.repo.tickets.save(ticket)
   }
   turnEnded(ticketId: string, assignmentId: string): void {
     const ticket = this.running(ticketId, assignmentId)
