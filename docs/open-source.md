@@ -21,7 +21,7 @@ artifact in the repository; an unchecked item has none.
 | Role live eval | Passed against a real model endpoint | `docs/role-live-baseline.md`; 84 calls (63 text + 21 tool trajectories), 21/21 roles, average 100 |
 | gitleaks history scan | **Not run** | CI only |
 | Git repository initialized | Done | `main`, root commit `6d06f52` |
-| Remote configured (private first) | Done | `origin` `github.com/1764364648/dsh-superagent-crew`, private |
+| Remote configured (private first) | Done | `origin` `github.com/1764364648/dsh-superagent-guild`, private |
 | Tag / GitHub release | **No** | — |
 | npm publish | **Deliberately disabled** | `"private": true`; this is a DSH bundle, not a library |
 
