@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -99,8 +99,3 @@ describe('context governor', () => {
     expect(DEFAULT_CONTEXT_POLICY.minToolChars).toBe(4096)
   })
 })
-
-
-
-
-
