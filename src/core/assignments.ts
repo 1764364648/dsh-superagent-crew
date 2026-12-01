@@ -93,10 +93,12 @@ export class Assignments extends EnginePart {
   /**
    * Records a worker status report on an open ticket's current assignment, updating `attention`, `answers`, held automated
    * inputs, and ending the ticket when `dropped` or when `ready` and not waiting on followed threads (`followsDone`).
-   * @throws UserError for an unknown or ended ticket, an ended assignment, a question combined with a ready result or answer,
+   * A worker report must name the assignment it belongs to (`assignmentId`): a report from an earlier stage is refused
+   * instead of being recorded on the stage that happens to be running now.
+   * @throws UserError for an unknown or ended ticket, an ended or stale assignment, a question combined with a ready result or answer,
    * or a question/answer referencing a non-human or unreached trigger.
    */
-  report(ticketId: string, report: WorkerReport): Ticket {
+  report(ticketId: string, report: WorkerReport, assignmentId?: string): Ticket {
     const ticket = this.require(ticketId)
     if (!liveTicket(ticket)) throw new UserError('ticketEnded')
     if (report.question && (report.state === 'ready' || report.answers)) throw new UserError('questionWithResult')
@@ -107,8 +109,13 @@ export class Assignments extends EnginePart {
     }
     if (report.askedBy && !person(report.askedBy, true)) throw new UserError('notAsker')
     if (report.answers && !person(report.answers, false)) throw new UserError('notAnswerable')
-    const assignment = runningAssignment(ticket) ?? latestAssignment(ticket)
-    if (!assignment) throw new UserError('unknownAssignment')
+    const running = runningAssignment(ticket)
+    // A worker's report is stage-bound. The host's own reports (launch failure, idle turn) have no assignment id and
+    // still describe the current assignment; a worker that names an older one is refused rather than re-labelled.
+    const assignment = assignmentId === undefined
+      ? running ?? latestAssignment(ticket)
+      : running?.id === assignmentId ? running : undefined
+    if (!assignment) throw new UserError(assignmentId === undefined ? 'unknownAssignment' : 'assignmentEnded')
     if (assignment.state === 'ended') throw new UserError('assignmentEnded')
     const at = this.now()
     const previous = ticket.attention

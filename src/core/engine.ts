@@ -228,15 +228,18 @@ export class Engine {
     return this.repo.atomic(() => this.evals.handback(ticketId, triggerId, reason))
   }
   /**
-   * Record a report on an open ticket's current Assignment. Its question for a person (`attention`) is asked, kept, or
-   * cleared (`null` or a `ready` report), and a replaced attention question whose reply has not been sent yet is withdrawn
+   * Record a report on an open ticket's current Assignment. `assignmentId` is the stage the worker was launched for;
+   * when supplied it must still be the running Assignment, so a report from an earlier stage cannot land on a newer one.
+   * Its question for a person (`attention`) is asked, kept, or cleared (`null` or a `ready` report), and a replaced attention question whose reply has not been sent yet is withdrawn
    * from the outbox. A `blocked` or `failed` report holds back automated inputs until a human message arrives. A `dropped`
    * report ends the ticket, and a `ready` report ends it: `completed` without followed Threads, else with the `followsDone`
    * outcome once `followsDone` holds.
    * @throws UserError for an unknown or ended ticket, an ended assignment, a question that comes with a ready result or an
    * answer, or a question or answer that names a message that is not a person's or did not reach the ticket.
    */
-  report(ticketId: string, report: WorkerReport): Ticket { return this.repo.atomic(() => this.assignments.report(ticketId, report)) }
+  report(ticketId: string, report: WorkerReport, assignmentId?: string): Ticket {
+    return this.repo.atomic(() => this.assignments.report(ticketId, report, assignmentId))
+  }
   /**
    * Handles an assignment that was running when the host stopped: restarts it with a recovery note unless its latest report is
    * `waiting`, `ready`, `blocked`, or `failed` and no Input reached its worker after that report, in which case it keeps its

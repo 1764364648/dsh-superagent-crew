@@ -838,6 +838,20 @@ describe('worker reports', () => {
     h.engine.stopTicket(ticketId)
     expect(() => h.engine.report(ticketId, { state: 'progress', summary: 'x' })).toThrow(new UserError('ticketEnded'))
   })
+  it('refuses a report that names an earlier assignment instead of recording it on the running one', () => {
+    const h = harness()
+    const ticketId = accepted(h).ticketId!
+    const first = h.repo.tickets.get(ticketId)!.assignments[0]!.id
+    h.engine.report(ticketId, { state: 'failed', summary: 'first stage failed' }, first)
+    h.engine.retryTicket(ticketId)
+    h.settle()
+    const running = h.repo.tickets.get(ticketId)!.assignments.at(-1)!
+    expect(running.id).not.toBe(first)
+    expect(() => h.engine.report(ticketId, { state: 'ready', summary: 'late words from the old stage' }, first))
+      .toThrow(new UserError('assignmentEnded'))
+    expect(h.repo.tickets.get(ticketId)!.assignments.find(item => item.id === first)!.report).toMatchObject({ state: 'failed' })
+    expect(running.report).toBeUndefined()
+  })
 })
 describe('outcomes', () => {
   it('records how a ticket ended', () => {

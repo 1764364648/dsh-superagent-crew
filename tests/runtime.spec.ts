@@ -61,9 +61,15 @@ async function api(method: string, path: string): Promise<{ status: number; body
   return { status, body: JSON.parse(text) }
 }
 let agents: Map<string, { id: string; status: string; inbox: { nextTurn: UserMessage[]; nextStep: UserMessage[] }; cancel: ReturnType<typeof vi.fn>; inject: ReturnType<typeof vi.fn> }>
-const runTool = async (sessionId: string, name: string, args: unknown) => {
+const runTool = async (sessionId: string, name: string, raw: unknown) => {
   const tool = tools.get(sessionId)?.get(name)
   if (!tool) throw new Error(`Tool ${name} is not registered for ${sessionId}`)
+  let args = raw
+  if (name === 'orchestrator_report' && raw && typeof raw === 'object' && !('assignment_id' in raw)) {
+    const ticket = runtime.store.tickets.list().find(item => `worker-${item.id}` === sessionId)
+    const assignment = ticket?.assignments.find(item => item.state === 'pending' || item.state === 'running') ?? ticket?.assignments.at(-1)
+    if (assignment) args = { ...raw, assignment_id: assignment.id }
+  }
   const output = await tool.execute(args, { signal: new AbortController().signal })
   expect(JSON.parse(JSON.stringify(output))).toStrictEqual(output)
   await runtime.idle()
@@ -537,7 +543,8 @@ it('relaunches running assignments after a restart with a recovery note', async 
   expect(runtime.store.tickets.get(ticket.id)!.assignments[1]).toMatchObject({ state: 'running' })
   // The new Assignment's message says only what is new, as the Session holds the first; the launch's own pass delivers the
   // recovery note as it reads.
-  expect(relays(`worker-${ticket.id}`)).toEqual([{ ticket_id: ticket.id, assignment: 2 }, { text: expect.stringContaining('host restarted') }])
+  expect(relays(`worker-${ticket.id}`)).toEqual([{ ticket_id: ticket.id, assignment_id: expect.any(String), assignment: 2 },
+    { text: expect.stringContaining('host restarted') }])
 })
 
 it('projects read models for the management page and removes thread subscriptions from the Web surface', async () => {
@@ -714,7 +721,8 @@ it('retries only a failed, blocked or undelivered ticket with a new assignment, 
   expect(retried.assignments.length).toBeGreaterThan(current.assignments.length)
   expect(retried.assignments.at(-2)!.endedReason).toBe('retried')
   // The worker's Session holds the assignment, so the new one says only that a person retried it.
-  expect(relays(`worker-${ticket.id}`).at(-1)).toEqual({ ticket_id: ticket.id, assignment: 2, note: expect.stringContaining('A person retried this ticket') })
+  expect(relays(`worker-${ticket.id}`).at(-1)).toEqual({ ticket_id: ticket.id, assignment_id: expect.any(String), assignment: 2,
+    note: expect.stringContaining('A person retried this ticket') })
   // A Session someone deleted gets the whole first message again with the next Assignment.
   runtime.store.atomic(() => { runtime.engine.report(ticket.id, { state: 'failed', summary: 'LlmError: offline' }) })
   agents.delete(`worker-${ticket.id}`)

@@ -204,6 +204,25 @@ it('点名缺陷但缺根因/回归用例，经 finishProjectItem 也计入轮�
   }
 })
 
+it('不会让一张旧工单结束一个尚未接棒的 pending 环节', () => {
+  const project = planWithModel(store, { requirement: '修复发票金额边界并补测试', type: 'bugfix', risk: 'low' }, 'Admin')
+  saveProject(store, project)
+  const item = project.workItems.find(work => work.role === 'implementer')!
+  item.status = 'pending'
+  item.ticketId = 'stale-ticket'
+  saveProject(store, project)
+  const trigger = { id: 'tr-stale', at: '2026-11-30T00:00:00Z', threads: [],
+    meta: { projectId: project.id, projectItem: item.id } } as unknown as Trigger
+  store.triggers.save(trigger)
+  const ticket = { id: 'stale-ticket', origin: { triggerId: trigger.id },
+    ended: { outcome: 'completed', reason: '旧环节迟到的完成通知' },
+    assignments: [{ report: { state: 'ready', summary: 'done' } }] } as unknown as Ticket
+  const after = finishProjectItem(store, ticket)!
+  const still = after.workItems.find(work => work.id === item.id)!
+  expect(still.status).toBe('pending')
+  expect(after.events.some(event => event.action === 'finish-item' && event.detail.startsWith(still.title))).toBe(false)
+})
+
 it('多缺陷交接漏写会重开任务并计入轮次，连续三轮封顶', () => {
   let project = planWithModel(store, { requirement: '修复发票金额边界并补测试', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)

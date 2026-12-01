@@ -36,8 +36,10 @@ interface Skill { name: string; description: string; content: string }
 /**
  * Maximum combined character count of system prompt and tool definitions per role (~5% above baseline).
  * Lower this limit when shrinking model-facing text; raise it only intentionally and explain why in the commit message.
+ * The worker limit is 42_100: the stage-bound `orchestrator_report.assignment_id` field adds 91 characters that keep a
+ * stale report from being recorded on the next assignment, which is worth the budget.
  */
-const BUDGET: Record<Role, number> = { orchestrator: 59_000, worker: 42_000 }
+const BUDGET: Record<Role, number> = { orchestrator: 59_000, worker: 42_100 }
 const PROMPTS = 'prompts/, skills/', TOOLS = 'src/app/tools/', SESSIONS = 'src/app/sessions.ts'
 const NOTICES = 'src/app/notices.ts', LINKS = 'src/app/links.ts', ASSESSMENT = 'src/app/assessment.ts'
 const EXECUTOR = 'src/executor/dsh.ts', ERRORS = 'src/core/errors.ts'
@@ -148,8 +150,15 @@ async function start() {
   const feishuSource = { enabled: true, config: { cli: BOT, chats: [{ chatId: CHAT, listen: 'all' }], directMessages: true } }
   runtime.store.saveSettings({ ...settings, policy: { ...settings.policy, sources: allowed }, eval: { ...settings.eval, mode: 'auto' },
     sources: { ...settings.sources, feishu: feishuSource } })
-  const run = async (sessionId: string, name: string, args: unknown) =>
-    await tools.get(sessionId)!.get(name)!.execute(args, { signal: new AbortController().signal }) as Record<string, unknown>
+  const run = async (sessionId: string, name: string, raw: unknown) => {
+    let args = raw
+    if (name === 'orchestrator_report' && raw && typeof raw === 'object' && !('assignment_id' in raw)) {
+      const ticket = runtime.store.tickets.list().find(item => `worker-${item.id}` === sessionId)
+      const assignment = ticket?.assignments.find(item => item.state === 'pending' || item.state === 'running') ?? ticket?.assignments.at(-1)
+      if (assignment) args = { ...raw, assignment_id: assignment.id }
+    }
+    return await tools.get(sessionId)!.get(name)!.execute(args, { signal: new AbortController().signal }) as Record<string, unknown>
+  }
   const stop = async () => { await runtime.stop(); vi.restoreAllMocks(); rmSync(directory, { recursive: true, force: true }) }
   return { ctx, runtime, agents, tools, sections, skills, inputs, run, stop }
 }

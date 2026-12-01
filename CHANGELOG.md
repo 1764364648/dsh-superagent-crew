@@ -8,6 +8,13 @@ without changing the bundle's tool surface.
 
 ### Fixed
 
+- **A digital employee can only report from the stage it was launched for** (`src/core/assignments.ts`,
+  `src/core/engine.ts`, `src/app/tools/executor.ts`, `src/executor/dsh.ts`, `src/app/runtime.ts`,
+  `src/app/projects.ts`): `orchestrator_report` now carries the launch message's `assignment_id` and the
+  engine records it only when that assignment is still the running one, so a late report from an earlier
+  stage is refused instead of landing on the next stage. Project launch takes one ready item per call and
+  claims it atomically, and a ticket can settle only the item that is actually `active`, so a stale ticket
+  cannot finish a pending stage and move the project past the employee who holds the baton.
 - **Large tool results are capped before they enter context** (`scripts/install-context-policy.mjs`, `src/context/governor.ts`, `src/app/sessions.ts`, `src/app/runtime.ts`): the install command lowers DSH's native `spill-policy` budget from 12,500 to 3,000 estimated tokens, so every oversized tool result keeps a recoverable head/tail preview plus its full-output path from the first turn; the replacement is append-only, so the cached request prefix survives. DSH's `compaction-tool-result-pruner` (8192/4096/1024) remains the pressure fallback, and `compaction-basic` still owns summaries. The earlier `agent/pre-step` governor is now opt-in (`contextGovernor: true`), keeps ten assistant steps and only masks observations of at least 4,096 characters; system prompts are left to the DSH agent loop, which already keeps the latest non-empty system message and empties older system nodes. Skill catalogues and old reasoning are likewise not rewritten here.
 - **Ticket token budgets count what is actually sent** (`src/app/runtime.ts`, `src/policy.ts`): the
   default per-ticket ceiling is 5,000,000 raw total tokens, cache reads included, instead of an

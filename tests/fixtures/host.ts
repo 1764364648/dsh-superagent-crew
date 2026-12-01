@@ -268,9 +268,17 @@ export async function startRuntime(seed?: (store: Store) => void) {
   const relays = (sessionId: string) => deliveries.mock.calls.map(([call]) => call).filter(call => call.sessionId === sessionId)
     .map(call => JSON.parse(call.text) as Record<string, unknown>)
   const candidates = () => relays(runtime.masterId).filter(item => item.kind === 'candidate').map(item => item.trigger_id)
-  const runTool = async (sessionId: string, name: string, args: unknown) => {
+  const runTool = async (sessionId: string, name: string, raw: unknown) => {
     const tool = tools.get(sessionId)?.get(name)
     if (!tool) throw new Error(`Tool ${name} is not registered for ${sessionId}`)
+    let args = raw
+    // A worker report is stage-bound in production too. Test calls that predate the explicit field name the ticket's
+    // running assignment here so they exercise the real handler instead of being rejected for a missing fixture detail.
+    if (name === 'orchestrator_report' && raw && typeof raw === 'object' && !('assignment_id' in raw)) {
+      const ticket = runtime.store.tickets.list().find(item => `worker-${item.id}` === sessionId)
+      const assignment = ticket?.assignments.find(item => item.state === 'pending' || item.state === 'running') ?? ticket?.assignments.at(-1)
+      if (assignment) args = { ...raw, assignment_id: assignment.id }
+    }
     return await tool.execute(args, { signal: new AbortController().signal }) as Record<string, unknown>
   }
   /** Route one decision with the main Session's orchestrator_route, answering its result; a refused one throws its reason. */

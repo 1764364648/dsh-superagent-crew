@@ -2339,8 +2339,10 @@ export function finishProjectItem(store: Store, ticket: Ticket, actor = 'System'
   const item = project.workItems.find(work => work.ticketId === ticket.id)
     ?? project.workItems.find(work => work.id === itemId)
   if (!item) return project
+  // Only the item that holds the baton may settle from a ticket. A stale ticket that ended after a newer stage started
+  // must not finish a pending, done or blocked item, which would move the project past the stage that is really running.
+  if (item.status !== 'active') return project
   if (!item.ticketId) item.ticketId = ticket.id
-  if (item.status === 'done' || item.status === 'blocked') return project
   const done = outcomeIsDone(ticket)
   item.status = done ? 'done' : 'blocked'
   item.endedAt = now()

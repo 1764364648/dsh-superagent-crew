@@ -1296,9 +1296,9 @@ export class Runtime extends Service implements SourceHost {
     if (!project) throw new Error('项目不存在')
     const ready = nextReadyItems(project)
     if (!ready.length) throw new Error('没有可启动的任务：当前还有任务在跑、前置任务未完成，或项目在等待门禁判定')
-    let last = project
-    for (const item of ready) last = await this.startOneProjectItem(id, item.id, actor)
-    return last
+    // Strict serial relay: take at most one item per call. A concurrent caller must lose the claim rather than start a
+    // second digital employee beside the one that already holds the baton.
+    return this.startOneProjectItem(id, ready[0]!.id, actor)
   }
 
   /**
@@ -1459,7 +1459,7 @@ export class Runtime extends Service implements SourceHost {
     return target
   }
   private async startOneProjectItem(id: string, itemId: string, actor: string): Promise<Project> {
-    const taken = takeProjectItem(this.store, id, itemId, actor)
+    const taken = this.store.atomic(() => takeProjectItem(this.store, id, itemId, actor))
     const { project, item, member } = taken
     let repositoryPath: string | undefined
     try {
