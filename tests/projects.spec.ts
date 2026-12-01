@@ -7,7 +7,7 @@ import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
 import { attachProjectPullRequest, backfillProjectApprovals, backfillRoleProfiles, backfillRoleSkills, bestRoleFor,
   checkedStaffingRoles, classifyRequirement, decideProjectGate, ensureProjectWorkforce, getProject, nextReadyItems, planProject,
-  projectItemThreadKey, reopenProjectItem, saveProject, syncProjectGates, syncProjectStatus, PROJECT_ROLE_IDS, ROLE_LIBRARY,
+  projectItemThreadKey, reopenProjectItem, saveProject, setProjectExecutionOrder, syncProjectGates, syncProjectStatus, PROJECT_ROLE_IDS, ROLE_LIBRARY,
   type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectType } from '../src/app/projects.ts'
 import { listWakers } from '../src/app/wakers.ts'
 
@@ -163,7 +163,7 @@ it('classifies a feature, staffs the core plus specialist seats, and names the t
   expect(project.dri).toBe('技术负责人')
   expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'delivery-plan', 'tech-design', 'implement',
     'mobile-impl', 'compliance-check', 'review', 'qa', 'deploy', 'delivery-check', 'release'])
-  expect(project.workItems.find(item => item.id === 'tech-design')?.dependsOn).toEqual(['pm-brief'])
+  expect(project.workItems.find(item => item.id === 'tech-design')?.dependsOn).toEqual(['pm-brief', 'delivery-plan'])
   expect(project.workItems.find(item => item.id === 'review')?.dependsOn).toEqual(['implement', 'mobile-impl', 'compliance-check'])
   expect(project.workItems.find(item => item.id === 'review')).toMatchObject({ flowNode: 'review', flowSkill: 'flow-review' })
   expect(project.workItems.find(item => item.id === 'implement')).toMatchObject({ flowNode: 'work', flowSkill: 'flow-execute' })
@@ -182,9 +182,8 @@ it('adds only the specialists named by the requirement and gives each a real tas
   expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'delivery-plan', 'tech-design', 'implement',
     'backend-impl', 'frontend-impl', 'mobile-impl', 'data-work', 'compliance-check', 'perf-check', 'review', 'qa', 'ui-e2e',
     'docs', 'deploy', 'delivery-check', 'release'])
-  expect(project.workItems.find(item => item.id === 'frontend-impl')?.dependsOn).toContain('backend-impl')
-  expect(project.workItems.findIndex(item => item.id === 'backend-impl'))
-    .toBeLessThan(project.workItems.findIndex(item => item.id === 'frontend-impl'))
+  expect(project.workItems.find(item => item.id === 'frontend-impl')?.dependsOn).not.toContain('backend-impl')
+  expect(project.workItems.find(item => item.id === 'backend-impl')?.dependsOn).not.toContain('implement')
   expect(project.workItems.find(item => item.id === 'review')?.dependsOn).toEqual(
     ['implement', 'frontend-impl', 'backend-impl', 'mobile-impl', 'data-work', 'compliance-check', 'perf-check'])
   expect(project.workItems.find(item => item.id === 'release')?.dependsOn).toEqual(['deploy', 'docs', 'delivery-check'])
@@ -286,14 +285,15 @@ it('reopens a blocked review item, clears its old ticket, and returns the gate t
   expect(reopened.gates.find(gate => gate.id === 'code-review')?.status).toBe('pending')
   expect(reopened.status).toBe('active')
 })
-it('plans a UI project with both frontend and API implementation tasks', () => {
+it('plans a UI project with both frontend and API implementation tasks, without inventing their order', () => {
   const project = plan(store, { requirement: '改造设置页，并补保存偏好接口', type: 'ui', risk: 'low' }, 'Admin')
   expect(project.team.map(member => member.role)).toEqual(expect.arrayContaining(['frontend', 'backend']))
   expect(project.workItems.find(item => item.id === 'implement')).toMatchObject({ role: 'frontend' })
   expect(project.workItems.find(item => item.id === 'backend-impl')).toMatchObject({ role: 'backend' })
-  expect(project.workItems.find(item => item.id === 'implement')?.dependsOn).toContain('backend-impl')
-  expect(project.workItems.findIndex(item => item.id === 'backend-impl'))
-    .toBeLessThan(project.workItems.findIndex(item => item.id === 'implement'))
+  // Both start from the design; neither is placed before the other until someone declares the order.
+  expect(project.workItems.find(item => item.id === 'implement')?.dependsOn).not.toContain('backend-impl')
+  expect(project.workItems.find(item => item.id === 'backend-impl')?.dependsOn).not.toContain('implement')
+  expect(project.executionOrder).toBeUndefined()
 })
 it('does not make a low-risk project wait for the owner at the release gate', () => {
   const project = plan(store, { requirement: '给设置页加一个清空缓存按钮', type: 'ui', risk: 'low' }, 'Admin')
@@ -470,4 +470,44 @@ it('keeps the project manager on the delivery profile, not the product profile',
   expect(ROLE_LIBRARY.delivery.terms).toContain('项目经理')
   expect(ROLE_LIBRARY.delivery.profile.gateSkills).toEqual(['sprint-plan'])
   expect(ROLE_LIBRARY.delivery.profile.flowSkills).toEqual(['flow-staffing'])
+})
+
+it('lets a person put the frontend before the backend, and rewrites the DAG from that order', () => {
+  const project = plan(store, { requirement: '先做前端页面和交互，再补后端接口', type: 'ui',
+    executionOrder: ['frontend', 'backend'] }, 'Admin')
+  expect(project.executionOrder).toEqual(['frontend', 'backend'])
+  expect(project.executionOrderSource).toBe('user')
+  const frontend = project.workItems.find(item => item.role === 'frontend')!
+  const backend = project.workItems.find(item => item.id === 'backend-impl')!
+  // The template's default backend-first edge is gone; only the declared direction remains.
+  expect(frontend.dependsOn).not.toContain('backend-impl')
+  expect(backend.dependsOn).toContain(frontend.id)
+  expect(backend.dependsOn).toEqual(expect.arrayContaining(['ux-spec', frontend.id]))
+})
+
+it('lets the same project put the backend first without changing any role name', () => {
+  const project = plan(store, { requirement: '先定后端接口契约，前端再接入', type: 'ui',
+    executionOrder: ['backend', 'frontend'] }, 'Admin')
+  const frontend = project.workItems.find(item => item.role === 'frontend')!
+  const backend = project.workItems.find(item => item.id === 'backend-impl')!
+  expect(frontend.dependsOn).toContain('backend-impl')
+  expect(backend.dependsOn).not.toContain(frontend.id)
+})
+
+it('stops a multi-implementation project at the implementation stage until an order is declared', () => {
+  const project = plan(store, { requirement: '先做前端页面和交互，再补后端接口', type: 'ui' }, 'Admin')
+  project.status = 'active'
+  for (const item of project.workItems) if (!['implement', 'backend-impl'].includes(item.id)) item.status = 'done'
+  saveProject(store, project)
+  expect(nextReadyItems(project)).toEqual([])
+  const ordered = setProjectExecutionOrder(store, project.id, ['frontend', 'backend'], 'Admin')
+  expect(nextReadyItems(ordered).map(item => item.role)).toEqual(['frontend'])
+})
+
+it('keeps a removed devops stage from making release ready before the implementation and QA it used to wait for', () => {
+  const project = plan(store, { requirement: '加导出功能', type: 'feature', staffing: {
+    source: 'model', roles: ['pm', 'tech-lead', 'implementer', 'qa', 'release'] } }, 'Admin')
+  const release = project.workItems.find(item => item.id === 'release')!
+  expect(release.dependsOn).toEqual(expect.arrayContaining(['implement', 'qa']))
+  expect(release.dependsOn).not.toContain('deploy')
 })

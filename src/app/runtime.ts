@@ -30,9 +30,9 @@ import { installedSkills } from './installed-skills.ts'
 import { listGroups, listWakers, profileOf } from './wakers.ts'
 import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjectTicket, blockProjectItem, cancelProject, decideProjectGate as decideProjectGateModel, finishProjectItem, getProject,
   assertProjectStageOpen as assertProjectStageOpenModel, projectStageOpen as projectStageOpenModel, projectStartGate,
-  listProjects, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, recordDefectPrevention, reopenProjectItem as reopenProjectItemModel, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember, IMPLEMENT_ROLES,
+  listProjects, needsExecutionOrder, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, recordDefectPrevention, reopenProjectItem as reopenProjectItemModel, requeueAfterFailedQuality, saveProject, setProjectExecutionOrder, settleDefectsAfterQuality, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember, IMPLEMENT_ROLES,
   acceptProjectRisk, deferProjectDefect, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
-  triageProjectReviewFinding, updateProjectVerification, updateProjectBuild, type Project, type ProjectPlanInput, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
+  triageProjectReviewFinding, updateProjectVerification, updateProjectBuild, type Project, type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
 import { proposeStaffing } from './staffing.ts'
 import { MemoryService } from './memory.ts'
 import { KnowledgeIndex } from './knowledge.ts'
@@ -266,6 +266,7 @@ export class Runtime extends Service implements SourceHost {
             followUp: (ticketId, text) => this.followUpChatTicket(agent.id, ticketId, text),
             planProject: input => this.planChatProject(agent.id, input),
             startProject: projectId => this.startChatProject(agent.id, projectId),
+            orderProject: (projectId, order) => this.orderChatProject(agent.id, projectId, order),
           }),
         },
         tools: (agent, ticket) => ticket ? executorTools(this.toolHost, ticket) : mainTools(this.toolHost, agent) })
@@ -602,6 +603,16 @@ export class Runtime extends Service implements SourceHost {
     const refused = projectStartGate(project, actor, this.sessions.lastHumanAt(actor))
     if (refused) throw new Error(refused)
     return this.startProject(projectId, undefined, actor)
+  }
+  /** A person's explicit implementation order from the main chat, including a legacy project planned in an older chat. */
+  private async orderChatProject(actor: string, projectId: string, order: readonly ProjectRoleId[]): Promise<Project> {
+    const project = getProject(this.store, projectId)
+    if (!project) throw new Error('项目不存在')
+    // Ordering starts no work, so unlike start it does not have to come from the planning chat. It still needs a real
+    // human message after the plan, so a model cannot declare a sequence on its own.
+    const lastHuman = this.sessions.lastHumanAt(actor) ?? 0
+    if (!(lastHuman > project.createdAt)) throw new Error('确认执行顺序前，需要先有一条你本人的消息')
+    return setProjectExecutionOrder(this.store, projectId, order, actor)
   }
   /** Loads the durable chat links before progress polling starts; retries one brief a crash may have left unsent. */
   private hydrateChatLinks(): void {
@@ -1314,10 +1325,18 @@ export class Runtime extends Service implements SourceHost {
     const project = getProject(this.store, id)
     if (!project) throw new Error('项目不存在')
     const ready = nextReadyItems(project)
-    if (!ready.length) throw new Error('没有可启动的任务：当前还有任务在跑、前置任务未完成，或项目在等待门禁判定')
+    if (!ready.length) {
+      if (needsExecutionOrder(project)) throw new Error('项目有多个实现岗位，但还没有声明执行顺序；请先确认顺序再开工')
+      throw new Error('没有可启动的任务：当前还有任务在跑、前置任务未完成，或项目在等待门禁判定')
+    }
     // Strict serial relay: take at most one item per call. A concurrent caller must lose the claim rather than start a
     // second digital employee beside the one that already holds the baton.
     return this.startOneProjectItem(id, ready[0]!.id, actor)
+  }
+
+  /** Record the implementation sequence a person or the project-manager model declared, before implementation starts. */
+  async orderProject(id: string, order: readonly ProjectRoleId[], actor: string): Promise<Project> {
+    return setProjectExecutionOrder(this.store, id, order, actor)
   }
 
   /**

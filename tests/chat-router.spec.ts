@@ -16,9 +16,14 @@ const projectFixture = (status: Project['status'] = 'planned'): Project => ({
     { role: 'qa', roleName: '测试', profileName: '小测', profileKind: 'waker', missing: false, charter: '验收' },
   ],
   staffing: { source: 'model', model: 'deepseek', rationale: '两个人覆盖实现与验收' },
-  blockers: [], workItems: [{ id: 'i1', title: '实现导出', role: 'tech-lead', status: 'planned', acceptance: [], dependsOn: [] }],
+  blockers: [], workItems: [
+    { id: 'tech-design', title: '技术方案', role: 'tech-lead', status: 'planned', acceptance: [], dependsOn: [] },
+    { id: 'implement', title: '实现前端', role: 'frontend', status: 'planned', acceptance: [], dependsOn: ['tech-design'] },
+    { id: 'backend-impl', title: '实现后端', role: 'backend', status: 'planned', acceptance: [], dependsOn: ['tech-design'] },
+  ],
 } as unknown as Project)
-const projectHost = () => ({ planProject: async () => projectFixture(), startProject: async () => projectFixture('active') })
+const projectHost = () => ({ planProject: async () => projectFixture(), startProject: async () => projectFixture('active'),
+  orderProject: async () => projectFixture() })
 
 describe('chat router settings', () => {
   it('is off by default, so no existing chat loses a tool until someone opts in', () => {
@@ -165,8 +170,9 @@ describe('chat tools', () => {
   it('plans through the project-manager model and starts only in a separate confirmed call', async () => {
     const planProject = vi.fn(async () => projectFixture())
     const startProject = vi.fn(async () => projectFixture('active'))
+    const orderProject = vi.fn(async () => projectFixture())
     const tools = chatRouterTools({ submit: async () => ({ triggerId: 't', result: 'filtered' }), status: async () => ({ tickets: [] }),
-      answer: async () => ({}), followUp: async () => ({}), planProject, startProject })
+      answer: async () => ({}), followUp: async () => ({}), planProject, startProject, orderProject })
     const tool = tools.find(item => item.name === 'chat_project')!
     const planned = await tool.execute({ action: 'plan', requirement: '做桌面端导出', title: '桌面端导出', risk: 'high' }, {} as never) as {
       action: string; project_id: string; status: string; team_count: number; team: Record<string, unknown>[]; next: string }
@@ -178,6 +184,22 @@ describe('chat tools', () => {
     const started = await tool.execute({ action: 'start', project_id: 'p1' }, {} as never) as { action: string; status: string }
     expect(startProject).toHaveBeenCalledWith('p1')
     expect(started).toMatchObject({ action: 'started', status: 'active' })
+  })
+  it('records an explicit implementation order instead of letting a role name decide', async () => {
+    const planProject = vi.fn(async () => projectFixture())
+    const orderProject = vi.fn(async () => projectFixture())
+    const tools = chatRouterTools({ submit: async () => ({ triggerId: 't', result: 'filtered' }), status: async () => ({ tickets: [] }),
+      answer: async () => ({}), followUp: async () => ({}), planProject, startProject: async () => projectFixture('active'), orderProject })
+    const tool = tools.find(item => item.name === 'chat_project')!
+    const planned = await tool.execute({ action: 'plan', requirement: '先做前端，再补后端',
+      execution_order: ['frontend', 'backend'] }, {} as never) as Record<string, unknown>
+    expect(planProject).toHaveBeenCalledWith(expect.objectContaining({ executionOrder: ['frontend', 'backend'] }))
+    expect(planned).toMatchObject({ requires_execution_order: true, execution_order: [] })
+    const ordered = await tool.execute({ action: 'order', project_id: 'p1', execution_order: ['frontend', 'backend'] }, {} as never) as Record<string, unknown>
+    expect(orderProject).toHaveBeenCalledWith('p1', ['frontend', 'backend'])
+    expect(ordered).toMatchObject({ action: 'ordered' })
+    await expect(tool.execute({ action: 'order', project_id: 'p1' }, {} as never)).rejects.toThrow('requires execution_order')
+    await expect(tool.execute({ action: 'order' }, {} as never)).rejects.toThrow('requires project_id')
   })
   it('refuses a project plan without a requirement and a start without a project id', async () => {
     const tools = chatRouterTools({ submit: async () => ({ triggerId: 't', result: 'filtered' }), status: async () => ({ tickets: [] }),

@@ -208,6 +208,8 @@ export interface ProjectStaffing {
   roles: ProjectRoleId[]
   /** The employees the model named for every seat; a seat without one blocks project creation. */
   assignments?: ProjectStaffingAssignment[]
+  /** Implementation seats in the order the requirement needs them; never inferred from a role's name. */
+  executionOrder?: ProjectRoleId[]
 }
 
 export interface ProjectPlanInput {
@@ -232,6 +234,11 @@ export interface ProjectPlanInput {
   pinnedWakerIds?: string[]
   /** A project-manager model's seat proposal. When absent, the deterministic rule pool is used. */
   staffing?: ProjectStaffing
+  /**
+   * Implementation seats in sequence, supplied by the person or the project-manager model. Multiple implementation
+   * stages cannot start until this is known: the order is a contract, not something inferred from a role name.
+   */
+  executionOrder?: ProjectRoleId[]
 }
 
 export interface Project {
@@ -254,6 +261,10 @@ export interface Project {
   /** Provenance of the team composition; absent on projects created before model-led staffing. */
   staffing?: ProjectStaffing
   currentItemId?: string
+  /** Implementation seats in the order work must happen; absent when no order has been declared. */
+  executionOrder?: ProjectRoleId[]
+  /** Where that order came from, so a legacy project can never be mistaken for a confirmed one. */
+  executionOrderSource?: 'user' | 'model'
   /** Multi-repository program membership: the project is one repository's delivery in a coordinated program. */
   program?: { id: string; title: string; mode: 'sequential' | 'parallel'; order: number }
   /** Maximum number of independent work items that may run at the same time; default 4. */
@@ -1224,9 +1235,9 @@ function withFlowSkills(items: ProjectWorkItem[]): ProjectWorkItem[] {
 /** Add the high-risk security checkpoint before implementation; it is a real ticket, not a paper sign-off. */
 function workItemsFor(project: Pick<Project, 'type' | 'risk' | 'team' | 'requirement'>): ProjectWorkItem[] {
   const staffed = new Set(project.team.map(member => member.role))
-  // A seat the model did not choose must not leave an orphan task behind: remove its base steps before wiring the
-  // remaining DAG, so a lean team really runs a lean workflow instead of blocking on an unstaffed role.
-  const items = baseWorkItemsFor(project).filter(item => staffed.has(item.role))
+  // Build the full template, then remove unstaffed seats in `pruneWorkItems`. Filtering first would erase the
+  // intermediate stage (for example devops) before its downstream task could inherit what that stage used to wait for.
+  const items = baseWorkItemsFor(project)
   if (project.risk !== 'high' || project.type === 'security' || !staffed.has('security')) {
     return withFlowSkills(pruneWorkItems(withSpecialistWorkItems(project, items), project.team))
   }
@@ -1295,26 +1306,18 @@ function withSpecialistWorkItems(project: Pick<Project, 'type' | 'team'>, items:
     if (research) research.dependsOn = [...new Set([...research.dependsOn, 'delivery-plan'])]
   }
 
-  // The API contract is the upstream artifact: when a project has both seats, backend finishes first and frontend
-  // reads the delivered worktree before calling the API. Independent implementation would let the UI invent a contract
-  // that does not exist, so the dependency is explicit rather than left to array order.
+  // Implementation seats start independent of each other. Their sequence is declared by the person or the project-manager
+  // model and applied above; this template must not encode "backend naturally comes first" or any other role order.
   if (roles.has('backend')) add('backend-impl', 'API / 后端实现与自测', 'backend',
     '按契约实现 API、服务端逻辑、数据访问、错误处理和幂等性，补接口测试并自测。',
     '契约一致，错误路径有处理，diff 可审查，自测与构建通过。', implementationDeps, reviewAnchor)
-  const backendDone = find('backend-impl') ? ['backend-impl'] : []
-  // A feature project can already use the frontend seat as its generic implementer. That frontend still consumes the
-  // backend contract, so make the dependency explicit instead of relying on item order.
-  const existingFrontend = find('implement')
-  if (backendDone.length && existingFrontend?.role === 'frontend') {
-    existingFrontend.dependsOn = [...new Set([...existingFrontend.dependsOn, ...backendDone])]
-  }
   if (roles.has('frontend') && find('implement')?.role !== 'frontend') add('frontend-impl', '前端实现与自测', 'frontend',
-    '基于后端已交付的 API 与契约实现页面、组件、交互状态、可访问性与前端性能，补前端测试并自测；先读上游工作树确认接口。',
-    '直接调用后端已交付的 API，主要状态和边界可用，diff 可审查，自测与构建通过，未改后端契约。',
-    [...implementationDeps, ...backendDone], reviewAnchor)
+    '按声明的上游契约与设计实现页面、组件、交互状态、可访问性与前端性能，补前端测试并自测；先读上游工作树确认接口。',
+    '调用已声明的上游 API，主要状态和边界可用，diff 可审查，自测与构建通过，未改不属于本岗位的契约。',
+    implementationDeps, reviewAnchor)
   if (roles.has('mobile')) add('mobile-impl', '客户端实现与自测', 'mobile',
-    '按设计和后端已交付的契约实现 Android/iOS 客户端、权限、生命周期、兼容与离线状态，补客户端测试。',
-    '关键流程和权限路径可用，兼容范围有证据，diff 可审查。', [...implementationDeps, ...backendDone], reviewAnchor)
+    '按设计和声明的上游契约实现 Android/iOS 客户端、权限、生命周期、兼容与离线状态，补客户端测试。',
+    '关键流程和权限路径可用，兼容范围有证据，diff 可审查。', implementationDeps, reviewAnchor)
   const implementationOutputs = ['implement', 'fix', 'frontend-impl', 'backend-impl', 'mobile-impl'].filter(id => find(id))
   // Review and QA must inspect every implementation branch, not only the generic implement item, or the gate can pass
   // before the frontend has consumed the backend contract.
@@ -1370,8 +1373,20 @@ function pruneWorkItems(items: ProjectWorkItem[], team: Project['team']): Projec
   const staffed = new Set(team.map(member => member.role))
   const kept = items.filter(item => staffed.has(item.role))
   const ids = new Set(kept.map(item => item.id))
+  const byId = new Map(items.map(item => [item.id, item]))
+  // When a seat is removed, its stage must not vanish from the dependency chain. Keep any surviving direct dependency;
+  // only when a task would otherwise lose every predecessor do we expand the removed stages into their own upstreams
+  // (so release cannot become ready merely because devops was not staffed).
+  const resolve = (id: string, seen = new Set<string>()): string[] => {
+    if (ids.has(id)) return [id]
+    if (seen.has(id)) return []
+    seen.add(id)
+    return (byId.get(id)?.dependsOn ?? []).flatMap(dep => resolve(dep, seen))
+  }
   for (const item of kept) {
-    item.dependsOn = item.dependsOn.filter(dep => ids.has(dep))
+    const direct = item.dependsOn.filter(dep => ids.has(dep))
+    item.dependsOn = direct.length ? [...new Set(direct)]
+      : [...new Set(item.dependsOn.flatMap(dep => resolve(dep)))]
     // Removing the optional research seat must not orphan the design step: design then reads the brief directly.
     if (!item.dependsOn.length && (item.id === 'tech-design' || item.id === 'sec-design') && ids.has('pm-brief')) {
       item.dependsOn = ['pm-brief']
@@ -1445,8 +1460,8 @@ function baseWorkItemsFor(project: Pick<Project, 'type' | 'risk' | 'team' | 'req
         '覆盖主要状态与边界，给出设计验收清单。', ['pm-brief']),
       item('backend-impl', 'API / 后端实现与自测', 'backend', '按设计契约实现界面所需的 API、服务端逻辑、错误处理和幂等性，补接口测试并自测。',
         '前端所需契约一致，错误路径有处理，diff 可审查，自测与构建通过。', ['ux-spec']),
-      item('implement', '界面实现与自测', 'frontend', '基于后端已交付的 API 与契约实现界面、交互和状态；先读上游工作树确认接口。',
-        '主要状态可用，直接调用后端已交付的 API，契约一致，自测和构建通过。', ['ux-spec', 'backend-impl']),
+      item('implement', '界面实现与自测', 'frontend', '按声明的上游契约与设计实现界面、交互和状态；先读上游工作树确认接口。',
+        '主要状态可用，调用已声明的上游 API，契约一致，自测和构建通过。', ['ux-spec']),
       item('review', '独立代码审查', 'reviewer', '审查前端与 API 实现 diff，重点看状态、可访问性、契约一致性和回归。',
         '逐项给出通过/不通过；作者不能自审。', ['implement', 'backend-impl']),
       item('qa', '界面验收与回归', 'qa', '按设计验收清单检查主要状态、边界、前后端契约和回归。',
@@ -1696,6 +1711,10 @@ export function planProject(store: Store, input: ProjectPlanInput, actor = 'Admi
       + (pinnedNames.length ? `；指定上场：${pinnedNames.join('、')}` : '') }],
   }
   project.workItems = workItemsFor(project)
+  // The order is explicit: a person's input wins over the project-manager model's proposal. Nothing here derives it
+  // from a role name, so a requirement that wants frontend first is represented instead of overruled.
+  const declaredOrder = input.executionOrder?.length ? input.executionOrder : input.staffing?.executionOrder
+  if (declaredOrder?.length) applyExecutionOrder(project, declaredOrder, input.executionOrder?.length ? 'user' : 'model')
   // A pinned employee must actually work, not sit in the roster: when its role has no step in this project's DAG,
   // give it one bounded review step that runs after the design or implementation it should inspect.
   const coveredRoles = new Set(project.workItems.map(item => item.role))
@@ -1784,6 +1803,80 @@ export function assignProjectMember(store: Store, id: string, role: ProjectRoleI
   return saveProject(store, project)
 }
 
+/** Work-item ids that produce the implementation itself. Their relative order is a project decision, not a role rule. */
+const IMPLEMENTATION_ITEM_IDS = new Set(['implement', 'fix', 'frontend-impl', 'backend-impl', 'mobile-impl', 'data-work'])
+const isImplementationItem = (item: ProjectWorkItem): boolean => IMPLEMENTATION_ITEM_IDS.has(item.id)
+
+/** The implementation seats this project actually staffed, in their current work-item order. */
+export function implementationStages(project: Project): ProjectRoleId[] {
+  return [...new Set(project.workItems.filter(isImplementationItem).map(item => item.role))]
+}
+
+/** True while a project with more than one implementation seat has no declared order: the scheduler must not guess. */
+export function needsExecutionOrder(project: Project): boolean {
+  return implementationStages(project).length > 1 && !project.executionOrder?.length
+}
+
+const orderRequired = (project: Project): string =>
+  `项目有多个实现岗位（${implementationStages(project).map(role => ROLE_LIBRARY[role].name).join('、')}），`
+  + '但还没有声明执行顺序。请先确认先后顺序；系统不会按岗位名称猜。'
+
+/**
+ * Rewrite the implementation edges from an explicitly declared order. Every cross-implementation edge is removed first,
+ * so the declared order is the only authority: frontend-before-backend is as valid as backend-before-frontend.
+ */
+function applyExecutionOrder(project: Project, order: readonly ProjectRoleId[], source: 'user' | 'model'): void {
+  const stages = implementationStages(project)
+  const unique = [...new Set(order)]
+  if (unique.length !== order.length) throw new Error('执行顺序里有重复岗位')
+  if (unique.length !== stages.length || unique.some(role => !stages.includes(role))) {
+    throw new Error(`执行顺序必须恰好列出全部实现岗位：${stages.map(role => ROLE_LIBRARY[role].name).join('、')}`)
+  }
+  const stageIds = (role: ProjectRoleId): string[] => project.workItems
+    .filter(item => isImplementationItem(item) && item.role === role).map(item => item.id)
+  const implementationIds = new Set(project.workItems.filter(isImplementationItem).map(item => item.id))
+  const roleOf = (id: string): ProjectRoleId | undefined => project.workItems.find(item => item.id === id)?.role
+  // Remove every edge between implementation seats, so no template edge survives alongside the declared chain.
+  for (const item of project.workItems.filter(isImplementationItem)) {
+    item.dependsOn = item.dependsOn.filter(dep => !implementationIds.has(dep) || roleOf(dep) === item.role)
+  }
+  // Add only the declared chain: each stage waits for the one before it.
+  for (let index = 1; index < unique.length; index += 1) {
+    const previous = stageIds(unique[index - 1]!)
+    for (const item of project.workItems.filter(candidate => isImplementationItem(candidate) && candidate.role === unique[index])) {
+      item.dependsOn = [...new Set([...item.dependsOn, ...previous])]
+    }
+  }
+  project.executionOrder = [...unique]
+  project.executionOrderSource = source
+}
+
+/** Set or replace a project's implementation order before any implementation stage is running. */
+export function setProjectExecutionOrder(store: Store, projectId: string, order: readonly ProjectRoleId[],
+  actor = 'Admin'): Project {
+  const project = getProject(store, projectId)
+  if (!project) throw new Error('项目不存在')
+  if (project.status === 'completed' || project.status === 'cancelled') throw new Error('项目已经结束，不能修改执行顺序')
+  if (project.workItems.some(item => isImplementationItem(item) && item.status === 'active'))
+    throw new Error('实现阶段正在运行，不能重排；请等这一棒结束或先停止它')
+  const stages = implementationStages(project)
+  const doneStages = new Set(project.workItems.filter(item => isImplementationItem(item) && item.status === 'done').map(item => item.role))
+  if (doneStages.size) {
+    // A legacy project may already have finished a seat before this order existed. That history cannot be reordered:
+    // every finished seat must stay in the completed prefix, and every unfinished seat after it. This reads recorded
+    // statuses, not role names.
+    const sorted = [...new Set(order)]
+    const prefix = sorted.slice(0, doneStages.size)
+    if (prefix.some(role => !doneStages.has(role)) || sorted.slice(doneStages.size).some(role => doneStages.has(role)))
+      throw new Error(`已完成的实现岗位必须排在前面：${[...doneStages].map(role => ROLE_LIBRARY[role].name).join('、')}`)
+  }
+  applyExecutionOrder(project, order, 'user')
+  project.events.push({ at: now(), actor, action: 'execution-order',
+    detail: `实现顺序：${(project.executionOrder ?? []).map(role => ROLE_LIBRARY[role].name).join(' → ')}` })
+  syncProjectStatus(project)
+  return saveProject(store, project)
+}
+
 /** The next item whose dependencies are all done; undefined when the project is waiting or finished. */
 export function nextReadyItem(project: Project): ProjectWorkItem | undefined {
   return nextReadyItems(project)[0]
@@ -1799,7 +1892,10 @@ export function nextReadyItems(project: Project, limit?: number): ProjectWorkIte
   const active = project.workItems.filter(item => item.status === 'active').length
   const capacity = active === 0 ? Math.min(Math.max(0, limit ?? 1), 1) : 0
   if (capacity === 0) return []
-  return project.workItems.filter(item => item.status === 'pending' && item.dependsOn.every(dep =>
+  return project.workItems.filter(item => item.status === 'pending'
+    // A multi-implementation project without a declared order stops here instead of letting array order decide.
+    && !(needsExecutionOrder(project) && isImplementationItem(item))
+    && item.dependsOn.every(dep =>
     project.workItems.find(other => other.id === dep)?.status === 'done')).slice(0, capacity)
 }
 
@@ -1816,6 +1912,7 @@ export function takeProjectItem(store: Store, projectId: string, itemId?: string
   if (!item) throw new Error('没有可启动的任务：前置任务未完成，或并行名额已满')
   if (item.status === 'active' || item.status === 'done') throw new Error('这个任务已经启动或完成')
   if (item.status === 'blocked') throw new Error('这个任务已被阻塞')
+  if (needsExecutionOrder(project) && isImplementationItem(item)) throw new Error(orderRequired(project))
   if (item.dependsOn.some(dep => project.workItems.find(other => other.id === dep)?.status !== 'done')) throw new Error('前置任务还没有完成')
   const member = memberForItem(project, item)
   if (!member || member.missing || !member.profileId || !member.profileKind) throw new Error(`岗位空缺：${item.roleName}。先在团队里补位，再启动。`)

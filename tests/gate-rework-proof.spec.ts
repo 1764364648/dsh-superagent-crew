@@ -6,9 +6,9 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
-import { blockProjectItem, decideProjectGate, defectStats, getProject, markDefectsFixed, openDefects, planProject,
+import { blockProjectItem, decideProjectGate, defectStats, getProject, implementationStages, markDefectsFixed, openDefects, planProject,
   projectItemRequest, recordDefectPrevention, reopenProjectItem, requeueAfterFailedQuality, ROLE_SKILLS, saveProject,
-  settleDefectsAfterQuality, takeProjectItem } from '../src/app/projects.ts'
+  setProjectExecutionOrder, settleDefectsAfterQuality, takeProjectItem } from '../src/app/projects.ts'
 import { gateBlockers, recordReview, type VerificationCheck, type VerificationCheckKind } from '../src/app/verification.ts'
 import { profilePrompt, type Profile } from '../src/app/wakers.ts'
 import type { FlowStage } from '../src/app/flow-skills.ts'
@@ -39,6 +39,9 @@ it('齿轮钟：两道真缺陷被判不合格后，门禁拦死，返工把任�
     verification: { enforced: true, reviewPasses: 2, required: ['typecheck', 'build', 'unit', 'sast', 'secret',
       'dependency', 'integration', 'mutation'], mutationThreshold: 60 } }, 'Admin')
   saveProject(store, project)
+  // This fixture intentionally staffs every implementation seat; declare the sequence once, as a real project must.
+  const ordered = setProjectExecutionOrder(store, project.id, implementationStages(project), 'Admin')
+  Object.assign(project, ordered)
   // 1) 确定性证据：独立 CDP 判分脚本判 integration 不通过
   project.verification!.checks = (['typecheck', 'build', 'unit', 'sast', 'secret', 'dependency'] as VerificationCheckKind[])
     .map(kind => check(kind, true))
