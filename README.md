@@ -2,14 +2,14 @@
 
 **一套有岗位、有派单、有任务图、有门禁、有审计的软件交付运行时。** 需求从 GitHub、飞书或本地目录进来，先判断该不该接，再由项目经理模型按这次交付真正需要的工作点名数字员工，按任务 DAG 执行、评审、QA、验收和发布。
 
-> **项目来源：** 本项目是 **基于 DeepSeek Harness 官方项目二次开发（即“官方二改”）** 的独立研究原型，GitHub 仓库名为 `dsh-crew`。它**不是 DeepSeek 官方产品**，也不代表官方立场；可能包含 bug 和不一致的工程实现。把它接到你在意的仓库之前，先读 [SECURITY.md](SECURITY.md)。
+> **项目来源：** 本项目是 **基于 DeepSeek Harness 团队开源的 Super-agent（SuperAgent，官方仓库 `deepseek-ai/dsh-superagent-prototype`）二次开发（即“官方二改”）** 的独立研究原型，GitHub 仓库名为 `dsh-crew`。它**不是 DeepSeek 的正式产品**，也不代表官方立场；可能包含 bug 和不一致的工程实现。把它接到你在意的仓库之前，先读 [SECURITY.md](SECURITY.md)。
 
 > 想看完整功能、全部截图和逐项操作步骤：**[点击打开使用文档](docs/USAGE.md)**。
 
 ## 来源与二改边界
 
-- **上游项目**：[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)，官方项目，核心设计是“Everything is a Plugin”。
-- **本项目**：基于上述官方项目二次开发（“官方二改”），扩展出 21 个岗位数字员工、项目经理模型点将、任务 DAG、工具门禁、审批与链式审计。仓库名为 `dsh-crew`；DSH bundle 包名仍为 `dsh-superagent`，已有安装和配置不需要跟着改名。
+- **上游项目**：[Super-agent（SuperAgent，官方仓库 `dsh-superagent-prototype`）](https://github.com/deepseek-ai/dsh-superagent-prototype)，由 DeepSeek Harness 团队开源。DeepSeek Harness 是它运行的宿主框架，不是项目名。
+- **本项目**：基于官方 Super-agent 原型二次开发（“官方二改”），扩展出 21 个岗位数字员工、项目经理模型点将、任务 DAG、工具门禁、审批与链式审计。仓库名为 `dsh-crew`；DSH bundle 包名仍为 `dsh-superagent`，已有安装和配置不需要跟着改名。
 - **关系声明**：本项目与 DeepSeek 官方无隶属、赞助或背书关系，不是官方发行版。上游项目的商标、版权与许可证归其权利人，使用和再分发时同时遵守上游许可证。
 
 ## 它解决什么问题
