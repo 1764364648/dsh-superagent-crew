@@ -1319,8 +1319,8 @@ function withSpecialistWorkItems(project: Pick<Project, 'type' | 'team'>, items:
     '按设计和声明的上游契约实现 Android/iOS 客户端、权限、生命周期、兼容与离线状态，补客户端测试。',
     '关键流程和权限路径可用，兼容范围有证据，diff 可审查。', implementationDeps, reviewAnchor)
   const implementationOutputs = ['implement', 'fix', 'frontend-impl', 'backend-impl', 'mobile-impl'].filter(id => find(id))
-  // Review and QA must inspect every implementation branch, not only the generic implement item, or the gate can pass
-  // before the frontend has consumed the backend contract.
+  // Review and QA must inspect every implementation branch, not only the generic implement item, or a gate can pass
+  // before one implementation seat has delivered.
   for (const id of ['review', 'qa']) {
     const gate = find(id)
     if (gate) gate.dependsOn = [...new Set([...gate.dependsOn, ...implementationOutputs])]
