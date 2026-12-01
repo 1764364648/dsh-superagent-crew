@@ -192,11 +192,13 @@ describe('chat tools', () => {
       answer: async () => ({}), followUp: async () => ({}), planProject, startProject: async () => projectFixture('active'), orderProject })
     const tool = tools.find(item => item.name === 'chat_project')!
     const planned = await tool.execute({ action: 'plan', requirement: '先做前端，再补后端',
-      execution_order: ['frontend', 'backend'] }, {} as never) as Record<string, unknown>
-    expect(planProject).toHaveBeenCalledWith(expect.objectContaining({ executionOrder: ['frontend', 'backend'] }))
+      execution_order: ['frontend', 'backend'], execution_order_reason: '先出页面确认交互' }, {} as never) as Record<string, unknown>
+    expect(planProject).toHaveBeenCalledWith(expect.objectContaining({ executionOrder: ['frontend', 'backend'],
+      executionOrderReason: '先出页面确认交互' }))
     expect(planned).toMatchObject({ requires_execution_order: true, execution_order: [] })
-    const ordered = await tool.execute({ action: 'order', project_id: 'p1', execution_order: ['frontend', 'backend'] }, {} as never) as Record<string, unknown>
-    expect(orderProject).toHaveBeenCalledWith('p1', ['frontend', 'backend'])
+    const ordered = await tool.execute({ action: 'order', project_id: 'p1', execution_order: ['frontend', 'backend'],
+      execution_order_reason: '先出页面确认交互' }, {} as never) as Record<string, unknown>
+    expect(orderProject).toHaveBeenCalledWith('p1', ['frontend', 'backend'], '先出页面确认交互')
     expect(ordered).toMatchObject({ action: 'ordered' })
     await expect(tool.execute({ action: 'order', project_id: 'p1' }, {} as never)).rejects.toThrow('requires execution_order')
     await expect(tool.execute({ action: 'order' }, {} as never)).rejects.toThrow('requires project_id')

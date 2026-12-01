@@ -495,7 +495,8 @@ it('lets the same project put the backend first without changing any role name',
 })
 
 it('takes the project-manager model order only as a declared contract, and lets the person override it', () => {
-  const staffing = { ...namedStaffing(FIXTURE_ROLES.ui), executionOrder: ['backend', 'frontend'] as ProjectRoleId[] }
+  const staffing = { ...namedStaffing(FIXTURE_ROLES.ui), executionOrder: ['backend', 'frontend'] as ProjectRoleId[],
+    executionOrderReason: '接口契约先定，前端才有稳定的上游' }
   const modelOrdered = plan(store, { requirement: '先做页面再补接口', type: 'ui', staffing }, 'Admin')
   expect(modelOrdered.executionOrder).toEqual(['backend', 'frontend'])
   expect(modelOrdered.executionOrderSource).toBe('model')

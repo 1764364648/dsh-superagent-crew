@@ -21,6 +21,9 @@ export interface StaffingInput {
   type?: ProjectType
   risk?: ProjectRisk
   pinnedWakerIds?: string[]
+  /** An order the person already stated; it overrides the model's own judgment, so the model only has to honor it. */
+  executionOrder?: ProjectRoleId[]
+  executionOrderReason?: string
 }
 
 const TYPE_NAMES: Record<ProjectType, string> = {
@@ -33,11 +36,26 @@ interface ProposalAssignment {
   reason: string
 }
 
+/**
+ * Seats that produce an implementation item for each project type. This is the model's ordering scope, not a server
+ * default: the model must choose and justify the sequence whenever more than one of these seats is staffed.
+ */
+const IMPLEMENTING_ROLES: Record<ProjectType, ProjectRoleId[]> = {
+  feature: ['implementer', 'frontend', 'backend', 'mobile', 'data'],
+  bugfix: ['implementer', 'frontend', 'backend', 'mobile', 'data'],
+  architecture: ['implementer', 'frontend', 'backend', 'mobile', 'data'],
+  security: ['implementer', 'frontend', 'backend', 'mobile', 'data'],
+  ui: ['frontend', 'backend', 'mobile', 'data'],
+  release: [],
+}
+
 interface Proposal {
   team: ProposalAssignment[]
   rationale: string
   /** Implementation seats in the order the requirement needs them; never inferred from a role name. */
   order: ProjectRoleId[]
+  /** The model's own reason for putting one implementation seat before another. */
+  orderReason: string
 }
 
 const roleCatalog = (): string => (Object.keys(ROLE_LIBRARY) as ProjectRoleId[])
@@ -89,7 +107,7 @@ export const STAFFING_SYSTEM_PROMPT = [
   '人数判断：项目范围越大、交付物越多、可并行的独立工作越多、风险或验收要求越高，通常需要越多岗位；范围小、工作强依赖、一个人能连续完成时，就少点人甚至只点一个人。没有默认团队规模，没有必须包含的岗位，没有按项目类型规定的核心工序，也没有人数上限。不要为了看起来完整而凑岗位，也不要因为项目小就默认少点人。',
   '点名原则：每个岗位只能点一个人；同一个人不能同时占两个岗位；只能点员工名单里已启用的人；只能使用岗位库里的岗位 id；用户点名必须上场的人不能漏掉。这些是让点名结果能落地的基本完整性，不是固定编组。',
   '职责怎么切由你判断：你可以把实现、验证、审查合并进少数岗位，也可以拆成多个独立岗位；如果拆出独立审查或 QA，就让不同的人来做。高风险项目是否需要独立安全岗、是否需要独立发布岗，也由你根据风险判断。',
-  '实现顺序由需求决定，不由岗位名称决定：如果用户说先前端后后端，就按前端→后端；如果需求要求先定 API 契约再由前端接，就按后端→前端。不要套用“后端天然在前”这类默认。',
+  '实现顺序由你负责判断，也必须由你给出一条理由：如果用户明确说先前端后后端，就按用户说的顺序；用户没有明确说时，你自己判断先做哪一个实现岗位，并明确说明为什么它必须在前。不要留空，不要套用“后端天然在前”，也不要因为岗位名称顺手排。',
   '需求没有写清的地方按最小范围假设，并在 rationale 标注；不要编造人数、工期、预算、员工或岗位。只输出 JSON，不要 Markdown 代码块。',
 ].join('\n')
 
@@ -123,7 +141,7 @@ const extractJson = (text: string): unknown => {
 }
 
 const parseProposal = (text: string): Proposal => {
-  const raw = extractJson(text) as { team?: unknown; assignments?: unknown; rationale?: unknown; order?: unknown }
+  const raw = extractJson(text) as { team?: unknown; assignments?: unknown; rationale?: unknown; order?: unknown; orderReason?: unknown; order_reason?: unknown }
   const entries = Array.isArray(raw.team) ? raw.team : Array.isArray(raw.assignments) ? raw.assignments : undefined
   if (!entries) throw new Error('JSON 缺少 team 数组（每个岗位必须包含 role 和 wakerId）')
   const team = entries.map((entry, index): ProposalAssignment => {
@@ -139,12 +157,15 @@ const parseProposal = (text: string): Proposal => {
       if (typeof role !== 'string' || !role.trim()) throw new Error(`order[${index}] 不是岗位 id`)
       return role.trim() as ProjectRoleId
     }) : []
-  return { team, rationale: typeof raw.rationale === 'string' ? raw.rationale.trim() : '', order }
+  const orderReason = typeof raw.orderReason === 'string' ? raw.orderReason.trim()
+    : typeof raw.order_reason === 'string' ? raw.order_reason.trim() : ''
+  return { team, rationale: typeof raw.rationale === 'string' ? raw.rationale.trim() : '', order, orderReason }
 }
 
 const compactProposal = (proposal: Proposal): string => JSON.stringify({
   team: proposal.team.map(entry => ({ role: entry.role, wakerId: entry.wakerId })),
   ...(proposal.order.length ? { order: proposal.order } : {}),
+  ...(proposal.orderReason ? { orderReason: proposal.orderReason } : {}),
   rationale: proposal.rationale,
 })
 
@@ -156,6 +177,9 @@ const promptFor = (input: StaffingInput, type: ProjectType, risk: ProjectRisk, r
   pinned.length
     ? `用户点名必须上场：${pinned.map(waker => `${waker.id}（${waker.name}）`).join('、')}。请把他们放进团队，并为他们各选一个合适岗位。`
     : '用户没有指定必须上场的员工。',
+  input.executionOrder?.length
+    ? `用户已经明确要求实现顺序：${input.executionOrder.map(role => `${ROLE_LIBRARY[role].name}（${role}）`).join(' → ')}。order 必须完全等于这个顺序，不要再按你的判断改；orderReason 照用户的话写${input.executionOrderReason ? `：${input.executionOrderReason}` : '，用户没给理由时写“用户指定”'}。`
+    : '用户没有明确指定实现顺序；如果出现两个以上实现岗位，由你自己判断先后并给出 orderReason。',
   '',
   '可点名的员工名单（只能选这些 wakerId）：',
   employeeCatalog(roster),
@@ -167,16 +191,17 @@ const promptFor = (input: StaffingInput, type: ProjectType, risk: ProjectRisk, r
   '1. 你可以只点 1 个人，也可以点多个；人数完全由你决定。',
   '2. 每个岗位点一个人；同一个人不能占两个岗位；不要重复岗位。',
   '3. 用户点名的人必须出现在 team 里。',
-  '4. 如果团队里有两个以上会改代码/产出的实现岗位（例如 frontend、backend、mobile、implementer、debugger、data），必须给出 order 数组，按项目真正需要的先后顺序列出所有这些岗位；只有一个实现岗位时 order 为 []。',
-  '5. order 必须来自需求和交付依赖。用户明确要求“先前端”或“先后端”时照办；没有明确要求时，按哪一方的产出是另一方的输入来判断。',
-  '6. rationale 用一两句话说明你为什么这样定人数、分工和实现顺序。',
+  '4. 如果团队里有两个以上会改代码/产出的实现岗位（例如 frontend、backend、mobile、implementer、data），你必须在 order 数组里给出先后顺序，并用 orderReason 说明为什么这样排；只有一个实现岗位时 order 为 []、orderReason 为空字符串。',
+  '5. 用户明确说了先后时，order 必须照用户说的排；用户没有明确说时，由你自己判断，但 orderReason 必须写出真实依据（谁的产出是谁的输入、先打通哪条链路等），不能写“按惯例”或“岗位通常如此”。',
+  '6. rationale 用一两句话说明人数和分工；实现顺序的理由放在 orderReason，不要只写在 rationale 里。',
   '',
   '只输出这个 JSON 结构：',
-  '{"team":[{"role":"implementer","wakerId":"w-xxxx","reason":"这个人负责实现"}],"order":[],"rationale":"一句话说明人数、分工与顺序依据"}',
+  '{"team":[{"role":"implementer","wakerId":"w-xxxx","reason":"这个人负责实现"}],"order":[],"orderReason":"","rationale":"一句话说明人数与分工"}',
 ].join('\n')
 
-const checkedProposal = (proposal: Proposal, roster: Waker[], pinnedIds: string[]):
-  { roles: ProjectRoleId[]; assignments: { role: ProjectRoleId; wakerId: string }[]; order: ProjectRoleId[] } => {
+const checkedProposal = (proposal: Proposal, roster: Waker[], pinnedIds: string[], type: ProjectType,
+  statedOrder: readonly ProjectRoleId[] = []):
+  { roles: ProjectRoleId[]; assignments: { role: ProjectRoleId; wakerId: string }[]; order: ProjectRoleId[]; orderReason: string } => {
   if (!proposal.team.length) throw new Error('team 为空：项目经理模型没有点名任何员工')
   const roles = checkedStaffingRoles(proposal.team.map(entry => entry.role))
   const assignedRoles = new Set<ProjectRoleId>()
@@ -195,9 +220,26 @@ const checkedProposal = (proposal: Proposal, roster: Waker[], pinnedIds: string[
     if (!assignedIds.has(id)) throw new Error(`用户指定上场的员工没有被点名：${id}`)
   }
   const order = [...new Set(proposal.order)]
-  if (order.length !== proposal.order.length) throw new Error('order 里有重复岗位')
-  for (const role of order) if (!roles.includes(role)) throw new Error(`order 里有不在团队里的岗位：${role}`)
-  return { roles, assignments, order }
+  if (!statedOrder.length) {
+    if (order.length !== proposal.order.length) throw new Error('order 里有重复岗位')
+    for (const role of order) if (!roles.includes(role)) throw new Error(`order 里有不在团队里的岗位：${role}`)
+  }
+  const implementing = roles.filter(role => IMPLEMENTING_ROLES[type].includes(role))
+  const orderReason = proposal.orderReason.trim()
+  const declared = statedOrder.length ? [...new Set(statedOrder)] : order
+  if (statedOrder.length && declared.length !== statedOrder.length) throw new Error('执行顺序里有重复岗位')
+  if (implementing.length > 1) {
+    if (declared.length !== implementing.length || implementing.some(role => !declared.includes(role)))
+      throw new Error(`团队有多个实现岗位（${implementing.map(role => ROLE_LIBRARY[role].name).join('、')}），`
+        + `${statedOrder.length ? '用户的执行顺序' : 'order'} 必须恰好按先后顺序列出它们，不能留空或漏岗`)
+    if (!statedOrder.length && !orderReason)
+      throw new Error('团队有多个实现岗位，orderReason 必须说明为什么这样排先后')
+  } else if (implementing.length === 1 && declared.length && (declared.length !== 1 || declared[0] !== implementing[0])) {
+    throw new Error(`执行顺序必须只包含这个项目的实现岗位：${ROLE_LIBRARY[implementing[0]!].name}`)
+  } else if (!implementing.length && declared.length) {
+    throw new Error('这个项目类型没有实现岗位，执行顺序必须为空')
+  }
+  return { roles, assignments, order: declared, orderReason }
 }
 
 /**
@@ -229,7 +271,9 @@ export const proposeStaffing = async (ctx: Context, store: Store, input: Staffin
         ? prompt
         : `${prompt}\n\n上一次输出：\n${proposal ? compactProposal(proposal) : ''}\n校验错误：${errorText}\n请只输出修正后的 JSON，不要解释。`, 8000)
       proposal = parseProposal(answer)
-      const checked = checkedProposal(proposal, roster, pinned.map(waker => waker.id))
+      const checked = checkedProposal(proposal, roster, pinned.map(waker => waker.id), type, input.executionOrder)
+      const effectiveReason = input.executionOrder?.length
+        ? (input.executionOrderReason?.trim() || '用户指定') : checked.orderReason
       return {
         source: 'model',
         model: resolved.label,
@@ -237,6 +281,7 @@ export const proposeStaffing = async (ctx: Context, store: Store, input: Staffin
         roles: checked.roles,
         assignments: checked.assignments,
         ...(checked.order.length ? { executionOrder: checked.order } : {}),
+        ...(effectiveReason ? { executionOrderReason: effectiveReason } : {}),
       }
     } catch (error) {
       errorText = error instanceof Error ? error.message : String(error)

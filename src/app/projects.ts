@@ -210,6 +210,8 @@ export interface ProjectStaffing {
   assignments?: ProjectStaffingAssignment[]
   /** Implementation seats in the order the requirement needs them; never inferred from a role's name. */
   executionOrder?: ProjectRoleId[]
+  /** Why the model put one implementation seat before another; required when it declares a multi-seat order. */
+  executionOrderReason?: string
 }
 
 export interface ProjectPlanInput {
@@ -239,6 +241,8 @@ export interface ProjectPlanInput {
    * stages cannot start until this is known: the order is a contract, not something inferred from a role name.
    */
   executionOrder?: ProjectRoleId[]
+  /** The person's or model's stated reason for that order. */
+  executionOrderReason?: string
 }
 
 export interface Project {
@@ -265,6 +269,8 @@ export interface Project {
   executionOrder?: ProjectRoleId[]
   /** Where that order came from, so a legacy project can never be mistaken for a confirmed one. */
   executionOrderSource?: 'user' | 'model'
+  /** Why that order was chosen; a model-declared order always carries one. */
+  executionOrderReason?: string
   /** Multi-repository program membership: the project is one repository's delivery in a coordinated program. */
   program?: { id: string; title: string; mode: 'sequential' | 'parallel'; order: number }
   /** Maximum number of independent work items that may run at the same time; default 4. */
@@ -1714,7 +1720,13 @@ export function planProject(store: Store, input: ProjectPlanInput, actor = 'Admi
   // The order is explicit: a person's input wins over the project-manager model's proposal. Nothing here derives it
   // from a role name, so a requirement that wants frontend first is represented instead of overruled.
   const declaredOrder = input.executionOrder?.length ? input.executionOrder : input.staffing?.executionOrder
-  if (declaredOrder?.length) applyExecutionOrder(project, declaredOrder, input.executionOrder?.length ? 'user' : 'model')
+  if (declaredOrder?.length) {
+    const fromPerson = !!input.executionOrder?.length
+    const reason = fromPerson
+      ? (input.executionOrderReason?.trim() || '用户指定')
+      : (input.staffing?.executionOrderReason?.trim() ?? '')
+    applyExecutionOrder(project, declaredOrder, fromPerson ? 'user' : 'model', reason)
+  }
   // A pinned employee must actually work, not sit in the roster: when its role has no step in this project's DAG,
   // give it one bounded review step that runs after the design or implementation it should inspect.
   const coveredRoles = new Set(project.workItems.map(item => item.role))
@@ -1825,13 +1837,16 @@ const orderRequired = (project: Project): string =>
  * Rewrite the implementation edges from an explicitly declared order. Every cross-implementation edge is removed first,
  * so the declared order is the only authority: frontend-before-backend is as valid as backend-before-frontend.
  */
-function applyExecutionOrder(project: Project, order: readonly ProjectRoleId[], source: 'user' | 'model'): void {
+function applyExecutionOrder(project: Project, order: readonly ProjectRoleId[], source: 'user' | 'model',
+  reason: string): void {
   const stages = implementationStages(project)
   const unique = [...new Set(order)]
   if (unique.length !== order.length) throw new Error('执行顺序里有重复岗位')
   if (unique.length !== stages.length || unique.some(role => !stages.includes(role))) {
     throw new Error(`执行顺序必须恰好列出全部实现岗位：${stages.map(role => ROLE_LIBRARY[role].name).join('、')}`)
   }
+  const trimmed = reason.trim()
+  if (source === 'model' && !trimmed) throw new Error('项目经理模型必须说明为什么把某个实现岗位排在前面')
   const stageIds = (role: ProjectRoleId): string[] => project.workItems
     .filter(item => isImplementationItem(item) && item.role === role).map(item => item.id)
   const implementationIds = new Set(project.workItems.filter(isImplementationItem).map(item => item.id))
@@ -1849,11 +1864,12 @@ function applyExecutionOrder(project: Project, order: readonly ProjectRoleId[], 
   }
   project.executionOrder = [...unique]
   project.executionOrderSource = source
+  project.executionOrderReason = trimmed
 }
 
 /** Set or replace a project's implementation order before any implementation stage is running. */
 export function setProjectExecutionOrder(store: Store, projectId: string, order: readonly ProjectRoleId[],
-  actor = 'Admin'): Project {
+  actor = 'Admin', reason = '用户指定'): Project {
   const project = getProject(store, projectId)
   if (!project) throw new Error('项目不存在')
   if (project.status === 'completed' || project.status === 'cancelled') throw new Error('项目已经结束，不能修改执行顺序')
@@ -1870,9 +1886,9 @@ export function setProjectExecutionOrder(store: Store, projectId: string, order:
     if (prefix.some(role => !doneStages.has(role)) || sorted.slice(doneStages.size).some(role => doneStages.has(role)))
       throw new Error(`已完成的实现岗位必须排在前面：${[...doneStages].map(role => ROLE_LIBRARY[role].name).join('、')}`)
   }
-  applyExecutionOrder(project, order, 'user')
+  applyExecutionOrder(project, order, 'user', reason)
   project.events.push({ at: now(), actor, action: 'execution-order',
-    detail: `实现顺序：${(project.executionOrder ?? []).map(role => ROLE_LIBRARY[role].name).join(' → ')}` })
+    detail: `实现顺序：${(project.executionOrder ?? []).map(role => ROLE_LIBRARY[role].name).join(' → ')}；理由：${reason}` })
   syncProjectStatus(project)
   return saveProject(store, project)
 }

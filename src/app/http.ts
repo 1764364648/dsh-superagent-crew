@@ -83,7 +83,7 @@ export interface HttpHost {
   governanceView(actor?: string): Promise<GovernanceView>
   /** Project-manager model proposes a roster; does not create a project or employees. */
   proposeStaffing(input: { requirement: string; title?: string; type?: 'feature' | 'bugfix' | 'architecture' | 'ui' | 'release' | 'security'
-    risk?: 'low' | 'medium' | 'high'; pinnedWakerIds?: string[] }): Promise<ProjectStaffing>
+    risk?: 'low' | 'medium' | 'high'; pinnedWakerIds?: string[]; executionOrder?: ProjectRoleId[]; executionOrderReason?: string }): Promise<ProjectStaffing>
   createProject(input: ProjectPlanInput, actor: string): Project
   createProgram(input: { title: string; mode: 'sequential' | 'parallel'; targets: { repository: string; requirement: string; title?: string }[] }, actor: string): Promise<Project[]>
   startProgram(id: string, actor: string): Promise<Project[]>
@@ -308,7 +308,9 @@ function routes(runtime: HttpHost): Routes {
       const request = z.object({ requirement: z.string().trim().min(1).max(2000),
         title: z.string().trim().max(80).optional(), type: z.enum(['feature', 'bugfix', 'architecture', 'ui', 'release', 'security']).optional(),
         risk: z.enum(['low', 'medium', 'high']).optional(),
-        pinnedWakerIds: z.array(z.string().trim().min(1).max(64)).max(32).optional() }).strict().parse(await body())
+        pinnedWakerIds: z.array(z.string().trim().min(1).max(64)).max(32).optional(),
+        executionOrder: z.array(z.enum(PROJECT_ROLE_IDS)).min(1).max(21).optional(),
+        executionOrderReason: z.string().trim().max(400).optional() }).strict().parse(await body())
       return runtime.proposeStaffing(request)
     },
     'POST governance/projects': async ({ actor, body }) => {
@@ -320,6 +322,8 @@ function routes(runtime: HttpHost): Routes {
           model: z.string().trim().max(120).nullish().transform(value => value ?? undefined),
           rationale: z.string().trim().max(800).nullish().transform(value => value ?? undefined),
           roles: z.array(z.enum(PROJECT_ROLE_IDS)).min(1),
+          executionOrder: z.array(z.enum(PROJECT_ROLE_IDS)).min(1).max(21).optional(),
+          executionOrderReason: z.string().trim().max(400).optional(),
           assignments: z.array(z.object({ role: z.enum(PROJECT_ROLE_IDS),
             wakerId: z.string().trim().min(1).max(64) }).strict()).min(1) })
           .strict(),

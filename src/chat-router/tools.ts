@@ -28,8 +28,8 @@ export interface ChatRouterToolsHost {
   planProject(input: ProjectPlanInput): Promise<Project>
   /** Starts a planned project the person has confirmed. */
   startProject(projectId: string): Promise<Project>
-  /** Records the person's explicit implementation order before any implementation stage starts. */
-  orderProject(projectId: string, order: readonly ProjectRoleId[]): Promise<Project>
+  /** Records a person's explicit implementation order, with their stated reason, before any implementation stage starts. */
+  orderProject(projectId: string, order: readonly ProjectRoleId[], reason?: string): Promise<Project>
 }
 
 const TaskSchema = z.object({
@@ -59,6 +59,8 @@ const ProjectToolSchema = z.object({
     .describe('Only employees the person explicitly required; the project-manager model fills every other seat.'),
   execution_order: z.array(z.enum(PROJECT_ROLE_IDS)).min(1).max(21).optional()
     .describe('Implementation role ids in the sequence the person requires, e.g. ["frontend","backend"] when they said frontend first. Copy only an explicit requirement; never infer a role order. For action="order", required.'),
+  execution_order_reason: z.string().trim().min(1).max(400).optional()
+    .describe('The reason the person gave for that order, copied from their words. Omit when they gave no reason; never invent one.'),
   project_id: z.string().trim().min(1).max(80).optional()
     .describe('For action="start" or "order": the project_id returned by action="plan". Required then.'),
 }).strict()
@@ -82,15 +84,17 @@ function projectView(project: Project, action: 'planned' | 'started' | 'ordered'
     staffing_model: project.staffing?.model ?? '',
     rationale: project.staffing?.rationale ?? project.rationale,
     execution_order: project.executionOrder ?? [],
+    execution_order_source: project.executionOrderSource ?? '',
+    execution_order_reason: project.executionOrderReason ?? '',
     requires_execution_order: needsExecutionOrder(project),
     blockers: project.blockers,
     work_items: project.workItems.slice(0, 20).map(item => ({
       id: item.id, title: item.title, role: item.role, status: item.status, ticket_id: item.ticketId ?? null,
     })),
     next: action === 'planned'
-      ? `The project-manager model named ${team.length} people. Read the exact names and the implementation order back to the person and wait for their go-ahead${needsExecutionOrder(project) ? '; this project has several implementation seats and no declared order, so ask for the order first' : ''}; only then call chat_project with action="start" and project_id="${project.id}".`
+      ? `The project-manager model named ${team.length} people and decided the implementation order${needsExecutionOrder(project) ? '; this is a legacy project with no recorded order, so ask the person for that legacy order and call action="order"' : ', with its reason recorded'}. Read the exact names, the order and the reason back to the person, then wait for their go-ahead; only then call chat_project with action="start" and project_id="${project.id}".`
       : action === 'ordered'
-        ? 'The implementation order is recorded. Continue only after the person confirms starting the project.'
+        ? 'The implementation order and reason are recorded. Continue only after the person confirms starting the project.'
         : 'Work has started. Use chat_status for progress and chat_followup for corrections to an existing ticket.',
   }
 }
@@ -133,12 +137,13 @@ export function chatRouterTools(host: ChatRouterToolsHost): Tool[] {
           if (args.repository !== undefined) input.repository = args.repository
           if (args.pinned_waker_ids !== undefined) input.pinnedWakerIds = args.pinned_waker_ids
           if (args.execution_order !== undefined) input.executionOrder = args.execution_order
+          if (args.execution_order_reason !== undefined) input.executionOrderReason = args.execution_order_reason
           return projectView(await host.planProject(input), 'planned')
         }
         if (!args.project_id) throw new Error(`action="${args.action}" requires project_id`)
         if (args.action === 'order') {
           if (!args.execution_order?.length) throw new Error('action="order" requires execution_order')
-          return projectView(await host.orderProject(args.project_id, args.execution_order), 'ordered')
+          return projectView(await host.orderProject(args.project_id, args.execution_order, args.execution_order_reason), 'ordered')
         }
         // Starting a project with several implementation seats and no declared order is refused downstream: the
         // scheduler will not choose a sequence from role names.
@@ -172,7 +177,7 @@ export const CHAT_ROUTER_PROMPT = `You are the chief of staff for this conversat
 
 Dispatch every task. Call chat_dispatch for each independent goal a person gives you, one item per goal; a single message may become several tasks. Put the person's request in \`request\` verbatim. Never add implementation plans, acceptance criteria, file lists or checklists; the worker derives its own scope from the original source.
 
-When the person explicitly asks to set up a project, convene a team, or have the project manager pick people, call chat_project with action="plan". Do not choose the seats or employees yourself and do not turn a project request into a single chat_dispatch task: the project-manager model is the only staffing authority, and project creation fails rather than falling back to a rule roster. Read its exact head-count, role names, employee names and implementation order back to the person, then wait for their go-ahead. If the person already stated an implementation order, such as frontend before backend, pass it as execution_order and do not infer one from role names; if the plan reports requires_execution_order=true, ask the person for the order and call chat_project with action="order" before starting. Call chat_project with action="start" only after that confirmation, using the project_id from the plan result.
+When the person explicitly asks to set up a project, convene a team, or have the project manager pick people, call chat_project with action="plan". Do not choose the seats or employees yourself and do not turn a project request into a single chat_dispatch task: the project-manager model is the only staffing authority, and project creation fails rather than falling back to a rule roster. The project-manager model also decides the implementation order and must give its reason; read the exact head-count, role names, employee names, order and reason back to the person, then wait for their go-ahead. If the person already stated an implementation order, such as frontend before backend, pass it as execution_order with their execution_order_reason and the person's order wins; never infer an order from role names. A plan result with requires_execution_order=true is a legacy project with no recorded order: do not infer one, ask the person for that legacy order and call action="order". Call chat_project with action="start" only after the person confirms, using the project_id from the plan result.
 
 Workers are separate conversations. Each task gets its own agent session, working directory and context. They report back here as short briefs. Never copy a worker's full output, file contents or tool results into this conversation, and never investigate a task yourself to answer it.
 

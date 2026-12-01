@@ -21,6 +21,8 @@ beforeEach(() => {
     ['w-pm', '产品经理', '示例项目 产品经理 / 产品负责人'],
     ['w-tl', '技术负责人', '示例项目 技术负责人'],
     ['w-dev', '安卓实现工程师', '示例项目 安卓实现工程师'],
+    ['w-fe', '前端工程师', '示例项目 前端工程师'],
+    ['w-be', '后端工程师', '示例项目 后端工程师'],
     ['w-review', '代码审查员', '示例项目 代码审查员'],
     ['w-qa', '质量与构建工程师', '示例项目 质量与构建工程师'],
     ['w-devops', '运维工程师', '示例项目 运维 / 发布工程师'],
@@ -46,8 +48,10 @@ const contextWith = (answers: string[]): Context => {
   } as unknown as Context
 }
 
-const answer = (team: { role: string; wakerId: string }[], rationale = '按需求点名'): string =>
-  JSON.stringify({ team: team.map(entry => ({ ...entry, reason: '职责匹配' })), rationale })
+const answer = (team: { role: string; wakerId: string }[], rationale = '按需求点名',
+  order?: string[], orderReason = ''): string =>
+  JSON.stringify({ team: team.map(entry => ({ ...entry, reason: '职责匹配' })), rationale,
+    ...(order ? { order } : {}), ...(orderReason ? { orderReason } : {}) })
 
 const validTeam = [
   { role: 'pm', wakerId: 'w-pm' },
@@ -119,4 +123,46 @@ it('rejects one employee being named into two seats', async () => {
     answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'implementer', wakerId: 'w-pm' }]),
     answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'implementer', wakerId: 'w-pm' }]),
   ]), store, { requirement: '给导出功能加一个开关' })).rejects.toThrow('同一个数字员工被派进两个岗位')
+})
+
+it('records the model\'s own order and reason when a project needs two implementation seats', async () => {
+  const staffing = await proposeStaffing(contextWith([
+    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }],
+      '前后端各一人', ['frontend', 'backend'], '先出可点击的页面验证交互，再接接口')
+  ]), store, { requirement: '做一个任务看板', type: 'feature' })
+  expect(staffing.roles).toEqual(['pm', 'frontend', 'backend'])
+  expect(staffing.executionOrder).toEqual(['frontend', 'backend'])
+  expect(staffing.executionOrderReason).toBe('先出可点击的页面验证交互，再接接口')
+})
+
+it('keeps the person\'s stated order and reason when the model would choose another order', async () => {
+  const staffing = await proposeStaffing(contextWith([
+    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }],
+      '前后端各一人', ['frontend', 'backend'], '先做页面')
+  ]), store, { requirement: '做一个任务看板', type: 'feature',
+    executionOrder: ['backend', 'frontend'], executionOrderReason: '接口契约先定' })
+  expect(staffing.executionOrder).toEqual(['backend', 'frontend'])
+  expect(staffing.executionOrderReason).toBe('接口契约先定')
+})
+
+it('sends back a multi-seat order with no reason and refuses to invent one', async () => {
+  const ctx = contextWith([
+    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }],
+      '前后端各一人', ['frontend', 'backend']),
+    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }],
+      '前后端各一人', ['frontend', 'backend']),
+  ])
+  await expect(proposeStaffing(ctx, store, { requirement: '做一个任务看板', type: 'feature' }))
+    .rejects.toThrow('orderReason 必须说明为什么这样排先后')
+})
+
+it('rejects an order that leaves out one of the implementation seats', async () => {
+  const ctx = contextWith([
+    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }],
+      '前后端各一人', ['backend'], '后端先定接口'),
+    answer([{ role: 'pm', wakerId: 'w-pm' }, { role: 'frontend', wakerId: 'w-fe' }, { role: 'backend', wakerId: 'w-be' }],
+      '前后端各一人', ['backend'], '后端先定接口'),
+  ])
+  await expect(proposeStaffing(ctx, store, { requirement: '做一个任务看板', type: 'feature' }))
+    .rejects.toThrow('order 必须恰好按先后顺序列出它们')
 })

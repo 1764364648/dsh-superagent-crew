@@ -266,7 +266,7 @@ export class Runtime extends Service implements SourceHost {
             followUp: (ticketId, text) => this.followUpChatTicket(agent.id, ticketId, text),
             planProject: input => this.planChatProject(agent.id, input),
             startProject: projectId => this.startChatProject(agent.id, projectId),
-            orderProject: (projectId, order) => this.orderChatProject(agent.id, projectId, order),
+            orderProject: (projectId, order, reason) => this.orderChatProject(agent.id, projectId, order, reason),
           }),
         },
         tools: (agent, ticket) => ticket ? executorTools(this.toolHost, ticket) : mainTools(this.toolHost, agent) })
@@ -591,7 +591,9 @@ export class Runtime extends Service implements SourceHost {
   private async planChatProject(actor: string, input: ProjectPlanInput): Promise<Project> {
     const staffing = await this.proposeStaffing({ requirement: input.requirement, ...(input.title ? { title: input.title } : {}),
       ...(input.type ? { type: input.type } : {}), ...(input.risk ? { risk: input.risk } : {}),
-      ...(input.pinnedWakerIds?.length ? { pinnedWakerIds: input.pinnedWakerIds } : {}) })
+      ...(input.pinnedWakerIds?.length ? { pinnedWakerIds: input.pinnedWakerIds } : {}),
+      ...(input.executionOrder?.length ? { executionOrder: input.executionOrder,
+        ...(input.executionOrderReason ? { executionOrderReason: input.executionOrderReason } : {}) } : {}) })
     return this.createProject({ ...input, staffing }, actor)
   }
   /** A person's confirmed go-ahead from the main chat; starts only the ready work and returns the same project. */
@@ -605,14 +607,15 @@ export class Runtime extends Service implements SourceHost {
     return this.startProject(projectId, undefined, actor)
   }
   /** A person's explicit implementation order from the main chat, including a legacy project planned in an older chat. */
-  private async orderChatProject(actor: string, projectId: string, order: readonly ProjectRoleId[]): Promise<Project> {
+  private async orderChatProject(actor: string, projectId: string, order: readonly ProjectRoleId[],
+    reason?: string): Promise<Project> {
     const project = getProject(this.store, projectId)
     if (!project) throw new Error('项目不存在')
     // Ordering starts no work, so unlike start it does not have to come from the planning chat. It still needs a real
     // human message after the plan, so a model cannot declare a sequence on its own.
     const lastHuman = this.sessions.lastHumanAt(actor) ?? 0
     if (!(lastHuman > project.createdAt)) throw new Error('确认执行顺序前，需要先有一条你本人的消息')
-    return setProjectExecutionOrder(this.store, projectId, order, actor)
+    return setProjectExecutionOrder(this.store, projectId, order, actor, reason?.trim() || '用户指定')
   }
   /** Loads the durable chat links before progress polling starts; retries one brief a crash may have left unsent. */
   private hydrateChatLinks(): void {
@@ -1099,7 +1102,7 @@ export class Runtime extends Service implements SourceHost {
 
   /** Plan a project from a requirement and save it as a draft; no employee is dispatched until a person starts it. */
   async proposeStaffing(input: { requirement: string; title?: string; type?: Project['type']; risk?: Project['risk'];
-    pinnedWakerIds?: string[] }): Promise<ProjectStaffing> {
+    pinnedWakerIds?: string[]; executionOrder?: ProjectRoleId[]; executionOrderReason?: string }): Promise<ProjectStaffing> {
     return proposeStaffing(this.ctx, this.store, input)
   }
   createProject(input: ProjectPlanInput, actor: string): Project {
@@ -1335,8 +1338,8 @@ export class Runtime extends Service implements SourceHost {
   }
 
   /** Record the implementation sequence a person or the project-manager model declared, before implementation starts. */
-  async orderProject(id: string, order: readonly ProjectRoleId[], actor: string): Promise<Project> {
-    return setProjectExecutionOrder(this.store, id, order, actor)
+  async orderProject(id: string, order: readonly ProjectRoleId[], actor: string, reason = '用户指定'): Promise<Project> {
+    return setProjectExecutionOrder(this.store, id, order, actor, reason)
   }
 
   /**
