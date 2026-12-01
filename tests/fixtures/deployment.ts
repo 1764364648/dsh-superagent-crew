@@ -9,8 +9,8 @@ export const reference = <T>(value: T): Volatile<T> & { set(next: T): void } => 
 }
 export const testMachine = (overrides: Partial<Machine> = {}): Machine => ({
   stateDir: '/tmp/dsh-superagent-test', promptMaxChars: reference(100000), admissionContextMaxPages: reference(10),
-  admissionContextTimeoutMs: reference(15000), contextGovernor: reference(true), contextKeepToolTurns: reference(6),
-  contextMinToolChars: reference(512), ...overrides,
+  admissionContextTimeoutMs: reference(15000), contextGovernor: reference(false), contextKeepToolTurns: reference(10),
+  contextMinToolChars: reference(4096), ...overrides,
 })
 export const testDeployment = (overrides: Partial<Deployment> = {}): Deployment => ({
   ...testMachine(), repository: 'acme/widgets',

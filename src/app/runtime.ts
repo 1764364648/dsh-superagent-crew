@@ -202,7 +202,7 @@ export class Runtime extends Service implements SourceHost {
         routerIds: () => this.routerIdsValue,
         lifetime: this.lifetime, stateDir: machine.stateDir,
         contextPolicy: { enabled: machine.contextGovernor.get(), keepToolTurns: machine.contextKeepToolTurns.get(),
-          minToolChars: machine.contextMinToolChars.get(), headChars: 800, tailChars: 400 },
+          minToolChars: machine.contextMinToolChars.get(), headChars: 2000, tailChars: 1000 },
         closing: () => this.closing(), environment,
         usage: (ticket, value, assignment) => {
           governance.recordUsage(ticket, value, assignment)

@@ -186,17 +186,21 @@ Web 主聊天也能直接立项：在聊天框里明确说“立项”“组队�
 
 ![设置-部署：服务与凭据](./shots/features/desktop-10-settings-deployment.png)
 
-### 20. 上下文治理：先无损清理，再压缩，最后才摘要
+### 20. 上下文治理：先在源头限流，再压缩，最后才摘要
 
-长工单最容易把 token 烧在重复的上下文上：每换一版系统提示词就多一份完整副本，技能目录反复追加，旧工具结果和旧 reasoning 一直回放。这里按“确定性清理 → 结构化压缩 → 预算熔断”的顺序处理，不靠模型自己判断该忘什么。
+长工单最容易把 token 烧在旧工具结果上。这里优先用 DSH 自带的原生机制，把“大输出”在第一次进入上下文时就截住，而不是等历史变长后再回头改：
 
-**确定性清理（不调用模型）：** 每个模型步骤前，`src/context/governor.ts` 只保留最新一份系统提示词，旧版本替换成一行说明；超过最近 6 个助手步骤的工具结果只留命令、退出码、字符数和完整输出文件路径。技能目录不在这里改写：DSH 每次发布完整替换目录并自行退休旧名单，插件层再改只会增加日志、不会缩小请求。原始事件仍在会话日志里，只是不再进入请求投影。旧 reasoning 不单独改写：DSH 的 session surface 不允许替换带 provider stream 的 assistant 消息，这部分由压缩摘要吸收。
+**源头限流（默认）：** `pnpm context:policy` 把 `spill-policy.maxInlineTokens` 从 12,500 降到 3,000。每次工具结果超过预算时，模型看到头尾预览 + 完整输出文件路径，完整内容仍可 `read`/`grep`；这是 append-only 替换，已有 KV Cache 前缀不会被作废。
+
+**压力修剪（默认）：** 到压缩阈值后，DSH 自带 `compaction-tool-result-pruner` 按 8192/4096/1024 字符再修剪旧结果，只有仍超阈值才调用 `compaction-basic` 做结构化摘要。
+
+**提前遮罩（可选，默认关闭）：** 对“超长会话、旧结果仍然很多”的极端场景，可以把 `contextGovernor` 设为 `true`。此时 `src/context/governor.ts` 会在每个模型步骤前，把超过最近 10 个助手步骤且不小于 4096 字符的工具结果替换成命令、退出码、字符数和完整输出路径，头尾各留 2000/1000 字符。原始事件仍在会话日志里，只是不再进入请求投影。系统提示词不在这里处理：DSH 的 agent loop 已经保证最新非空 `system/message` 生效并把旧节点清空。技能目录和旧 reasoning 也不在这里改写。
 
 ```bash
 pnpm context:policy --profile C:\Users\<you>\.dsh\profiles\web-min
 ```
 
-这条命令把模型窗口设为 196,608、单次输出上限设为 32,768，DSH 自带压缩的触发阈值随之降到约 98,304 token；不写 `systemPromptUpdate`，避免把这个 profile 配置成追加提示词修订；如果修订仍进入历史，治理器在下一步折叠旧节点。
+这条命令把模型窗口设为 196,608、单次输出上限设为 32,768，DSH 自带压缩的触发阈值随之降到约 98,304 token；同时写入 3,000 token 的工具结果上限。不写 `systemPromptUpdate`，避免把这个 profile 配置成追加提示词修订。
 
 **结构化压缩：** 到阈值后由 DSH 自带的 `compaction-basic` 先修剪旧工具结果，修剪后仍超阈值才调用模型摘要，按 Primary Request、Files and Code、Errors and Fixes、Pending Jobs、Current Work、Next Step 的固定结构保留决策、路径、命令、错误串和未决问题。**预算熔断：** 单工单按实际发送 token（含 cache read）计费，默认上限 5,000,000；余额不足不自动重试。
 

@@ -1,12 +1,22 @@
 /**
  * Lossless-first context governance for long-running Superagent sessions.
  *
- * The governor runs before every model step and rewrites only derived, already
- * superseded history: older tool observations are replaced by a command/exit
- * summary plus an on-disk path to the complete output, and older system-prompt
- * revisions are collapsed to a one-line marker. Nothing the model still needs is
- * removed: the latest system prompt and the last few tool observations stay
- * verbatim.
+ * The governor is an optional second line of defense. DSH's native
+ * `spill-policy` already caps every large tool result when it is produced
+ * (append-only, so the KV cache prefix survives), and
+ * `compaction-tool-result-pruner` masks oversized results under compaction
+ * pressure. This module adds an earlier, more aggressive pass only when a
+ * profile explicitly opts in.
+ *
+ * When enabled it runs before every model step and rewrites only derived,
+ * already superseded history: older tool observations are replaced by a
+ * command/exit summary plus an on-disk path to the complete output. Nothing the
+ * model still needs is removed: the last several tool observations stay verbatim.
+ *
+ * System-prompt revisions are not collapsed here. The DSH agent loop already
+ * treats the latest non-empty `system/message` as the effective prompt and
+ * replaces earlier effective system nodes with empty content, so a second pass
+ * would only add log entries.
  *
  * Skill catalogues are not rewritten here. DSH publishes each catalogue as a
  * complete replacement and retires earlier names itself; the session surface
@@ -42,16 +52,15 @@ export interface ContextPolicy {
   tailChars: number
 }
 
-/** Resolved default policy: about six turns of observations. */
+/** Resolved opt-in policy: about ten turns of observations. */
 export const DEFAULT_CONTEXT_POLICY: ContextPolicy = {
-  enabled: true,
-  keepToolTurns: 6,
-  minToolChars: 2048,
-  headChars: 800,
-  tailChars: 400,
+  enabled: false,
+  keepToolTurns: 10,
+  minToolChars: 4096,
+  headChars: 2000,
+  tailChars: 1000,
 }
 
-const SYSTEM_STALE = '[superseded system prompt: the latest system prompt below is authoritative]'
 const TOOL_MARKER = '[tool result masked to keep context small]'
 
 /** A tool result that can be masked without losing its recoverable contents. */
@@ -116,12 +125,12 @@ function callFacts(events: readonly SessionEvent[], index: number): { tool?: str
  * @param session - session whose current surface is rewritten.
  * @param policy - resolved governance policy.
  * @param stateDir - directory for full tool outputs, absent when no state directory exists.
- * @returns counts of masked tool results and collapsed system-prompt revisions.
+ * @returns count of masked tool results.
  */
 export async function governContext(session: Session, policy: ContextPolicy, stateDir: string | undefined): Promise<{
-  tools: number; systems: number
+  tools: number
 }> {
-  if (!policy.enabled) return { tools: 0, systems: 0 }
+  if (!policy.enabled) return { tools: 0 }
   const events = session.surface.nodes.map(seq => session.eventAt(seq)).filter((event): event is SessionEvent => event !== undefined)
   const assistants = events.filter(event => event.type === 'assistant/message')
   const assistantCount = assistants.length
@@ -131,19 +140,10 @@ export async function governContext(session: Session, policy: ContextPolicy, sta
   const keepToolFrom = Math.max(0, assistantCount - policy.keepToolTurns)
   let seenAssistants = 0
   const tools: ToolCandidate[] = []
-  const staleSystems: SessionSeq[] = []
-  let lastSystem: SessionSeq | undefined
 
   for (let index = 0; index < events.length; index++) {
     const event = events[index]!
     if (event.type === 'assistant/message') seenAssistants++
-    if (event.type === 'system/message') {
-      const message = deriveEventMessage(event)
-      if (message && textChars(message.content as ContentLike[]) > 0) {
-        if (lastSystem !== undefined) staleSystems.push(lastSystem)
-        lastSystem = event.seq
-      }
-    }
     if (event.type === 'tool/result') {
       const message = deriveEventMessage(event)
       if (!message) continue
@@ -153,24 +153,6 @@ export async function governContext(session: Session, policy: ContextPolicy, sta
         tools.push({ seq: event.seq, event, message, chars, ...callFacts(events, index) })
       }
     }
-  }
-
-  let systemsMasked = 0
-
-  // Collapse every system prompt revision except the latest. The latest prompt is
-  // what the system-prompt projection just rendered, so older ones are superseded.
-  for (const seq of staleSystems) {
-    const event = session.eventAt(seq)
-    if (event?.type !== 'system/message') continue
-    const current = deriveEventMessage(event)
-    if (!current) continue
-    const text = current.content.map(block => block.type === 'text' ? block.text ?? '' : '').join('')
-    if (text === SYSTEM_STALE) continue
-    const message = freezeMessage({ ...current, content: [{ type: 'text', text: SYSTEM_STALE }] } as never)
-    session.append('system/message', { ...(event.data as object), message } as never, {
-      surfaceOp: { op: 'replace', startSeq: event.seq, endSeq: event.seq }, sourceEventSeqs: [event.seq],
-    } as never)
-    systemsMasked++
   }
 
   let masked = 0
@@ -192,5 +174,5 @@ export async function governContext(session: Session, policy: ContextPolicy, sta
       masked++
     }
   }
-  return { tools: masked, systems: systemsMasked }
+  return { tools: masked }
 }

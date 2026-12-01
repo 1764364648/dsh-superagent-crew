@@ -20,12 +20,12 @@ export const Config = s.object({
     .description('Pages of thread context one assessment may read.').volatile(),
   admissionContextTimeoutMs: s.number().min(LIMITS.admissionContextTimeoutMs.min).max(LIMITS.admissionContextTimeoutMs.max).step(1)
     .default(15000).description('Time limit of one context read during an assessment, in milliseconds.').volatile(),
-  contextGovernor: s.boolean().default(true)
-    .description('Mask superseded system prompts and old tool observations before each model step.').volatile(),
-  contextKeepToolTurns: s.number().min(1).max(50).step(1).default(6)
-    .description('Recent assistant steps whose tool observations stay verbatim.').volatile(),
-  contextMinToolChars: s.number().min(0).max(65536).step(1).default(2048)
-    .description('Tool output below this size is never masked.').volatile(),
+  contextGovernor: s.boolean().default(false)
+    .description('Opt-in early masking of old tool observations; native spill and compaction already handle the default path.').volatile(),
+  contextKeepToolTurns: s.number().min(1).max(50).step(1).default(10)
+    .description('Recent assistant steps whose tool observations stay verbatim when the governor is enabled.').volatile(),
+  contextMinToolChars: s.number().min(0).max(65536).step(1).default(4096)
+    .description('Tool output below this size is never masked by the governor.').volatile(),
 })
 export type DeploymentConfig = ReturnType<typeof Config>
 export interface Machine {

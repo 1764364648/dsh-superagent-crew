@@ -489,8 +489,8 @@ export class Sessions {
     }
   }
   /**
-   * Register the model-free context governor for one managed Session. It runs before every model step, so long turns lose
-   * only superseded observations instead of growing without bound; structured compaction still owns summaries.
+   * Register the opt-in, model-free context governor for one managed Session. Native spill and compaction own the default
+   * path; when enabled, this extra pass masks only old, large observations before the request is derived.
    */
   private bindContext(agent: Agent, binding: SessionBinding): void {
     if (!this.host.contextPolicy.enabled) return

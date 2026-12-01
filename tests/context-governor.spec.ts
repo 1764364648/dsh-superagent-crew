@@ -43,22 +43,22 @@ describe('context governor', () => {
     expect(masked.split('short output').length - 1).toBe(1)
   })
 
-  it('masks only observations older than six turns', async () => {
+  it('masks only observations older than ten turns', async () => {
     const events: { seq: number; type: string; data: unknown }[] = [
       { seq: 1, type: 'system/message', data: { message: message('s1', 'system', [text('old prompt '.repeat(100))]) } },
       { seq: 2, type: 'system/message', data: { message: message('s2', 'system', [text('current prompt')]) } },
       { seq: 5, type: 'tool/call', data: { message: message('tc', 'assistant', [{ type: 'tool-call', id: 'call-0' }],
         { kind: 'model', callId: 'call-0', name: 'pwsh' }) } },
     ]
-    for (let index = 0; index < 8; index++) {
+    for (let index = 0; index < 12; index++) {
       events.push({ seq: 6 + index * 2, type: 'assistant/message', data: { message: message(`a${index}`, 'assistant',
         [{ type: 'reasoning', text: 'thinking '.repeat(50) }, text(`answer ${index}`)], { kind: 'model' }) } })
       events.push({ seq: 7 + index * 2, type: 'tool/result', data: { message: message(`r${index}`, 'tool',
-        [text(`output ${index} `.repeat(300))], { kind: 'tool', callId: `call-${index}`, exitCode: 0 }) } })
+        [text(`output ${index} `.repeat(800))], { kind: 'tool', callId: `call-${index}`, exitCode: 0 }) } })
     }
     const session = fakeSession(events)
-    const result = await governContext(session, { ...DEFAULT_CONTEXT_POLICY, minToolChars: 2048 }, await mkdtemp(join(tmpdir(), 'gov-')))
-    expect(result).toEqual({ tools: 2, systems: 1 })
+    const result = await governContext(session, { ...DEFAULT_CONTEXT_POLICY, enabled: true, minToolChars: 4096 }, await mkdtemp(join(tmpdir(), 'gov-')))
+    expect(result).toEqual({ tools: 2 })
     expect((session as never as { appended: { type: string }[] }).appended.filter(item => item.type === 'tool/result')).toHaveLength(2)
   })
 
@@ -76,27 +76,30 @@ describe('context governor', () => {
         source: { provider: 'deepseek-official', model: 'deepseek-flash' },
       }) } as never, { surfaceOp: 'append' } as never)
       session.append('tool/result', { message: createToolResultMessage({ callId: 'call-0' as never,
-        content: [text(`output ${index} `.repeat(300))], isError: false }) } as never, { surfaceOp: 'append' } as never)
+        content: [text(`output ${index} `.repeat(800))], isError: false }) } as never, { surfaceOp: 'append' } as never)
     }
-    const result = await governContext(session, { ...DEFAULT_CONTEXT_POLICY, keepToolTurns: 1, minToolChars: 2048 },
+    const result = await governContext(session, { ...DEFAULT_CONTEXT_POLICY, enabled: true, keepToolTurns: 1, minToolChars: 4096 },
       await mkdtemp(join(tmpdir(), 'gov-real-')))
-    expect(result).toEqual({ tools: 2, systems: 1 })
+    expect(result).toEqual({ tools: 2 })
     expect(session.surface.nodes).toHaveLength(9)
     const surfaceText = session.surface.nodes.map(seq => session.eventAt(seq)).filter(event => event?.type === 'tool/result')
       .map(event => deriveEventMessage(event)?.content.map(block => block.type === 'text' ? block.text ?? '' : '').join(''))
       .join('\n')
     expect(surfaceText).toContain('tool result masked')
     expect(surfaceText).toContain('full output:')
-    expect(surfaceText).not.toContain('output 0 '.repeat(100))
-    const again = await governContext(session, { ...DEFAULT_CONTEXT_POLICY, keepToolTurns: 1, minToolChars: 2048 },
+    expect(surfaceText).not.toContain('output 0 '.repeat(300))
+    const again = await governContext(session, { ...DEFAULT_CONTEXT_POLICY, enabled: true, keepToolTurns: 1, minToolChars: 4096 },
       await mkdtemp(join(tmpdir(), 'gov-real-')))
-    expect(again).toEqual({ tools: 0, systems: 0 })
+    expect(again).toEqual({ tools: 0 })
   })
 
-  it('keeps six observation turns by default', () => {
-    expect(DEFAULT_CONTEXT_POLICY.keepToolTurns).toBe(6)
+  it('is opt-in and keeps ten observation turns when enabled', () => {
+    expect(DEFAULT_CONTEXT_POLICY.enabled).toBe(false)
+    expect(DEFAULT_CONTEXT_POLICY.keepToolTurns).toBe(10)
+    expect(DEFAULT_CONTEXT_POLICY.minToolChars).toBe(4096)
   })
 })
+
 
 
 
