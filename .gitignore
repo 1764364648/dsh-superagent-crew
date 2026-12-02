@@ -1,6 +1,17 @@
 node_modules/
 lib/
+lib.bak-*/
 .artifacts/
+# 运行时产物：DSH home 的 state/logs、工单工作区、浏览器调试残留，一律不进仓库
+/state/
+/state-*/
+/home/
+/work/
+/work-web/
+/test-results/
+/.playwright-cli/
+*.sqlite
+*.sqlite3
 .env
 .env.*
 !.env.example
