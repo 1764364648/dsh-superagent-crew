@@ -20,6 +20,74 @@
 
 ![来源接入与运行状态](../shots/features/desktop-01-source.png)
 
+#### 1.1 接上 GitHub：从装 `gh` 到收到第一条 Issue
+
+整条链路只有三样东西：一个**只登录了 agent 账号**的 `gh`、面板里的「CLI 路径」和「默认仓库」，以及这个账号对仓库的写权限。填完它就能读通知、推分支、开 PR。
+
+**第 1 步：准备一个 agent 专用账号。** 别用你的常用账号——它读的是这个账号的通知，你在 GitHub 上的通知会一起流进它的收件箱。也别建 GitHub App：这条链路走的是 `gh` CLI 的个人身份，不是 App 安装授权。把目标仓库以 Write 权限邀请这个账号当 collaborator。
+
+**第 2 步：装 `gh`。**
+
+```powershell
+winget install --id GitHub.cli        # Windows；也可以从 https://cli.github.com 下 msi
+gh --version
+```
+
+**第 3 步：用 agent 账号登录，并确认读得出身份。**
+
+```powershell
+gh auth login                          # GitHub.com → HTTPS → 浏览器，登的是 agent 账号
+gh api user --jq .login                # 打印账号名；面板保存时跑的就是这条
+gh auth setup-git                      # 让 git 也用这个账号，后面 clone/push 不会再问凭据
+```
+
+想和你自己的常用账号彻底隔开：
+
+- Linux / macOS 做一个包装脚本，把凭据锁在单独目录，面板里填它的绝对路径：
+
+```sh
+mkdir -p ~/.local/bin
+printf '#!/bin/sh\nGH_CONFIG_DIR="$HOME/.config/gh-agent" exec gh "$@"\n' > ~/.local/bin/gh-agent
+chmod +x ~/.local/bin/gh-agent
+~/.local/bin/gh-agent auth login
+~/.local/bin/gh-agent auth setup-git
+```
+
+- Windows 直接填 `gh.exe` 的绝对路径（如 `C:\Program Files\GitHub CLI\gh.exe`）。程序用 `execFile` 起进程、不经过 shell，`.cmd` / `.ps1` 包装脚本起不来，会报「找不到智能体的 GitHub CLI」。
+
+**第 4 步：在面板填两个字段。** 打开「来源」页的 GitHub 卡片（「设置 → 来源」是同一组字段）：
+
+- **智能体的 GitHub CLI**：第 3 步那个可执行文件。
+- **默认仓库（可选）**：`owner/name`。留空就绑定整个账号，账号下任意仓库发给它的通知都收；填了则作为默认仓库，没点名仓库的工单落到这里。
+
+保存时会真的跑两条命令，不是走过场：`gh api user` 确认登录的账号，`gh api repos/<owner/name> --jq '{name:.full_name,push:.permissions.push}'` 确认这个账号能推。任一不过直接报错，不会假装保存成功。首次配置通过后服务会自己重启一次来解析账号（保存条写「正在重启」，不需要去终端敲命令）；之后改轮询间隔和四个开关都是热生效，不再重启。
+
+**第 5 步：打开要收的事件。** 四个开关默认只收 @ 到 agent 账号的事件；打开「接收仓库里的新 Issue / 新 PR / 评论 / 默认分支 CI」，这些不带 @ 的事件也会进来。开关只从打开那一刻起收，不回补更早的事件。轮询间隔默认 60 秒，可调 60–3600；GitHub 要求更长间隔时以 GitHub 为准。单次轮询失败会在下一轮自动重试，连续失败到「连续失败几次后报告异常」（默认 3 次，可调到 20）才在卡片上报异常，避免一次网络抖动就红。
+
+**第 6 步：验证它真的通了。** 在目标仓库开一个 Issue，正文 @ 一下 agent 账号（或直接打开第 5 步的「接收新 Issue」），一个轮询周期内「来源」页的「最近收到」会刷新，概览里出现这一单。卡片上也有「测试连接」，可以先点一下看它怎么说。
+
+**想让它真的改代码，还要给新工单一个仓库。** 设置 → 执行 → 准备命令（`executor.prepare`）：新工单目录建好之前，在根目录用 `sh` 跑一次，超时 10 分钟，例如
+
+```sh
+git clone --depth 1 "https://github.com/owner/name.git" "$DSH_SUPERAGENT_DIR"
+```
+
+准备命令拿到的环境变量里，GitHub 来源登记的是 `DSH_SUPERAGENT_GITHUB_REPOSITORY`、`_ACCOUNT`、`_COMMIT_EMAIL`、`_NUMBER`、`_PR_HEAD`，另有 `DSH_SUPERAGENT_DIR`（本工单目录）、`DSH_SUPERAGENT_NAME`、`DSH_SUPERAGENT_TICKET`。留空就是空目录，agent 只能在里面从零写；只收通知、只回评论时不需要这一步。
+
+**接不上时，照卡片上的原话改：**
+
+| 卡片 / 启动自检上的话 | 实际原因 | 怎么修 |
+| --- | --- | --- |
+| 没有设置智能体的 GitHub CLI | 填了仓库但 CLI 空着 | 补 CLI 路径，或清空仓库只绑账号 |
+| 找不到智能体的 GitHub CLI | 路径错，或填了 `.cmd` / `.ps1` | 填 `gh.exe` 的绝对路径 |
+| 智能体的 GitHub CLI 读不到它的账号 | 没登录，或登录过期 | `gh auth login` 重登 |
+| 智能体的 GitHub CLI 没有报告 GitHub 账号 | `gh api user` 的输出不是账号 JSON | 换干净的 `gh`，别包一层会打印日志的脚本 |
+| @xxx 读不到 owner/name | 仓库名写错、私有仓库没授权、token 缺 `repo` scope | 核对 `owner/name`，重登时选 `repo` |
+| @xxx 没有 owner/name 的推送权限 | 账号对这个仓库是 Read | 以 Write 邀请成 collaborator |
+| git 没有读取 dsh-superagent 为 github.com 写的凭据配置；需要 git 2.32 或更新版本 | git 太老 | 升级 git |
+
+权限越小越好：agent 账号只加需要的仓库，`gh auth login` 选最小 scope（`repo` 够，不要 `admin`）；凭据留在 `gh` 自己的配置目录，面板只存可执行文件路径。
+
 ### 2. 触发：把外部事件变成可追踪的线程
 
 Issue、PR、评论、CI 或本地文件到达后，系统先建立触发线程，记录它属于哪个项目、被路由给谁、是直接派单还是扇出给多个岗位。线程是后续接单、执行和回复的上下文，不在“消息一来就直接改代码”。
