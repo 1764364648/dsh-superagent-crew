@@ -78,7 +78,11 @@ it('does not restrict a ticket outside any project', () => {
 })
 
 it('refuses to start a new item while the project is blocked', () => {
-  store.set(KV.projects.project('p-blocked'), project('blocked', 'pending'))
+  // 阻塞必须是真原因：状态由工序和门现算，一个"自称 blocked"却没有失败门的项目不算数。
+  const blocked = project('blocked', 'done')
+  blocked.gates = [{ id: 'design', name: '设计门', required: true, itemIds: ['implement'], status: 'failed',
+    decision: 'failed', evidence: '方案缺数据迁移', decidedBy: 'Admin', decidedAt: at, blockers: [] }] as unknown as Project['gates']
+  store.set(KV.projects.project('p-blocked'), blocked)
   expect(() => takeProjectItem(store, 'p-blocked')).toThrow('项目已被阻塞或在等待发布')
 })
 

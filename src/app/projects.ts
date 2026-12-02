@@ -1819,6 +1819,18 @@ export function syncProjectGates(project: Project): Project {
   return project
 }
 
+/**
+ * The gate that is only waiting for a signature: its stage is done, its evidence is complete, and no person has signed
+ * yet. While one exists the relay is shut — the same answer must come from the status, the ready list and the dispatch,
+ * otherwise a stale stored status lets the next stage start behind an unsigned design gate.
+ */
+function signatureGateHold(project: Project): ProjectGate | undefined {
+  return project.gates.find(gate => gate.required && gate.itemIds.length > 0
+    && (gate.status === 'awaiting-review' || gate.status === 'awaiting-owner')
+    && !(gate.blockers?.length)
+    && gate.itemIds.every(id => project.workItems.find(item => item.id === id)?.status === 'done'))
+}
+
 /** Project state follows its items and gates; no separate manual state machine to drift out of sync. */
 export function syncProjectStatus(project: Project): Project {
   if (project.status === 'cancelled' || project.status === 'completed') return project
@@ -1848,10 +1860,7 @@ export function syncProjectStatus(project: Project): Project {
   // dispatched until the signature lands — otherwise "设计先过评审再进实现" is only a caption and implementation
   // overtakes the review it is supposed to wait for. A gate that is still missing evidence cannot be signed at all,
   // so it does not hold the relay: the panel shows what is missing instead of stalling every branch behind it.
-  const unsigned = project.gates.find(gate => gate.required && gate.itemIds.length > 0
-    && (gate.status === 'awaiting-review' || gate.status === 'awaiting-owner')
-    && !(gate.blockers?.length)
-    && gate.itemIds.every(id => project.workItems.find(item => item.id === id)?.status === 'done'))
+  const unsigned = signatureGateHold(project)
   if (unsigned) {
     project.status = unsigned.status === 'awaiting-owner' ? 'awaiting-owner' : 'awaiting-review'
     return project
@@ -2018,6 +2027,28 @@ export function listProjects(store: Store): Project[] {
   }).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
+/**
+ * Bring saved projects up to the current rules instead of trusting whatever snapshot was written last. Gate status and
+ * project status are derived values, and a project that saw no event after a rule change keeps the old derivation on
+ * screen: the panel would show "待判定" on a gate the scheduler already treats differently, or "运行中" on a relay that
+ * is actually parked behind an unsigned gate. Only the derived fields are rewritten, and only when they moved.
+ */
+export function refreshProjectStates(store: Store): number {
+  let changed = 0
+  for (const project of listProjects(store)) {
+    const before = JSON.stringify([project.status, project.blockers,
+      project.gates.map(gate => [gate.status, gate.decision ?? null, gate.blockers ?? []])])
+    syncProjectStatus(project)
+    const after = JSON.stringify([project.status, project.blockers,
+      project.gates.map(gate => [gate.status, gate.decision ?? null, gate.blockers ?? []])])
+    if (before === after) continue
+    // Not saveProject: a read must not restamp updatedAt and make an untouched project look freshly worked on.
+    store.set(KV.projects.project(project.id), project)
+    changed++
+  }
+  return changed
+}
+
 export function getProject(store: Store, id: string): Project | undefined {
   const value = store.get<Project>(KV.projects.project(id))
   return value && typeof value === 'object' && 'workItems' in value ? value : undefined
@@ -2157,6 +2188,9 @@ export function nextReadyItems(project: Project, limit?: number): ProjectWorkIte
   const active = project.workItems.filter(item => item.status === 'active').length
   const capacity = active === 0 ? Math.min(Math.max(0, limit ?? 1), 1) : 0
   if (capacity === 0) return []
+  // Read the gate from the project itself, not from the stored status: a project saved before this rule must not hand
+  // the next stage a baton while its design gate is still unsigned.
+  if (signatureGateHold(project)) return []
   return project.workItems.filter(item => item.status === 'pending'
     // A multi-implementation project without a declared order stops here instead of letting array order decide.
     && !(needsExecutionOrder(project) && isImplementationItem(item))
@@ -2168,6 +2202,13 @@ export function nextReadyItems(project: Project, limit?: number): ProjectWorkIte
 export function takeProjectItem(store: Store, projectId: string, itemId?: string, actor = 'Admin'): { project: Project; item: ProjectWorkItem; member: ProjectMember } {
   const project = getProject(store, projectId)
   if (!project) throw new Error('项目不存在')
+  // Recompute before judging the status: the stored one is a snapshot from the last event, and a project saved before a
+  // gate exists or before this rule must not be dispatcheable just because nothing has refreshed it since.
+  const before = project.status
+  syncProjectStatus(project)
+  // Persist the recomputed state when it disagrees with the snapshot, so the panel stops advertising a project as
+  // running once its stage is stacked behind a gate that is waiting for a signature.
+  if (project.status !== before) saveProject(store, project)
   if (project.status === 'completed' || project.status === 'cancelled') throw new Error('项目已经结束，不能再次启动')
   if (project.status === 'awaiting-review' || project.status === 'awaiting-owner') throw new Error('项目在等待门禁判定，不能启动新任务')
   if (project.status === 'blocked' || project.status === 'awaiting-release') throw new Error('项目已被阻塞或在等待发布，不能启动新任务')

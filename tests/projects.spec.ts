@@ -9,7 +9,7 @@ import { attachProjectPullRequest, backfillProjectApprovals, backfillRoleProfile
   assuranceWaiversFrom, checkedStaffingRoles, classifyRequirement, classifyRisk, decideProjectGate, ensureProjectWorkforce, gateSignatureReason,
   gateUpstreamDigest,
   getProject, nextReadyItems, planProject,
-  projectItemThreadKey, reopenProjectItem, saveProject, setProjectExecutionOrder, syncProjectGates, syncProjectStatus, takeProjectItem, PROJECT_ROLE_IDS, ROLE_LIBRARY, ROLE_SKILLS,
+  projectItemThreadKey, refreshProjectStates, reopenProjectItem, saveProject, setProjectExecutionOrder, syncProjectGates, syncProjectStatus, takeProjectItem, PROJECT_ROLE_IDS, ROLE_LIBRARY, ROLE_SKILLS,
   type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectType, type ProjectWorkItem,
   type ProjectDelivery } from '../src/app/projects.ts'
 import { listWakers } from '../src/app/wakers.ts'
@@ -603,6 +603,32 @@ it('holds the next stage until an unsigned gate is signed, instead of letting im
   expect(project.status).toBe('active')
   expect(nextReadyItems(project).length).toBeGreaterThan(0)
   expect(() => takeProjectItem(store, project.id, 'security-review', 'Admin')).not.toThrow(/等待门禁判定/)
+})
+
+it('refuses the next dispatcheven when the stored status is a stale snapshot that still says active', () => {
+  const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
+  for (const item of project.workItems) if (item.id === 'pm-brief' || item.id === 'tech-design') item.status = 'done'
+  syncProjectGates(project)
+  // 模拟上线前写进库里的旧快照：设计门已经在等人签，但项目状态还停在 active。
+  project.status = 'active'
+  saveProject(store, project)
+  const stored = getProject(store, project.id)!
+  expect(stored.gates.find(gate => gate.id === 'design')?.status).toBe('awaiting-review')
+  expect(stored.status).toBe('active')
+  // 派发口自己重算，不认这个旧状态。
+  expect(() => takeProjectItem(store, project.id, 'security-review', 'Admin')).toThrow(/等待门禁判定/)
+})
+
+it('re-derives a saved project on read so the panel never shows a status the scheduler has already left behind', () => {
+  const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
+  for (const item of project.workItems) if (item.id === 'pm-brief' || item.id === 'tech-design') item.status = 'done'
+  syncProjectGates(project)
+  project.status = 'active'
+  saveProject(store, project)
+  expect(refreshProjectStates(store)).toBe(1)
+  expect(getProject(store, project.id)?.status).toBe('awaiting-review')
+  // 幂等：已经对齐的项目再打开页面不会被反复改写。
+  expect(refreshProjectStates(store)).toBe(0)
 })
 
 it('stops a multi-implementation project at the implementation stage until an order is declared', () => {

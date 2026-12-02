@@ -32,7 +32,7 @@ import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjec
   assertProjectStageOpen as assertProjectStageOpenModel, projectStageOpen as projectStageOpenModel, projectStartGate,
   listProjects, needsExecutionOrder, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, recordDefectPrevention, reopenProjectItem as reopenProjectItemModel, requeueAfterFailedQuality, saveProject, setProjectExecutionOrder, settleDefectsAfterQuality, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember, IMPLEMENT_ROLES,
   acceptProjectRisk, deferProjectDefect, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
-  triageProjectReviewFinding, updateProjectVerification, updateProjectBuild, type Project, type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
+  triageProjectReviewFinding, updateProjectVerification, updateProjectBuild, refreshProjectStates, type Project, type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
 import { proposeStaffing } from './staffing.ts'
 import { verifyShell } from '../executor/verification.ts'
 import { forbiddenCommand } from './command-guard.ts'
@@ -2516,6 +2516,9 @@ export class Runtime extends Service implements SourceHost {
   async governancePage(actor = 'panel'): Promise<GovernanceView> {
     const [models, doctor] = await Promise.all([this.ctx.sessionController.modelCatalog(), this.governanceReport()])
     this.governance.expireApprovals()
+    // The page shows the gate the scheduler enforces, re-derived now: a project saved before a rule changed must not
+    // keep advertising an old status next to a gate the relay already treats as a stop sign.
+    refreshProjectStates(this.store)
     const config = this.store.settings().executor
     // An approver must see what changed. Older checkpoints were raised with only a file count, so fill the ticket's
     // stored review into the card instead of asking the person to trust a number.
