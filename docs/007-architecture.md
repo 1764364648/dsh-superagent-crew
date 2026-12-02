@@ -1,5 +1,7 @@
 # 007 Architecture
 
+*Last verified: 2026-12-02*
+
 This is the developer guide to the implementation. It maps the concepts in [001 Domain model](001-domain.md) through [006 Deployment](006-deployment.md), plus project verification and optional model independence, to classes, interfaces and files. Start with the runtime and Engine, then use the module and test tables as a code index.
 
 ## Core classes and glue
@@ -105,7 +107,7 @@ Callers receive only their role's `Pick` of the Engine: `EngineForSources`, `Eng
 | Executor | `markUnrelated(ticketId, thread, reason)` | Drops only that Ticket's Subscription to an attached Thread it found unrelated, and hands back, with the reason, the follow-ups there that the Ticket decides |
 | Executor | `followForContext(ticketId, thread)` | Subscribes an open Ticket to a related Thread for context: its messages reach the Ticket but lend it no follow-up strength and do not resume it |
 | Executor | `handback(ticketId, triggerId, reason)` | Records that the Ticket hands back a Trigger that reached it, with the reason its candidate carries, and queues it for a fresh Eval once no other Ticket decides it, if this Ticket did; it answers whether it queued it. A Ticket hands back each Trigger once and keeps its Subscription |
-| Executor | `assignmentInterrupted(ticketId, assignmentId)` | An Assignment was running when the host stopped: one interrupted mid-work, or one that received an Input after its latest Report, starts again with a recovery note and the Inputs delivered to it that its Executor Session did not take, as a retry does; one that had reported since keeps its Session. The DshExecutor reports each at start (`resume`), oldest Ticket first, and queues again a launch that waits |
+| Executor | `assignmentInterrupted(ticketId, assignmentId)` | An Assignment was running when the host stopped: one interrupted mid-work, or one that received an Input after its latest Report, resumes in place under the same Assignment and worker Session with a recovery note and the Inputs delivered to it that its Executor Session did not take; one that had reported since keeps its Session. The DshExecutor reports each at start (`resume`), oldest Ticket first, and queues again a launch that waits |
 | Passes | `evaluateDue()` | Unless processing is paused: starts the Evals of the Threads whose queued Triggers wait, one per Thread with the Triggers queued meanwhile as one batch; queues the Triggers of an Eval past its deadline again, twice in a row, and records it `unavailable` the third time; and resumes the ended Tickets a person's message reached during a pause, if their Mandates still hold. An Eval whose candidate has not reached the main Session does not expire. While processing is paused, no Eval expires, and once it resumes each deadline moves later by the pause's length |
 | Settings | `policyChanged(from, to, effects)` | Tells each live Ticket the change bears on how (`policyEffects` in `src/policy.ts`: a rule it was accepted under changed or no longer applies, its requester may no longer start work, or proactive work is no longer accepted), and restarts the Evals in progress under the new version |
 
@@ -265,13 +267,13 @@ Each model request binds the Session to the current prompt revision. The revisio
 | `src/app/tools/main.ts`, `src/app/tools/executor.ts` | Tool arguments of the main Session and the Executor Sessions into calls of the core classes, and their results into cards |
 | `src/app/http.ts`, `src/app/views/`, `src/app/api.ts` | HTTP requests into calls, and Store reads into the panel's views; `api.ts` types every route for the panel |
 | `src/app/resources.ts`, `src/app/links.ts`, `src/app/cards.ts` | Resource names into reads, source messages into links, records into compact cards for models |
-| `src/sources/github*.ts`, `src/sources/feishu*.ts`, `src/sources/poll.ts` | GitHub and Feishu payloads into Triggers and Thread facts, and messages into CLI calls |
+| `src/sources/github*.ts`, `src/sources/feishu*.ts`, `src/sources/dingtalk.ts`, `src/sources/wecom.ts`, `src/sources/telegram.ts`, `src/sources/qq.ts`, `src/sources/local.ts`, `src/sources/poll.ts` | GitHub, local-inbox and chat payloads into Triggers and Thread facts, and messages into CLI or HTTP calls |
 | `src/deployment.ts`, `src/setup.ts`, `src/infra/` | Setup probes and problems, CLI transport, the agent's process environment |
 
 ## Dependency rules
 
 - **Explicit, narrow dependencies.** Each class receives an interface that names what it uses, mostly as `Pick` types of other classes: `ExecutorHost`, `AssessorHost`, `SessionsHost`, `SettingsHost`, `SetupHost`, `PassesHost` and `OutboxHost` for the core classes, and `HttpHost`, `MainToolsHost`, `ExecutorToolsHost`, `ResourceHost`, `LinkHost` and `SourceContextDeps` for the glue, with the Engine as the `Pick` of the role that calls it. The Runtime passes itself only behind such an interface. A Source plugin injects the `orchestrator` service, which its type names as a `SourceHost`: the registry and `context(kind)`; its kind's code sees only its `SourceContext`.
-- **What may import what.** `src/core` imports nothing outside itself apart from Node's hashing, and does no I/O. `src/sources` imports nothing from `src/app`. The panel imports only types from the host side, and the plain values of `src/admission.ts`, `src/limits.ts`, `src/setup.ts`, `src/navigation.ts`, `src/sources/host.ts`, `src/core/errors.ts`, `src/core/reasons.ts` and the filter lists of `src/app/api.ts`.
+- **What may import what.** `src/core` imports nothing outside itself apart from Node's hashing, and does no I/O. `src/sources` imports nothing from `src/app`. The panel imports only types from the host side, and the plain values of `src/admission.ts`, `src/limits.ts`, `src/setup.ts`, `src/navigation.ts`, `src/sources/host.ts`, `src/core/errors.ts`, `src/core/reasons.ts`, `src/core/session-id.ts` and the filter lists of `src/app/api.ts`.
 - **One writer per state.** Each kind of state has one writer, and the others read it or ask that writer.
 
   | State | Writer |
@@ -327,6 +329,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/core/errors.ts` | `UserError` and `USER_ERRORS` |
 | `src/core/reasons.ts` | `Reason`, `REASONS` and `reasonText`: why the core recorded a Decision or set a Trigger aside, by code |
 | `src/core/ids.ts` | `key`: ids derived from their inputs, equal for equal inputs |
+| `src/core/session-id.ts` | `workerSessionId` and `ticketOfSession`: the worker Session id derived from a ticket, shared by the executor and the panel |
 | `src/core/memory.ts` | `MemoryRepositories`: the Store's repositories in memory, in the Store's order and with its nested rollback, for domain tests |
 | `src/core/index.ts` | The core's exports |
 | `src/app/runtime.ts` | The Runtime, the composition root, with its start and stop |
@@ -334,6 +337,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/passes.ts` | Passes, the pass scheduler |
 | `src/app/outbox.ts` | The Outbox: the Engine's `Outbox` port, the receipts and the `reply` effects that send them |
 | `src/app/notices.ts` | The main Session's notices and relays: `eventNotice`, `reportRelay`, `resultRelay` and `followupRelay` |
+| `src/app/handoff.ts` | The typed handoff: `HandoffSchema` for the receiver, artifacts, evidence, open items and risks, the line a report without one is refused over, and the rendered handoff a relay carries |
 | `src/app/store.ts` | The Store, and `Receipt`, a message of the outbox |
 | `src/app/store-read.ts` | `storeReads`: the Store's read queries for the views, the tools and the Sources' polls, which never write |
 | `src/app/migration.ts` | The schema 11 migration: one step from schema 10 that writes every stored record in its current shape |
@@ -347,8 +351,12 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/skill-files.ts` | Packaged text: `promptFile`, which joins a file's one-sentence lines into paragraphs, and the bundled skills |
 | `src/app/sessions.ts` | Sessions |
 | `src/app/command-guard.ts` | `forbiddenCommand`: the shell calls a worker may not run, the push and the pull request its dispatcher makes |
+| `src/app/read-guard.ts` | `forbiddenRead`: shell reads of an existing path outside the workspace are refused by name, while the shell's own binary and library roots stay readable |
 | `src/app/guardrails.ts` | `scanContent`: deterministic input/output guardrails that block prompt injection and credentials, and redact ordinary PII |
 | `src/app/command-audit.ts` | `CommandAudit`: the judged shell calls of one instance, appended as JSONL under the state directory and rotated at a size cap |
+| `src/app/worker-observation.ts` | `observeWork`: a real worker trace read back into calls, denials, verification and ready reports, with each finding classified as a note or a blocker |
+| `src/app/role-routing.ts` | Role tiers (lead, deep, build, fast) for all 21 roles, and `routeFor`, which resolves a role's own model, then its tier's, then the executor's default |
+| `src/app/role-live-replay.ts` | Offline replay of the role live baseline against a pinned score record, reporting each drifted task without a model key |
 | `src/app/governance.ts` | `Governance`: configuration snapshots, token usage and budgets, sensitive-command approvals (checkpoints also carry the real diff and the worker's screenshots), the audit trail, and knowledge records |
 | `src/app/projects.ts` | `Project` intake and staffing: project type and risk, a high-risk security role plus a pre-implementation security-review task and independent security gate, an implementation order the project-manager model must choose and justify (`executionOrder` plus `executionOrderReason`, source `user` or `model`) that is applied by clearing every implementation-to-implementation edge and adding only the declared chain, a serial task DAG with per-task owners, structured gate verdicts with evidence, a tracked defect list with its own lifecycle (open → in-progress → fixed → verification → closed, reopened when a re-check fails; defects that come back are reopened by number, and QA evidence is the only thing that closes one, and only once the cause and a regression case are on record — closing writes a standing prevention rule that a recurrence bumps instead of duplicating), one-person release approval with an optional reasoned risk acceptance, requirement-drift snapshots, multi-repository program membership, automatic integration and PR state, release plan and run, and project metrics |
 | `src/app/staffing.ts` | Project-manager model staffing: proposes a roster from the registered 21-role pool; whenever a project type has more than one implementation seat it must return `order` covering exactly those seats and a non-empty `orderReason`, and a missing or incomplete answer gets one repair round. A person's explicit order overrides the model's; with no person instruction the model's own judgment stands, never a role-name default. |
@@ -358,6 +366,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/knowledge.ts` | Knowledge freshness and retrieval: file mtime decides fresh/stale/expired, expired sources are excluded, ranking is deterministic, and every search writes a knowledge audit event |
 | `src/app/memory.ts` | Layered memory at runtime: working/episodic/semantic scopes per role and ticket, TTL and pruning, per-scope write/read enforcement, source required for semantic, secret-shaped text refused, and every read/write/prune audited |
 | `src/app/role-budget.ts` | Per-role budget breach decision: token and wall-clock ceilings, zero means not configured, tokens take precedence so one crossing gives one audit event |
+| `src/app/token-budget.ts` | Reads a project-wide token ceiling only from the user's requirement text (`只消耗/最多/预算/上限 … 万 token`), formats it for events and prompts, and sums cumulative project usage across every ticket |
 | `src/app/role-policy.ts` | Pure per-role path, command and domain policy: write/edit paths must match role globs, shell calls must start with allowed programs and pass dangerous-subcommand checks, and web_fetch hosts must be whitelisted |
 | `src/app/role-evals.ts` | Deterministic 21-role baseline: three representative tasks per role, weighted profile/skill/evidence/tool checks, and a strict all-checks-pass verdict |
 | `src/app/installed-skills.ts` | Read-only scan of project, DSH-home and agents skill roots for the workforce editor catalog, deduplicated by skill name |
@@ -418,6 +427,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/infra/paths.ts` | The package's root, where packaged files are |
 | `src/infra/text.ts` | Word counts and the chat message limit, `fill` and `sameName` |
 | `src/infra/health.ts` | The `HealthBoard`, every part's health entry, each claimed by its one writer |
+| `src/infra/change-image.ts` | The long change picture a chat gets on `/详情`: `renderChangeImage` draws `changePage`'s HTML through `tools/change-image.py`, so no browser is needed |
+| `src/infra/netproxy.ts` | `proxyUrl`, `resolveProxy` and `postJson`: one POST through the configured proxy or directly, whichever answers, so a Source behind a blocked network still reaches its API |
 | `src/sources/kind.ts` | The `SourceKind` protocol |
 | `src/sources/local.ts` | The local inbox kind: files in a watched directory become Triggers once they stop changing, with their reply files in `done/` |
 | `src/sources/chat.ts` | The virtual `chat` kind: the sender identity of tasks a chief-of-staff chat dispatches, with no inbox and no network |
@@ -430,12 +441,17 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/sources/github-channel.ts` | The GitHub Channel: comments and review thread replies, `sent` or `gone` |
 | `src/sources/github-read.ts` | CI snapshots, repository reads, the `github/` resources, and `githubThreadContext`: an Issue's or pull request's conversation by page |
 | `src/sources/feishu.ts` | The Feishu kind and plugin entry, exported as `./feishu-watch` |
+| `src/sources/dingtalk.ts` | The DingTalk kind, its Trigger rule, and plugin entry, exported as `./dingtalk-watch`: a Stream long connection to DingTalk's gateway, replies through the message's own `sessionWebhook` |
+| `src/sources/telegram.ts` | The Telegram kind, its Trigger rule, and plugin entry, exported as `./telegram-watch`: Bot API long polling, replies by `sendMessage` to the chat |
+| `src/sources/wecom.ts` | The WeCom kind, its Trigger rule, and plugin entry, exported as `./wecom-watch`: the smart robot's API-mode long connection, replies by the SDK's `sendMessage` to the conversation |
+| `src/sources/qq.ts` | The QQ kind, its Trigger rule, and plugin entry, exported as `./qq-watch`: the Open Platform bot gateway over WebSocket, passive replies quoting the message id |
 | `src/sources/feishu-trigger.ts` | Feishu messages as Triggers, by one rule for live events, history pages and topic pages |
 | `src/sources/feishu-loops.ts` | The Feishu loops: the event consumer, history recovery, chat names and polling of subscribed topics |
 | `src/sources/feishu-channel.ts` | The Feishu Channel: topic replies, `sent` or `gone` |
 | `src/sources/feishu-read.ts` | The `feishu/` reads of a Trigger's message, its root, parent and topic, and `feishuThreadContext`, which gives them to assessments with their images |
 | `src/sources/admission-context.ts` | The bounded window an assessment starts from: the first pages of a Trigger's Thread, read through its kind, and the messages around the Trigger |
 | `src/sources/feishu-image.ts` | Reads a Feishu message's image as an attachment for the assessing Session |
+| `src/sources/feishu-api.ts` | The Feishu open-platform REST client: a tenant token from App ID and App Secret alone, bot, chats, members, history, message reads, replies, sends and message resources, plus the normalizing that makes REST items validate where lark-cli output did |
 | `src/client/index.tsx` | The client plugin entry: the sidebar entry, the main panel and the page in DeepSeek Harness's Plugin Manager |
 | `src/client/app.tsx` | The panel: header, search, glossary, tabs and the page of the current route |
 | `src/client/provider.tsx` | What every page reads from its host: copy, calls, navigation, notices, the state poll, and `restart`, which reads the state quickly while dsh-superagent restarts |
@@ -460,7 +476,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/prompts.tsx` | The Prompts settings: the page owns the view it read and its editor the draft, and the Edit, Full prompt and History tabs render from them; a built-in part's editor shows a changed default and keeps or drops the override |
 | `src/client/prompt-config.ts` | The prompt configuration by section, by the team sections, skill names, built-in parts (`part/<key>`, with `withOverride`) and part headings the prompt views give, and the line diff of the full prompt, as pure functions |
 | `src/client/deployment.tsx` | The Deployment settings, also shown in DeepSeek Harness's Plugin Manager |
-| `src/client/draft.tsx` | Settings drafts: `draftReducer`, their states and their merge with a newer saved revision, `saveBarText`, the save bar's line, and the save bar |
+| `src/client/draft.tsx` | Settings drafts: `draftReducer`, their states and their merge with a newer saved revision, `saveBarText`, the save bar's line, the save bar, and `useAutoSave`, which saves a Source that does not restart dsh-superagent a second after its last edit |
 | `src/client/controls.tsx` | Local copies of DeepSeek Harness's controls, which follow its markup, keyboard behaviour and design tokens, since the bundle does not import `@deepseek-ai/dsh-client-ui-primitives`; they read no context |
 | `src/client/widgets.tsx` | The small components the pages share, which read the panel's context: sections, page heads, load states, times, links, confirmed actions, the setup check and Markdown |
 | `src/client/rows.tsx` | The rows the pages share: a Ticket, a Thread and a Decision, a Thread's chip, and the folding of runs of automated messages |
@@ -469,8 +485,11 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/marks.ts` | The marks of the states the views classify: a Ticket's or a Thread's stage, a Source's state and a Decision's outcome, each as a dot, an icon, a tone and a label |
 | `src/client/locales.ts` | All copy in both languages, and the glossary of [001 Domain model](001-domain.md) |
 | `src/client/client.css`, `css.d.ts` | The panel's stylesheet, loaded as text |
+| `src/app/approval-card.ts` | The approval a person sees in a chat: `approvalMessage` turns a pending Approval and its Ticket into an `OutboundMessage` whose card carries 批准 and 拒绝, and `approvalChannel` names the conversation it goes to |
+| `src/sources/approval.ts` | The chat side of approvals shared by all five chat Sources: `parseApprovalCommand` (`/批准 ap-xxx`, `/拒绝 ap-xxx 理由`, `/待审批`), `parseApprovalButton`, `runApprovalCommand`, and the markdown a channel without a native card draws |
+| `src/sources/reload.ts` | The saved configuration applied to a running connection: `waitForConfig` parks a Source that is off or has no token, and `watchConfig` closes the open socket when the panel saves different values, so credentials take effect without restarting dsh-superagent |
 
-`src/sources/github.ts` and `src/sources/feishu.ts` are also the entries of the two Source plugins, built by `tsdown.config.ts` and exported in `package.json` as `./github-watch` and `./feishu-watch`. The bundle's `cordis.patch.yml` inserts the three plugins, with Feishu disabled.
+`src/sources/github.ts`, `src/sources/feishu.ts`, `src/sources/dingtalk.ts`, `src/sources/telegram.ts`, `src/sources/wecom.ts` and `src/sources/qq.ts` are also the entries of the six Source plugins, built by `tsdown.config.ts` and exported in `package.json` as `./github-watch`, `./feishu-watch`, `./dingtalk-watch`, `./telegram-watch`, `./wecom-watch` and `./qq-watch`. The bundle's `cordis.patch.yml` inserts the eight plugins, with the five optional chat Sources disabled.
 
 ## Tests
 
@@ -490,6 +509,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/chat-links.spec.ts` | Durable chat links: record before work, hydration after restart, rebuild from a chat Trigger, and only unsent briefs retried |
 | `tests/chat-review.spec.ts` | Diff review: committed and uncommitted edits against the branch point, an empty review, and a bounded patch |
 | `tests/feishu-read.spec.ts`, `tests/github-read.spec.ts` | Feishu and GitHub reads |
+| `tests/feishu-api.spec.ts` | The Feishu REST client against a stubbed open platform: one tenant token for many calls, a refused secret, paged chats and members, history and message normalization, repeated `message_ids`, topic replies with a `uuid`, message resources, the credential-only client, the long-connection event and the card button that decides an approval |
 | `tests/github-account.spec.ts` | Account-level GitHub binding: account-only resolution, CLI requirement, local fallback |
 | `tests/admission-context.spec.ts`, `tests/feishu-image.spec.ts` | The Thread window of assessments, and Feishu image reads |
 | `tests/assessment.spec.ts` | What the MasterAssessor keeps per Eval, and when it lets go |
@@ -521,6 +541,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/client.spec.tsx`, `tests/navigation.spec.ts`, `tests/controls.spec.tsx` | The client plugin's registration and polling, Session navigation and route memory, the local controls, and the panel's imports, which have no cycle |
 | `tests/panel-overview.spec.tsx` | The overview page |
 | `tests/panel-source.spec.tsx` | The Source stage and its settings |
+| `tests/autosave.spec.tsx` | A filled-in Source field saving by itself a second after the last edit, and a clean or already-saving card staying quiet |
 | `tests/panel-trigger.spec.tsx` | The Trigger stage |
 | `tests/panel-eval.spec.tsx` | The Eval stage |
 | `tests/panel-execution.spec.tsx` | The Execution stage |
@@ -545,10 +566,19 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/staffing.spec.ts` | Project-manager model staffing: valid roster proposal, one repair round, explicit rule fallback, and rejection of roles outside the registered pool |
 | `tests/project-verification.spec.ts` | Project verification and model independence: policy defaults, explicit-zero normalization, command classification, mutation parsing, diff chunking, blind packet construction with context/rules/known non-issues, two independent review passes, de-duplication, confidence filtering, human triage, token/time budgets, PR comment export, unresolved findings, deterministic check evidence, auto/multi-model transitions with explicit reviewer staffing, same-model rejection and single-person high-risk risk acceptance |
 | `tests/role-live.spec.ts` | Role live scenarios and deterministic scoring: three distinct tasks per role, complete contract and gate refusal at 100, risky takeover rejected, and a claimed side effect failing the scope check |
+| `tests/role-live-replay.spec.ts` | Offline live replay: a pinned baseline replays without a key, a drifted task report is caught, an unusable baseline is refused, and the markdown names every drifted task |
+| `tests/role-routing.spec.ts` | Role tiers: every one of the 21 roles sits in exactly one tier, a role's own model wins over its tier, a tier wins over the executor default, and an unstaffed role falls back to the executor |
+| `tests/knowledge-freshness.spec.ts` | Declared verification dates: a `Last verified:` line decides the age over the file mtime, an impossible date is ignored, an old declaration is stale, and search hits carry the date |
 | `tests/role-budget.spec.ts` | Per-role budget breach: token ceiling, wall-clock ceiling, token precedence, under-limit allowance, and zero as not configured |
+| `tests/token-budget.spec.ts` | User-declared project token ceiling: Chinese/English budget phrases, rejection of a bare token count, range limits, and cumulative usage across all project tickets |
 | `tests/role-profile.spec.ts` | Role profiles and supply chain: complete versioned profiles, profile rendering with permissions and hard gate, backfill without overwriting custom tools, gate denial before a normalized successful skill load, and manifest clean/review/blocked with SHA-256 |
 | `tests/flow-skills.spec.ts` | Process-node skills: six primary packages plus two node specialists with release left human, per-node and per-specialist certification against a temp home, missing/script-bearing packages surfaced, project-item and role resolution to a node or specialist, and an all-required stage gate |
 | `tests/memory-knowledge.spec.ts` | Memory layering and knowledge freshness: scope isolation, TTL pruning, semantic source requirement, secret-shaped text refusal, fresh/stale/expired retrieval, and audit events |
+| `tests/memory-panel.spec.ts` | The memory panel: the route lists live rows across roles, a filter narrows them, a delete writes an audit event, and a prune drops only expired rows |
+| `tests/handoff.spec.ts` | The typed handoff: the schema refuses an empty receiver or empty artifact and evidence lists, the rule reads a report without one, and the rendered line names every field |
+| `tests/read-guard.spec.ts` | The read guard: a path inside the workspace passes, an existing path outside it is refused for shell reads, a bare word that is no path passes, and the system roots admit the shell's own binaries |
+| `tests/worker-observation.spec.ts` | The worker trace observation: gated commands, denied and outside reads, a ready report with no verification on code, one on prose, and a trace with no shell at all |
+| `tests/telegram-help.spec.ts` | The Telegram help commands: `/start`, `/help`, `/帮助` and `/菜单`, with or without the bot suffix, answer the first message a person sends |
 | `tests/role-approval.spec.ts` | Role approval thresholds: one approver for all three tiers, tier-specific expiry, policy category mapping, unknown-role fallback, and distinct signers when a checkpoint asks for two |
 | `tests/role-policy.spec.ts` | Role path, command and domain policy: allow/deny paths, empty-list denial, chained commands, substitution and redirection refusal, destructive git/docker/kubectl/npm refusal, domain whitelist, and legacy compatibility |
 | `tests/review-context.spec.ts` | Review context collector: changed-file/import/mentioner priority, size and file caps, skipped dependency/generated/lock paths, and path-escape refusal |
@@ -567,6 +597,9 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/locales.spec.ts`, `tests/styles.spec.ts` | The copy in both languages, the stylesheet |
 | `tests/class-docs.spec.ts` | Every class in `src` has a JSDoc block before it |
 | `tests/docs.spec.ts` | Numbered documents link only to earlier ones, every local link resolves, no document has merge conflict markers, and this document's tables list every module and every test |
+| `tests/approval-card.spec.ts` | An approval queued into the ticket's chat as a card, the card JSON each channel sends (QQ keyboard, Telegram inline keyboard, Feishu interactive card, DingTalk and WeCom markdown), the commands and button payloads, and a decision taken from the chat, refused without a reason, or refused for someone the Source has not admitted |
+| `tests/reload.spec.ts` | A Source waiting for credentials the panel has not saved yet, and the connection closing once the saved values change or the Source is switched off |
+| `tests/source-probe.spec.ts` | The card's connection test: QQ asking its token endpoint for the saved AppID and Secret, Telegram naming the bot it authenticated as, DingTalk taking an app token, a refusal reported in the platform's words, and a credential not filled in yet being reported without a call |
 
 `tests/fixtures/` holds what several tests share: `host.ts`, a simulated DeepSeek Harness host; `panel-server.ts` and `panel.tsx`, the fake management API and the panel around a page; `deployment.ts`, a resolved deployment; `git.ts`, the environment of every git the tests start, which names no repository; and `async.ts`.
 

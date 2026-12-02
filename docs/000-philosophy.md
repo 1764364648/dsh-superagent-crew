@@ -1,33 +1,35 @@
-# 000 Philosophy
+# 000 设计哲学
 
-dsh-superagent is a framework, and also a way of working with an agent. Its core principle:
+*最后核对：2026-12-02*
 
-**Take as little human attention as possible, and give as much value as possible.**
+dsh-superagent 是一套框架，也是一种和 agent 共事的方式。核心原则只有一条：
 
-Every part of the project is judged by the attention it costs. A message, a notification, a question, a setting, a panel element and a paragraph of documentation each cost someone's attention, and each has to give more value than that, or it is removed.
+**尽量少占用人的注意力，尽量多交付价值。**
 
-## What follows for the agent
+项目的每个部分都按它消耗的注意力来评判。一条消息、一次通知、一个问题、一个设置、一个面板元素、一段文档，都在消耗某个人的注意力，所以它必须给出比这更多的价值，否则就删掉。
 
-- **It acts only when asked, or when a written rule allows it.** A request counts only when it addresses the agent directly and comes from a person the team allowed: one on an allowed list, or anyone in a conversation the team opened to requests. Work nobody asked for needs a rule the team wrote, and starts in a mode that only records what the agent would have done.
-- **It speaks only when a person must act or can use a result.** It confirms a request once and names what it will do. It stays quiet while it works. It writes again when a result is ready, when it needs a decision, or when it cannot finish. Messages are short and go to the conversation where the request was made.
-- **It asks one concrete question at a time,** in a structured form, so the question reaches the person instead of staying inside a long report.
-- **It stops by impact, not by effort.** A local change goes as far as a reviewable result. A change that needs a design decision stops with a clear question.
-- **It reports honestly.** A draft is marked unfinished, a failure is reported as a failure, and a limit is never bypassed to avoid asking.
+## 对 agent 意味着什么
 
-## What follows for the design
+- **只在被要求时行动，或按写下来的规则行动。** 只有直接对 agent 提出、且来自团队允许的人（白名单上的人，或团队开放接单的会话里的任何人）的请求才算数。没人要求的工作需要有团队写下的规则，并且先进入只记录、不执行的模式。
+- **只在有人必须动手、或能用到结果时说话。** 接到请求确认一次，说明要做什么；干活期间保持安静；出结果、需要决策、做不完时再说话。消息要短，发回提出请求的那个会话。
+- **一次只问一个具体问题**，用结构化表单，让问题能到达人手里，而不是埋在长报告里。
+- **按影响面停，不按工作量停。** 局部改动做到可评审就停；需要设计决策的改动，带着明确问题停下来。
+- **如实汇报。** 草稿标未完成，失败就说失败，绝不为省一次提问而绕过限制。
 
-- **Few concepts.** The design has only its domain concepts, such as a Source, and their concrete implementations, such as GitHub and Feishu. A business need becomes an attribute of one of them, or a prompt the agent follows. The design does not add a concept for it.
-- **Few settings.** A default replaces a setting when one value suits almost every team. Behaviour that a team describes in words is prompt text, not a setting.
-- **A panel that shows only what needs a person.** It lists first what waits for a person. A healthy state takes no space.
-- **Documents read in order.** Each numbered document builds only on the ones before it, so a reader never needs a concept that has not been introduced yet.
+## 对设计意味着什么
 
-## Responsibility
+- **概念要少。** 设计里只有领域概念（比如来源）和它们的具体实现（比如 GitHub、飞书）。一个业务需求要么变成某个概念的属性，要么变成 agent 遵循的一段提示词；不为它新增概念。
+- **设置要少。** 一个值适合几乎所有团队时，用默认值代替设置项。团队用自然语言描述的行为就是提示词文本，不是设置。
+- **面板只显示需要人处理的东西。** 先列等人处理的事；健康状态不占版面。
+- **文档按顺序读。** 每篇编号文档只建立在前面的文档之上，读者不会遇到还没介绍过的概念。
 
-The agent comments, opens pull requests and messages people under accounts your team sees every day. Every message it sends costs your colleagues' attention, and you are responsible for it. The more the agent can do, the more care its operator owes the team:
+## 责任
 
-- **Start narrow.** Begin with a short allowed list and with proactive work only recorded. Widen both once what the agent would have done looks right.
-- **Tune for less noise.** When the agent is noisy, make its prompts shorter and stricter, or pause it. Do not add more messages to explain the noise.
-- **Do not use it to produce volume.** Mass pull requests, broadcast messages and busywork cost the team more than they give.
-- **Own what it says.** Read what the agent posts in your name, and correct it in the prompts when it is wrong.
+agent 用你团队每天都看到的账号去评论、开 PR、给人发消息。它每发一条消息都在花同事的注意力，这笔账算在你头上。agent 能做的事越多，操作者欠团队的谨慎就越多：
 
-The goal is the right help at the right time, and nothing at any other time.
+- **从窄开始。** 先用短白名单，主动工作只记录不执行；等它“本来会做什么”看起来靠谱了，再放宽。
+- **为降噪而调。** 它吵的时候，把提示词改短改严，或者直接暂停；不要靠加更多消息来解释噪音。
+- **不要拿它刷量。** 批量 PR、群发消息、凑数活儿，团队付出的比得到的多。
+- **对它说的话负责。** 它用你的名义发出去的内容要读，发现不对就改提示词。
+
+目标是在正确的时间给正确的帮助，其他时间什么都不给。

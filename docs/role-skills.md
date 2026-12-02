@@ -19,8 +19,10 @@
 - 运行时已加两层硬门禁：worker 未通过 `skill` 工具真实加载门禁技能前，`write`、`edit`、`bash`、`pwsh`、`job_kill`、`web_search`、`web_fetch` 会被拒绝；角色门禁是“任一加载即可”，流程门禁是“每个都必须加载”。判断依据是工具结果，不是模型说“我已加载”。
 - 记忆已从“档案声明”变成运行时强制：`orchestrator_memory` 按岗位+工单隔离 working/episodic/semantic，TTL 到期清理，越层读写拒绝，semantic 必须带知识来源，密钥形态文本拒绝，所有读写/清理写审计。
 - 知识已从“静态标签”变成可检索索引：`orchestrator_knowledge` 按文件 mtime 分 fresh/stale/expired，expired 不返回，stale 带警告并扣分，检索结果带 `path#section`、snippet 和 age。
-- 审批已从“统一门”变成岗位级窗口：所有岗位都是 1 人审批，standard 120 分、elevated 60 分、critical 30 分；不再用 2 人 quorum 冒充双人复核，因为治理页没有账号绑定，第二个自报名字不构成独立证明。新建审批记录截止时间，超时默认拒绝。
-- 现有 21 个数字员工在服务重启后全部迁移到 `roleProfile v2.0.0`，门禁技能、流程技能、角色工具范围、三张白名单、记忆分层、知识源和岗位预算均已写入，并同步刷新了由系统生成的岗位简报与 standing instruction；手写过的提示词不会被覆盖。
+- 审批已从“统一门”变成岗位级规则：所有岗位都是 1 人审批，三档（standard / elevated / critical）默认都没有到期窗口，审批在批准后一直有效，直到被使用或撤销；显式配置正数分钟时才生成截止时间并按超时默认拒绝处理。不再用 2 人 quorum 冒充双人复核，因为治理页没有账号绑定，第二个自报名字不构成独立证明。
+- 现有 21 个数字员工在服务重启后迁移到 `roleProfile v2.0.2`（项目经理/交付经理保持 `v2.0.1` 不动），门禁技能、流程技能、角色工具范围、三张白名单、记忆分层、知识源和岗位预算均已写入，并同步刷新了由系统生成的岗位简报与 standing instruction；手写过的提示词不会被覆盖。
+- 岗位提示词按微软 Copilot Studio、Salesforce Agentforce、Google ADK、阿里云百炼、腾讯云智能体开发平台和扣子的公开规范补齐共性设定：结论先行的沟通风格、先读后做的执行顺序、歧义时只问关键问题、工具失败不猜且不静默降级、敏感信息脱敏、指令冲突的优先级。项目经理/交付经理不套用这组新增共性段，避免改变其既有排期与协调口径。
+- 依据：Microsoft Copilot Studio《Configure agent details and instructions》与《Agent design canvas framework》（角色/目的、语气、拒绝与转交、歧义、升级、工具失败不猜）；Salesforce《Agent Personas》与《Agentforce Guide to Context Engineering》（身份、语气、边界、禁语、子 Agent 分工）；Google ADK《Responsible Agents》（系统指令、身份与授权、输入输出护栏）；阿里云百炼《智能体应用》（角色、输出格式、约束、工具使用）；腾讯云智能体开发平台《应用设置概述》与 Multi-Agent 文档（角色指令、语气、转交描述、任务目标与限制）；扣子《搭建一个 AI 助手智能体》（角色、技能、限制）。
 
 ## 三个自写证据包
 
@@ -166,7 +168,7 @@
 | 故障诊断 `debugger` | `systematic-debugging` | 100 / pass |
 | 审查 `reviewer` | `code-review` | 100 / pass |
 | 质量 `qa` | `test-qa` | 100 / pass |
-| UI 操作 `ui-operator` | `ui-e2e-playwright` | 100 / pass |
+| UI 操作 `ui-operator` | `ui-e2e-playwright` + `desktop-app-verification` | 100 / pass |
 | 运维 `devops` | `devops-rollout-plan` | 100 / pass |
 | 文档 `docs` | `role-technical-writing` | 100 / pass |
 | 发布 `release` | `release-notes` | 100 / pass |
@@ -249,7 +251,7 @@ node --experimental-transform-types 'D:\dsh-superagent\repo\scripts\role-eval.ts
 | 维度 | 本系统当前状态 | 公开方案共同做法 | 判断 |
 | --- | --- | --- | --- |
 | 角色指令 | 2.0.0 每个档案有职责、不承担、工具边界、完成定义、交接、停止/升级、五项输出契约 | 把角色说明当配置代码，明确身份、范围、步骤和反模式 | 已对齐 |
-| 工具权限 | 五个布尔开关 + 岗位级路径/命令/域名三张白名单，在工具入参层拦截；worker Session 统一 `workspace-write`，由官方 OS 沙箱兜底；岗位级三档窗口（1人120分 / 1人60分 / 1人30分）记录截止时间 | 路径、命令前缀、域名、allow/ask/deny 分级，sandbox 隔离 | 已对齐；Windows ACL 读未隔离、宿主需提权 |
+| 工具权限 | 五个布尔开关 + 岗位级路径/命令/域名三张白名单，在工具入参层拦截；worker Session 统一 `workspace-write`，由官方 OS 沙箱兜底；岗位级三档审批（1 人，默认无到期窗口，显式配置分钟才计时） | 路径、命令前缀、域名、allow/ask/deny 分级，sandbox 隔离 | 已对齐；Windows ACL 读未隔离、宿主需提权 |
 | 门禁与审计 | 未真实加载门禁技能前拒绝写文件/改文件/执行命令；`GET governance/audit` 导出链式审计事件和完整性判决 | 多数只靠提示词或人工检查 | 强项；审计导出已产品化，真实 worker 回放仍缺 |
 | 记忆策略 | `MemoryService` 运行时隔离 working/episodic/semantic，TTL 到期清理，越层读写拒绝，semantic 必须带来源，密钥形态拒绝，每层 400 条上限 | 分 working/episodic/semantic，规定读写范围和过期 | 已对齐；治理页无记忆面板 |
 | 知识接地 | `KnowledgeIndex` 按 mtime 分 fresh/stale/expired，expired 排除、stale 警告扣分，检索返回 `path#section`、snippet、age；46 个标签仍绑定真实文件和标题 | 绑定可检索的知识源、引用和新鲜度 | 已对齐；新鲜度以 mtime 判定，无显式复核时间 |

@@ -1,80 +1,56 @@
-# Contributor Covenant Code of Conduct
+# 贡献者公约（行为准则）
 
-## Our pledge
+## 我们的承诺
 
-We as members, contributors and leaders pledge to make participation in this community
-a harassment-free experience for everyone, regardless of age, body size, visible or
-invisible disability, ethnicity, sex characteristics, gender identity and expression,
-level of experience, education, socio-economic status, nationality, personal
-appearance, race, religion, or sexual identity and orientation.
+我们作为成员、贡献者和领导者，承诺让参与本社区对每个人都无骚扰，不论年龄、体型、可见或不可见残疾、族裔、性别特征、性别认同与表达、经验水平、教育、社会经济地位、国籍、外貌、种族、宗教或性取向。
 
-We pledge to act and interact in ways that contribute to an open, welcoming, diverse,
-inclusive and healthy community.
+我们承诺以有助于开放、友好、多元、包容和健康社区的方式行事与互动。
 
-## Our standards
+## 我们的标准
 
-Examples of behavior that contributes to a positive environment:
+有助于正面环境的行为举例：
 
-- Demonstrating empathy and kindness toward other people.
-- Being respectful of differing opinions, viewpoints and experiences.
-- Giving and gracefully accepting constructive feedback.
-- Accepting responsibility and apologizing to those affected by our mistakes, and
-  learning from the experience.
-- Focusing on what is best for the community, not just for us as individuals.
+- 对他人表现出同理心和善意。
+- 尊重不同的意见、观点和经历。
+- 给出并优雅地接受建设性反馈。
+- 为我们的错误承担责任，向受影响的人道歉，并从中学习。
+- 关注对整个社区最好的事，而不只是对个人自己。
 
-Examples of unacceptable behavior:
+不可接受的行为举例：
 
-- Sexualized language or imagery, and sexual attention or advances of any kind.
-- Trolling, insulting or derogatory comments, and personal or political attacks.
-- Public or private harassment.
-- Publishing others' private information, such as a physical or email address, without
-  their explicit permission.
-- Other conduct which could reasonably be considered inappropriate in a professional
-  setting.
+- 性化语言或图像，以及任何形式的性关注或性挑逗。
+- 挑衅、侮辱或贬损性评论，以及针对个人或政治的攻击。
+- 公开或私下骚扰。
+- 未经明确许可发布他人隐私信息，例如住址或邮箱。
+- 其他在职业场合可被合理认定为不当的行为。
 
-## Enforcement responsibilities
+## 执行责任
 
-Maintainers are responsible for clarifying and enforcing these standards and will take
-appropriate and fair corrective action in response to any behavior they deem
-inappropriate, threatening, offensive or harmful.
+维护者负责阐明和执行这些标准，并会对任何他们认为不当、威胁、冒犯或有害的行为采取适当、公正的纠正措施。
 
-Maintainers have the right and responsibility to remove, edit or reject comments,
-commits, code, wiki edits, issues and other contributions that are not aligned with
-this Code of Conduct, and will communicate reasons for moderation decisions when
-appropriate.
+维护者有权也有责任删除、编辑或拒绝不符合本准则的评论、提交、代码、wiki 编辑、issue 和其他贡献，并在适当时说明处理理由。
 
-## Scope
+## 适用范围
 
-This Code of Conduct applies within all community spaces, and also applies when an
-individual is officially representing the community in public spaces. Examples include
-using an official email address, posting via an official social media account, or acting
-as an appointed representative at an online or offline event.
+本准则适用于所有社区场所，也适用于个人在公开场合正式代表社区的时候。例如使用官方邮箱、通过官方社交媒体账号发帖，或在线上、线下活动中担任指定代表。
 
-## Enforcement
+## 执行
 
-Instances of abusive, harassing or otherwise unacceptable behavior may be reported to
-the maintainers through the private reporting channel listed in
-[SECURITY.md](SECURITY.md). All complaints will be reviewed and investigated promptly
-and fairly. Maintainers must respect the privacy and security of the reporter of any
-incident.
+滥用、骚扰或其他不可接受行为，可通过 [SECURITY.md](SECURITY.md) 里列的私密渠道报告给维护者。所有投诉都会被及时、公正地审查和调查。维护者必须尊重报告者的隐私与安全。
 
-## Enforcement guidelines
+## 执行指引
 
-Maintainers follow these Community Impact Guidelines:
+维护者遵循以下社区影响指引：
 
-1. **Correction** — a private written warning, with clarity about the violation and an
-   explanation of why it was inappropriate. A public apology may be requested.
-2. **Warning** — a warning with consequences for continued behavior, including a
-   specified period of no interaction with the people involved.
-3. **Temporary ban** — a temporary ban from any interaction or public communication
-   with the community for a specified period.
-4. **Permanent ban** — a permanent ban from any public interaction within the community.
+1. **纠正**——私下书面警告，讲清违规之处以及为何不当。可能要求公开道歉。
+2. **警告**——警告并说明继续该行为的后果，包括在指定期限内不与相关人员互动。
+3. **临时封禁**——在指定期限内临时禁止与社区的任何互动或公开交流。
+4. **永久封禁**——永久禁止在社区内的任何公开互动。
 
-## Attribution
+## 出处
 
-This Code of Conduct is adapted from the Contributor Covenant, version 2.1, available at
-<https://www.contributor-covenant.org/version/2/1/code_of_conduct.html>.
+本行为准则改编自 Contributor Covenant 2.1 版，原文见
+<https://www.contributor-covenant.org/version/2/1/code_of_conduct.html>。
 
-Community Impact Guidelines were inspired by Mozilla's code of conduct enforcement
-ladder. For answers to common questions, see
-<https://www.contributor-covenant.org/faq>.
+社区影响指引受 Mozilla 的行为准则执行阶梯启发。常见问题见
+<https://www.contributor-covenant.org/faq>。

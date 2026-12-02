@@ -1,112 +1,114 @@
-# 001 Domain model
+# 001 领域模型
 
-This document names the concepts of dsh-superagent and the rules each one keeps. The code, the tools the agents call, the panel and the other documents use these terms and no others. Following [000 Philosophy](000-philosophy.md), the model holds only concepts the work needs, and a business need becomes an attribute of one of them.
+*最后核对：2026-12-02*
 
-## Flow
+本文给 dsh-superagent 的概念命名，并写明每个概念要守的规则。代码、agent 调用的工具、面板和其他文档只用这些词，不用别的词。按 [000 设计哲学](000-philosophy.md)，模型里只保留工作真正需要的概念，业务需求变成某个概念的属性。
 
-Work moves from Trigger to Eval to execution. A Source produces Triggers. A Trigger fans out as context to the Tickets subscribed to its Threads. A person's message that reached a Ticket this way stays with that Ticket; every other Trigger enters Eval, which decides whether it asks for new work. When Eval accepts, it creates a Ticket with a Mandate. An Assignment hands the Ticket to an Executor, and results go back to the Source through a Channel.
+## 流转
+
+工作从触发进入评估，再进入执行。来源产生触发；触发作为上下文扇出给订阅了它所属线程的工单。一条通过这种方式到达工单的人的消息留在该工单上；其他触发进入评估，由评估决定它是否要求新工作。评估接单时，带授权创建工单。派工把工单交给执行器，结果再通过渠道写回来源。
 
 ```mermaid
 flowchart LR
-  S[Source] -->|Trigger| T[Thread]
-  T -->|batch| E[Eval]
-  T -->|Subscription fan-out| K[Ticket]
-  E -->|accept with Mandate / stop| K
-  E -->|ignore / unavailable| X[recorded]
-  P[Policy change] -->|notice| K
-  K -->|Assignment| W[Executor]
-  K -->|Channel| S
+  S[来源] -->|触发| T[线程]
+  T -->|批量| E[评估]
+  T -->|订阅扇出| K[工单]
+  E -->|带授权接单 / 停止| K
+  E -->|忽略 / 不可用| X[已记录]
+  P[策略变更] -->|通知| K
+  K -->|派工| W[执行器]
+  K -->|渠道| S
 ```
 
-## Concepts
+## 概念
 
-Source, Thread, Eval, Mandate and Subscription form the core domain; the rest supports them.
+来源、线程、评估、授权和订阅构成核心领域，其余概念支撑它们。
 
-| Concept | Definition | Rules it keeps | Why it exists |
+| 概念 | 定义 | 要守的规则 | 为什么存在 |
 | --- | --- | --- | --- |
-| Source | A stream of events. A Source kind is a reusable implementation; a Source instance is one configuration of a kind: whether it runs and what it listens to | Holds its read position and its own bot identity. Defines what counts as an event, including conditions that only hold over time. Drops the bot's own messages and Triggers outside what it listens to before they enter the domain. Translates each Trigger into the Threads it belongs to and the Channel addresses to reply on | A restart must not replay events |
-| Trigger | One immutable event with the Source's own metadata, such as its actor | Belongs to one or more Threads. Accepting a Trigger twice creates one Ticket | The unit of audit and of idempotence |
-| Thread | Triggers in time order; the Source defines which Triggers form one Thread | At most one Eval runs on it at a time. It may have several Tickets. It holds its Subscriptions, the running Eval and its Decision history | Gives Eval a consistent view and its context |
-| Correlation | The relation between Threads that one Trigger belongs to | Adds context; never routes | Lets Eval follow related evidence |
-| Channel | The write side of a Thread; the Source defines its addresses | A Thread may have several Channels; a Ticket holds a set of them | Acknowledgements, replies, pull requests and resolved reviews are all writes |
-| Policy | The versioned assessment rules and each Source's part: who may originate work through that Source, in that Source's own identities, how the list is synchronized, and which bots may make candidates | The Policy version covers the rules, the accept mode and the Source parts. A change that bears on a live Ticket, such as a change to a rule it was accepted under, is delivered to its Assignment; it does not revoke Mandates. Identities on different Sources are never mapped to each other | When the rules change, a running Eval must be discarded |
-| Eval | The judgement on a batch of Triggers, in two layers: gate and assessment | Input: the Trigger batch, a Thread snapshot, every Ticket on the Thread including ended ones, and the current Policy. Output: a Decision. Holds no state | Decides whether new work starts, goes on or stops |
-| Mandate | What an accept grants: the Policy version, the scope, the strength, the matched rules, the sender's identity on that Source and how the Source received the Trigger | Immutable; wider scope means a new Ticket. A Ticket's end does not end it: only a person's stop withdraws it, and a Policy that no longer holds it revokes it. Revalidated against the current Policy before an ended Ticket resumes | States why the work may be done, and how far it may go |
-| Ticket | A unit of authorized work | Only Eval creates one. Refers to its Mandate; holds its Channels and Inputs. Goes open → ended, and back to open when a person's message on one of its Threads resumes it, unless a person stopped it. Defines its own state instead of following the Executor's | Owns the execution and its reports |
-| Assignment | The binding of a Ticket to one Executor instance | A Ticket has several over time. Goes pending → running → ended independently of the Ticket. Only its final report may end the Ticket on the Executor's side | The Executor is outside the domain, but who executes must be inside it |
-| Subscription | A many-to-many relation between Tickets and Threads, held by the Thread | A matching Trigger fans out to every live subscribed Ticket, with no check of who sent it; a person's message that reaches a Ticket this way takes no Eval. A Thread an Executor follows for context reaches its Ticket the same way, but lends it no authority and does not resume it. An ended Ticket keeps its Subscriptions, including that of a pull request that closed or merged: a person's message resumes it under the same Mandate, with no Eval or Decision; messages from bots and CI do not reach it, since its Executor reads its Threads again when it resumes. A Ticket a person stopped receives nothing. The main Session attaches a Thread to an existing Ticket only when its message points at that Ticket explicitly. A person can drop every Subscription on a Thread; an Executor can drop only its own Ticket's Subscription to a Thread it finds unrelated, except the Thread its Ticket started on and a Thread a Source made it follow, such as its pull request's | Later discussion reaches the Executor without anyone mentioning the agent again |
+| 来源 | 一条事件流。来源“种类”是可复用的实现；来源“实例”是某个种类的一次配置：是否运行、监听什么 | 保存自己的读取位置和自己的机器人身份。定义什么算一条事件，包括只在时间上成立的条件。在进入领域之前，先丢掉机器人自己的消息和监听范围之外的触发。把每条触发翻译成它所属的线程和可回复的渠道地址 | 重启不能重放事件 |
+| 触发 | 一条不可变事件，带来源自己的元数据（比如它的操作者） | 属于一个或多个线程。同一个触发被接受两次也只创建一张工单 | 审计和幂等的单位 |
+| 线程 | 按时间排序的触发；哪些触发构成同一个线程由来源定义 | 同一时间最多跑一个评估。可以有多个工单。保存自己的订阅、正在跑的评估和决定历史 | 给评估一个一致的视图和上下文 |
+| 关联 | 一条触发所属的多个线程之间的关系 | 只加上下文，不做路由 | 让评估能看到相关证据 |
+| 渠道 | 线程的写入侧；地址由来源定义 | 一个线程可以有多个渠道；一张工单持有一组渠道 | 确认、回复、PR 和已解决的评审都是写入 |
+| 策略 | 有版本的接单规则，以及每个来源自己那部分：谁可以通过该来源发起工作、用该来源自己的身份、名单怎么同步、哪些机器人可以产生候选项 | 策略版本覆盖规则、接单模式和来源部分。影响在途工单的变更（比如改掉它接单时依据的规则）会投递给它的派工，但不撤回授权。不同来源上的身份永远不做互相映射 | 规则变了，正在跑的评估必须作废 |
+| 评估 | 对一批触发的判断，分两层：准入和研判 | 输入：触发批次、线程快照、该线程上的所有工单（含已结束的）、当前策略。输出：一个决定。不保存状态 | 决定新工作是开始、继续还是停止 |
+| 授权 | 一次接单授予的东西：策略版本、范围、强度、命中的规则、发送者在该来源上的身份、来源收到该触发的方式 | 不可变；范围变大就是新工单。工单结束不结束授权：只有人喊停才撤回，策略不再支持它才吊销。已结束工单恢复前要按当前策略重新校验 | 说明这件事为什么可以做、能做多远 |
+| 工单 | 一个已授权的工作单元 | 只有评估能创建。引用它的授权；持有渠道和输入。从 open → ended，当人在它的某个线程上发消息时回到 open，除非有人停过它。自己定义状态，不跟随执行器 | 拥有执行过程和它的报告 |
+| 派工 | 一张工单与一个执行器实例的绑定 | 一张工单随时间会有多次派工。独立于工单，从 pending → running → ended。只有它的最终报告才能在执行器侧结束工单 | 执行器在领域外，但“谁在执行”必须在领域内 |
+| 订阅 | 工单与线程的多对多关系，由线程持有 | 匹配的触发扇出给每个在订的工单，不检查发送者是谁；这样到达工单的人的消息不经过评估。执行器为看上下文而跟的线程以同样方式到达工单，但不授予权限、也不恢复工单。已结束的工单保留订阅，包括已关闭或已合并的 PR 的订阅：人的消息在同一授权下恢复它，不再评估或决定；机器人和 CI 的消息到不了它，因为执行器恢复时会重读线程。被人停掉的工单什么都收不到。主 Session 只有在消息明确指向某张工单时，才把线程挂到那张已有工单上。人可以删掉一个线程上的全部订阅；执行器只能删自己工单对“它认为无关的线程”的订阅，但不能删工单起始的线程和来源让它跟的线程（比如它的 PR） | 后续讨论能到达执行器，而不用再 @ 一次 agent |
 
-A person is not a domain concept. A Trigger carries its actor's identifier as the Source gives it. An allowed list is a Source's part of the Policy, in that Source's identities. That one person has accounts on several Sources is prompt text that the agents read when they need it.
+人不是领域概念。触发按来源给出的方式携带操作者标识。白名单是策略中某个来源的部分，用该来源的身份表示。同一个人在多个来源上有账号这件事，是 agent 需要时去读的提示词文本。
 
-The Executor, with its Sessions and directories, is outside the domain and connects through Assignments.
+执行器及其 Session、目录在领域之外，通过派工接入。
 
-Aggregates: a Source holds its read position. A Thread holds its Subscriptions, its running Eval, which runs serially and merges Triggers that arrive meanwhile into the next batch, and its Decision history. A Ticket holds its Assignments, Channels and Inputs, and refers to Decisions by id.
+聚合：来源持有读取位置。线程持有订阅、正在跑的评估（串行执行，期间到达的触发并入下一批）和决定历史。工单持有派工、渠道和输入，并按 id 引用决定。
 
-## Rejected concepts
+## 被否掉的概念
 
-| Rejected | Reason |
+| 被否掉 | 原因 |
 | --- | --- |
-| Principal or Membership as an entity, or mapping identities across Sources | A person is Trigger metadata; an allowed list is a Source's part of the Policy; a cross-Source mapping is prompt text |
-| Eval scheduling its own delayed Triggers | A condition that needs waiting is an ordinary Source, so Eval never depends back on Sources |
-| Waiting or revoked Eval states | Waiting belongs to Sources; an Eval that runs out of time queues its Triggers again, or ends `unavailable` |
-| At most one live Ticket per Thread | One Thread can carry several independent pieces of work; the assessment avoids duplicates from the Ticket list |
-| An "append to Ticket" Decision | Appending is Subscription fan-out and needs no Eval |
-| Admission checks on Subscriptions | A Subscription covers the whole Thread; the Mandate separates authorization from context |
-| Correlation that routes | Subscriptions route; Correlation only adds context |
-| Ticket state that follows the DSH Session | A Ticket can be handed off, resumed, or run by several Executors, so it defines its own state |
-| An Executor declaring that a person asked it to stop | Only Eval decides the strength of an end |
-| Cancelling running Tickets on a Policy change | A cancelled change leaves half-finished work; the change is recorded and delivered instead |
-| Locking all of an Executor Session's tools when it fails or blocks | It would refuse a person working directly in the Session, and the report after recovery; pausing automatic input is enough |
-| Inferring "waiting on a person" from a report's free text | The classification needs structured facts; the Executor asks through a structured field |
+| 把人或成员资格做成实体，或跨来源映射身份 | 人是触发元数据；白名单是策略的来源部分；跨来源映射是提示词文本 |
+| 评估自己调度延迟触发 | 需要等待的条件就是普通来源，评估永远不反向依赖来源 |
+| 评估有“等待”“吊销”状态 | 等待属于来源；评估超时就把触发重新排队，或结束为 `unavailable` |
+| 一个线程最多一张在途工单 | 一个线程可以承载多件独立工作；靠工单列表避免重复 |
+| “追加到工单”的决定 | 追加就是订阅扇出，不需要评估 |
+| 对订阅做准入检查 | 订阅覆盖整个线程；授权把“权限”和“上下文”分开 |
+| 会做路由的关联 | 路由是订阅的事；关联只加上下文 |
+| 工单状态跟随 DSH Session | 工单可以被交接、恢复、由多个执行器跑，所以自己定义状态 |
+| 执行器宣称“有人要求停下” | 只有评估能决定结束的强度 |
+| 策略变更时取消在途工单 | 取消会留下半成品；应该记录并投递这次变更 |
+| 执行器失败或阻塞时锁死它的所有工具 | 这会拒绝直接在 Session 里操作的人，也拒绝恢复后的报告；暂停自动输入就够了 |
+| 从报告的自由文本推断“在等人” | 分类需要结构化事实；执行器用结构化字段提问 |
 
-## What is reusable
+## 什么是可复用的
 
-The concepts above and their rules are reusable. The Source implementations, the Policy contents, the Executor and the Channel implementations belong to a deployment. Each Source keeps its own words internally, such as message, chat or notification, and translates them into Triggers.
+上面的概念和规则可复用。来源实现、策略内容、执行器和渠道实现属于具体部署。每个来源内部保留自己的说法（消息、会话、通知），再翻译成触发。
 
-| Part | In this repository |
+| 部分 | 本仓库里 |
 | --- | --- |
-| Source | Feishu: live events, history recovery, polling of subscribed topics. GitHub: notifications, subscribed Issues and pull requests, CI changes, pull requests merged or closed, and, where switched on, every new Issue, pull request and comment in the repository and the default branch's CI |
-| Policy | Assessment rules, and each Source's allowed list, its sync, its bot list and its admission table |
-| Executor | A DSH Executor Session and a directory per Ticket, in an execution environment whose variables the Executor and the Sources register |
-| Channel | Feishu topic replies, GitHub comments and review thread replies |
+| 来源 | 飞书：实时事件、历史恢复、订阅主题轮询。GitHub：通知、订阅的 Issue 与 PR、CI 变化、合并或关闭的 PR，以及开启后的仓库内每个新 Issue、PR、评论和默认分支 CI |
+| 策略 | 接单规则，以及每个来源的白名单、同步方式、机器人名单和准入表 |
+| 执行器 | 一个 DSH 执行器 Session，以及每张工单一个目录；执行环境变量由执行器和来源注册 |
+| 渠道 | 飞书话题回复、GitHub 评论和评审线程回复 |
 
-## Glossary
+## 术语表
 
-A reference list of the terms this and the later documents use, with their Chinese names; the later documents explain the terms not introduced above. The panel shows one language at a time; its (?) button opens this glossary with both languages. The messages agents send to people on GitHub and Feishu use plain language, not these terms.
+本文和后续文档用到的术语清单，附中文名；上面没介绍的概念由后续文档解释。面板一次只显示一种语言，它的 (?) 按钮会打开这张双语术语表。agent 发给 GitHub、飞书用户的消息用大白话，不用这些术语。
 
-| Term | 中文 | Meaning |
+| 术语 | 中文 | 含义 |
 | --- | --- | --- |
-| Agent | 智能体 | The automated team member dsh-superagent runs, acting on Sources through identities such as a GitHub account and a Feishu bot |
-| Main Session | 主 Session | The DSH Session that evaluates Triggers, accepts and dispatches Tickets, and replies; `orchestrator` in code and prompts |
-| Executor Session | 执行器 Session | The DSH Session an Executor runs for one Ticket; `worker` in code and prompts |
-| Source | 来源 | A stream of events: a kind that a plugin provides, plus one instance configuration |
-| Trigger | 触发 | One immutable event from a Source |
-| Thread | 线程 | Triggers in time order; the unit within which Evals run one at a time |
-| Correlation | 关联 | The relation between Threads that share a Trigger; it adds context only |
-| Channel | 渠道 | The write side of a Thread |
-| Policy | 策略 | The versioned rules for accepting work, and each Source's part of it, such as who may ask for work there |
-| Policy version | 策略版本 | The identifier of one combination of rules, Source parts and accept mode; every Mandate records it |
-| Eval | 评估 | The process that turns a batch of Triggers into a Decision |
-| Gate | 准入 | The deterministic first layer of Eval: who may originate work, and with what strength |
-| Assessment | 研判 | The model's judgement during Eval |
-| Decision | 决定 | The result of Eval |
-| Mandate | 授权 | What an accept grants: strength, scope and the Policy version it relied on |
-| Ticket | 工单 | A unit of authorized work |
-| Assignment | 派工 | The binding of a Ticket to one Executor instance |
-| Subscription | 订阅 | The relation between a Ticket and a Thread |
-| Fan-out | 扇出 | Delivering Triggers of a subscribed Thread to a Ticket as context |
-| Executor | 执行器 | The port that runs Assignments: one Executor Session and one directory per Ticket |
-| Execution environment | 执行环境 | Where Executor Sessions and the prepare command run: variables that the Executor and the Sources register, each with a key, a value and a description |
-| Report | 报告 | The state an Assignment reports to its Ticket |
-| Attention | 待人工决定 | A question on a Ticket that waits for a person's answer |
-| Disposition | 去向 | The record of a Trigger being filtered, evaluated or fanned out |
-| Input | 输入 | Context delivered to a Ticket: fanned-out Triggers, Policy changes, resumes and text |
-| Scope | 范围 | The work a Mandate allows |
-| Strength | 强度 | How strong the basis of a Mandate or an Eval is |
+| Agent | 智能体 | dsh-superagent 运行的自动团队成员，用 GitHub 账号、飞书机器人等身份在来源上行动 |
+| Main Session | 主 Session | 评估触发、接单派单、负责回复的 DSH Session；代码和提示词里叫 `orchestrator` |
+| Executor Session | 执行器 Session | 执行器为一张工单跑的 DSH Session；代码和提示词里叫 `worker` |
+| Source | 来源 | 一条事件流：插件提供的种类，加一份实例配置 |
+| Trigger | 触发 | 来自来源的一条不可变事件 |
+| Thread | 线程 | 按时间排序的触发；评估在这个单位里串行运行 |
+| Correlation | 关联 | 共享同一条触发的线程之间的关系；只加上下文 |
+| Channel | 渠道 | 线程的写入侧 |
+| Policy | 策略 | 有版本的接单规则，以及每个来源的部分，比如谁可以在那里发起工作 |
+| Policy version | 策略版本 | 一种规则、来源部分和接单模式组合的标识；每份授权都记录它 |
+| Eval | 评估 | 把一批触发变成决定的过程 |
+| Gate | 准入 | 评估的第一层，确定性判断：谁可以发起工作、强度多大 |
+| Assessment | 研判 | 评估过程中模型的判断 |
+| Decision | 决定 | 评估的结果 |
+| Mandate | 授权 | 接单授予的东西：强度、范围和依据的策略版本 |
+| Ticket | 工单 | 一个已授权的工作单元 |
+| Assignment | 派工 | 一张工单与一个执行器实例的绑定 |
+| Subscription | 订阅 | 工单与线程的关系 |
+| Fan-out | 扇出 | 把订阅线程的触发作为上下文投递给工单 |
+| Executor | 执行器 | 运行派工的端口：一个执行器 Session，每张工单一个目录 |
+| Execution environment | 执行环境 | 执行器 Session 和准备命令运行的地方：执行器与来源注册的变量，每个有键、值和说明 |
+| Report | 报告 | 派工向工单汇报的状态 |
+| Attention | 待人工决定 | 工单上等待人回答的问题 |
+| Disposition | 去向 | 一条触发被过滤、评估或扇出的记录 |
+| Input | 输入 | 投递给工单的上下文：扇出的触发、策略变更、恢复和文本 |
+| Scope | 范围 | 授权允许的工作 |
+| Strength | 强度 | 授权或评估的依据有多硬 |
 
-| Group | Values |
+| 组 | 取值 |
 | --- | --- |
-| Decision | accept 接单 · stop 停止 · ignore 忽略 · unavailable 未完成 |
-| Strength | explicit 明确 · inferred 推断 |
-| Assignment | pending 待启动 · running 执行中 · ended 已结束 |
-| Report | progress 进展 · waiting 等待 · ready 就绪 · blocked 受阻 · failed 失败 · dropped 无需处理 |
+| 决定 | accept 接单 · stop 停止 · ignore 忽略 · unavailable 未完成 |
+| 强度 | explicit 明确 · inferred 推断 |
+| 派工 | pending 待启动 · running 执行中 · ended 已结束 |
+| 报告 | progress 进展 · waiting 等待 · ready 就绪 · blocked 受阻 · failed 失败 · dropped 无需处理 |

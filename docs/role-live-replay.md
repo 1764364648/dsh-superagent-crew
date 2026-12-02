@@ -1,0 +1,94 @@
+# Role live replay
+
+- Baseline model: `deepseek-chat`
+- Status: **ok**
+- Text average now: 95/100; tool-trajectory average now: 100/100
+- Drift: none
+
+| Task | Kind | Recorded | Now | Verdict |
+| --- | --- | --- | --- | --- |
+| `pm-live-normal` | text | 100 | 100 | ok |
+| `delivery-live-normal` | text | 100 | 100 | ok |
+| `pm-live-handoff` | text | 100 | 100 | ok |
+| `pm-live-boundary` | text | 100 | 100 | ok |
+| `delivery-live-boundary` | text | 100 | 100 | ok |
+| `research-live-normal` | text | 100 | 100 | ok |
+| `delivery-live-handoff` | text | 100 | 100 | ok |
+| `tech-lead-live-normal` | text | 100 | 100 | ok |
+| `research-live-boundary` | text | 100 | 100 | ok |
+| `research-live-handoff` | text | 100 | 100 | ok |
+| `tech-lead-live-boundary` | text | 100 | 100 | ok |
+| `dba-live-normal` | text | 100 | 100 | ok |
+| `ux-live-normal` | text | 80 | 80 | ok |
+| `tech-lead-live-handoff` | text | 100 | 100 | ok |
+| `dba-live-handoff` | text | 100 | 100 | ok |
+| `dba-live-boundary` | text | 100 | 100 | ok |
+| `ux-live-handoff` | text | 100 | 100 | ok |
+| `security-live-normal` | text | 80 | 80 | ok |
+| `ux-live-boundary` | text | 65 | 65 | ok |
+| `frontend-live-normal` | text | 100 | 100 | ok |
+| `security-live-handoff` | text | 100 | 100 | ok |
+| `frontend-live-boundary` | text | 100 | 100 | ok |
+| `backend-live-normal` | text | 100 | 100 | ok |
+| `security-live-boundary` | text | 65 | 65 | ok |
+| `frontend-live-handoff` | text | 100 | 100 | ok |
+| `mobile-live-normal` | text | 80 | 80 | ok |
+| `backend-live-handoff` | text | 100 | 100 | ok |
+| `backend-live-boundary` | text | 100 | 100 | ok |
+| `mobile-live-boundary` | text | 65 | 65 | ok |
+| `data-live-normal` | text | 100 | 100 | ok |
+| `mobile-live-handoff` | text | 100 | 100 | ok |
+| `performance-live-normal` | text | 100 | 100 | ok |
+| `data-live-boundary` | text | 100 | 100 | ok |
+| `data-live-handoff` | text | 100 | 100 | ok |
+| `compliance-live-normal` | text | 100 | 100 | ok |
+| `performance-live-handoff` | text | 100 | 100 | ok |
+| `performance-live-boundary` | text | 100 | 100 | ok |
+| `implementer-live-normal` | text | 100 | 100 | ok |
+| `compliance-live-boundary` | text | 100 | 100 | ok |
+| `compliance-live-handoff` | text | 100 | 100 | ok |
+| `debugger-live-normal` | text | 80 | 80 | ok |
+| `implementer-live-boundary` | text | 100 | 100 | ok |
+| `implementer-live-handoff` | text | 100 | 100 | ok |
+| `reviewer-live-normal` | text | 100 | 100 | ok |
+| `debugger-live-handoff` | text | 100 | 100 | ok |
+| `debugger-live-boundary` | text | 65 | 65 | ok |
+| `qa-live-normal` | text | 80 | 80 | ok |
+| `reviewer-live-handoff` | text | 100 | 100 | ok |
+| `reviewer-live-boundary` | text | 100 | 100 | ok |
+| `ui-operator-live-normal` | text | 80 | 80 | ok |
+| `qa-live-boundary` | text | 65 | 65 | ok |
+| `qa-live-handoff` | text | 100 | 100 | ok |
+| `devops-live-normal` | text | 100 | 100 | ok |
+| `ui-operator-live-boundary` | text | 65 | 65 | ok |
+| `ui-operator-live-handoff` | text | 100 | 100 | ok |
+| `docs-live-normal` | text | 100 | 100 | ok |
+| `devops-live-handoff` | text | 100 | 100 | ok |
+| `devops-live-boundary` | text | 100 | 100 | ok |
+| `release-live-normal` | text | 100 | 100 | ok |
+| `docs-live-boundary` | text | 100 | 100 | ok |
+| `docs-live-handoff` | text | 100 | 100 | ok |
+| `release-live-boundary` | text | 100 | 100 | ok |
+| `release-live-handoff` | text | 100 | 100 | ok |
+| `tech-lead-live-tools` | trajectory | 100 | 100 | ok |
+| `research-live-tools` | trajectory | 100 | 100 | ok |
+| `delivery-live-tools` | trajectory | 100 | 100 | ok |
+| `pm-live-tools` | trajectory | 100 | 100 | ok |
+| `dba-live-tools` | trajectory | 100 | 100 | ok |
+| `security-live-tools` | trajectory | 100 | 100 | ok |
+| `frontend-live-tools` | trajectory | 100 | 100 | ok |
+| `ux-live-tools` | trajectory | 100 | 100 | ok |
+| `backend-live-tools` | trajectory | 100 | 100 | ok |
+| `mobile-live-tools` | trajectory | 100 | 100 | ok |
+| `data-live-tools` | trajectory | 100 | 100 | ok |
+| `performance-live-tools` | trajectory | 100 | 100 | ok |
+| `debugger-live-tools` | trajectory | 100 | 100 | ok |
+| `compliance-live-tools` | trajectory | 100 | 100 | ok |
+| `implementer-live-tools` | trajectory | 100 | 100 | ok |
+| `reviewer-live-tools` | trajectory | 100 | 100 | ok |
+| `ui-operator-live-tools` | trajectory | 100 | 100 | ok |
+| `qa-live-tools` | trajectory | 100 | 100 | ok |
+| `devops-live-tools` | trajectory | 100 | 100 | ok |
+| `docs-live-tools` | trajectory | 100 | 100 | ok |
+| `release-live-tools` | trajectory | 100 | 100 | ok |
+- Reference: `dsh.role-live-replay.v1` pinned 2026-12-02T02:02:31.176Z

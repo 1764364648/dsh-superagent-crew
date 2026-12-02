@@ -1,68 +1,71 @@
-# 005 Panel
+# 005 面板
 
-Open **Superagent** in the DeepSeek Harness Web sidebar to supervise the agent. The panel prioritizes work that needs a person, then system health and history. This document builds on [000 Philosophy](000-philosophy.md) through [004 Prompts](004-prompts.md).
+*最后核对：2026-12-02*
 
-## Three questions
+在 DeepSeek Harness Web 侧边栏打开 **Superagent** 就能盯住 agent。面板先放需要人处理的事，再放系统健康和历史。本文建立在 [000 设计哲学](000-philosophy.md) 到 [004 提示词](004-prompts.md) 之上。
 
-Opening the panel answers three questions, in this order:
+## 三个问题
 
-1. Does anything need me now?
-2. Is the system healthy and doing the right things?
-3. What is the history of one piece of work, from Trigger through Eval to Ticket?
+打开面板要按顺序回答三个问题：
 
-## Tabs
+1. 现在有事需要我吗？
+2. 系统健康吗，在做该做的事吗？
+3. 一件事从触发、评估到工单，历史是什么？
 
-The tabs follow the workflow: **Overview**, **Source**, **Trigger**, **Eval**, **Execution**, and **Settings**. Until repository and account setup succeeds, Overview shows what is missing and links to the relevant setting.
+## 标签页
 
-| Tab | Shows |
+标签按工作流排列：**概览**、**来源**、**触发**、**评估**、**执行**、**治理**、**设置**。仓库和账号设置成功之前，概览显示缺什么，并链到对应设置。
+
+| 标签 | 显示 |
 | --- | --- |
-| Overview | Tickets needing action, system problems, activity counts for the last 24 hours, and Executor load. Each block links to its detailed page |
-| Source | Source state, setup problems and non-zero counts. Filtered Triggers and dropped messages cover the same 24-hour window as Overview |
-| Trigger | Threads filtered by Subscribed, Evaluating, New Triggers in 24 h, or All Threads. Each Thread shows its Triggers newest first, Decisions and Subscriptions |
-| Eval | Decisions with their reason and matched rules |
-| Execution | Executor state, Pause processing, and Tickets filtered by Open, Pending, Working, Waiting for a Trigger or Ended. Ticket details show actions, authorization, waiting Inputs, Subscriptions and Assignments |
-| Settings | Sources, Eval, Execution, Prompts and Deployment. Each group includes its save history |
+| 概览 | 需要人处理的工单、系统问题、近 24 小时活动计数、执行器负载。每块都链到详情页 |
+| 来源 | 来源状态、设置问题和非零计数。本部署六张卡：Web 主对话、钉钉、电报、QQ、GitHub、本地收件箱。飞书、企业微信只有适配器代码，没有插进 `cordis.patch.yml`，部署加上之前不会出现卡片。被过滤的触发和被丢弃的消息与概览同为近 24 小时窗口 |
+| 触发 | 按已订阅、评估中、24 小时内新触发、全部线程筛选线程。每个线程按新到旧显示触发、决定和订阅 |
+| 评估 | 决定及其理由、命中的规则 |
+| 执行 | 执行器状态、暂停处理，以及按在途、待启动、工作中、等待触发、已结束筛选的工单。三个子视图：任务看板、数字员工（Waker）注册表、分组注册表。工单详情显示动作、授权、等待中的输入、订阅和派工 |
+| 治理 | 项目立项、模型编制的阵容、项目 DAG（就绪/进行/受阻/完成）、门禁、证据和发布签名 |
+| 设置 | 来源、评估、执行、主对话（主聊天路由）、提示词、部署。每组都带保存历史 |
 
-### Software-company projects
+### 软件公司式项目
 
-The governance page opens in a first-run layout: the requirement box comes first, with optional project name and repository beside it and one primary **立项并编制** action. An omitted repository falls back to the configured `execution.repository`, and the saved project keeps that path for later PR/merge checks. GitHub binding is account-level: leaving the GitHub Source's default repository empty binds only the signed-in account (the panel shows **整个账号（仓库按项目选择）**), and a project may name any `owner/name` that account can access. The executor clones that repository into `<stateDir>/repositories/<owner>/<name>`, refreshes it to the default branch before the first item starts, and cuts the item's worktree from that checkout; the project form can list the account's repositories instead of requiring the full name to be memorised. The Source listens across the whole account: notifications from every repository are read by their own `owner/name`, so their Threads and replies stay repository-scoped; with a default repository set, its Threads keep the legacy `github:<number>` keys and it remains the fallback for tickets that name none. Repository-wide streams (new Issues/PRs and comments, when switched on) cover every non-archived repository on the account when no default repository is set — the account list comes from the signed-in CLI and is cached for ten minutes — and the default repository plus every repository an open ticket names or follows when one is set. Default-branch CI stays with the default and open-ticket repositories, which keeps API use bounded while the serial scheduler runs. All policy controls live in a collapsed **高级设置（可选）** section that reports either `当前全部使用推荐默认` or `已自定义 N 项`; GitHub Issue / Jira / Linear intake and multi-repository setup sit in a second collapsed section. The line next to the primary action states that creating only plans the project, that high-risk work adds a security role and security gate, and that release needs one named signer; those consequences stay visible and cannot be disabled from the advanced section. The project manager picks the roles needed for this requirement rather than presenting a fixed company: the roster covers 21 seats synthesized from Qoder Experts, Tencent CodeBuddy Agent Teams, ByteDance TRAE SOLO, GitHub Copilot subagents and Devin/Cognition bots (product manager, delivery manager, researcher, tech lead, database, UX, frontend, backend, mobile, data analyst, performance, compliance/privacy, security, implementer, debugger, reviewer, QA, UI operator, DevOps, documentation and release). The project type sets the core delivery seats; frontend, backend, mobile, data, performance, documentation and compliance are added only when the requirement names that kind of work, and every added seat receives a real DAG task rather than a courtesy title. Only the roles this project needs are instantiated, a role is reused when an employee already matches it, and there is no pre-seeded default team. A collapsed **指定上场专家（可选）** section lists enabled employees; checking one pins it to the seat it fits best, so the PM only fills the remaining seats. The same section can create a new employee with a name and role, then selects it for this project immediately. The project detail is read-only for staffing and marks pinned seats with **你指定**. Creating a project does not start it: a **项目经理已编好队，尚未开工** card at the top of the detail shows the role, task and gate counts and starts work through the existing start action. If neither the project nor the execution settings name a repository, the card explains that work cannot start yet instead of offering a dead-end start button. At panel widths under 760px, the project list becomes a horizontal strip and the detail takes the full width, so titles, blockers and KPI cards stay readable instead of being squeezed into two columns.
+治理页首次打开是引导布局：需求框在最前，旁边是可填的项目名和仓库，一个主按钮 **立项并编制**。不填仓库时回落到已配置的 `execution.repository`，保存的项目会记住该路径用于后续 PR/合并检查。GitHub 绑定是账号级的：把 GitHub 来源的默认仓库留空就只绑定登录账号（面板显示 **整个账号（仓库按项目选择）**），项目可以写该账号能访问的任何 `owner/name`。执行器把仓库克隆到 `<stateDir>/repositories/<owner>/<name>`，第一条工作项开始前刷新到默认分支，再从该检出切出工作项的 worktree；项目表单可以列出账号下的仓库，不必背全名。来源监听整个账号：各仓库的通知按自己的 `owner/name` 读取，线程和回复仍限定在仓库内；设了默认仓库时，它的线程沿用 `github:<编号>` 键，并继续作为未指定仓库工单的回落。仓库级事件流（开启后的新 Issue/PR 和评论）在没有默认仓库时覆盖账号下所有未归档仓库（账号列表来自登录的 CLI，缓存十分钟），设了默认仓库时覆盖默认仓库加所有在途工单点名或跟踪的仓库。默认分支 CI 只跟默认仓库和在途工单仓库，让 API 用量在串行调度下可控。所有策略控件收在折叠的 **高级设置（可选）** 里，显示 `当前全部使用推荐默认` 或 `已自定义 N 项`；GitHub Issue / Jira / Linear 入口与多仓库设置放在第二个折叠区。主按钮旁那行字说明：创建只是立项、高风险工作会加安全岗位和安全门禁、发布需要一个实名签字人；这些后果一直可见，不能从高级设置里关掉。项目经理按这次需求点名需要的岗位，而不是端出一个固定公司：阵容是参照 Qoder 专家、腾讯 CodeBuddy Agent Teams、字节 TRAE SOLO、GitHub Copilot 子 agent 和 Devin/Cognition 机器人合成的 21 个席位（产品经理、交付经理、研究员、技术负责人、数据库、UX、前端、后端、移动端、数据分析、性能、合规/隐私、安全、实现、调试、评审、QA、UI 操作者、DevOps、文档、发布）。项目类型决定核心交付席位；前端、后端、移动、数据、性能、文档、合规只有需求点名那类工作时才加，而且每个加进来的席位都拿到真实 DAG 任务，不是挂名。只实例化本项目需要的岗位，已有员工匹配该岗位就复用，没有预置默认团队。折叠的 **指定上场专家（可选）** 列出已启用员工；勾选一个就钉在最适合的席位，PM 只填剩下的。同一区可以新建一个带名字和岗位的员工，并立刻选进本项目。项目详情里的编制是只读的，被钉的席位标 **你指定**。创建项目不会自动开工：详情顶部的 **项目经理已编好队，尚未开工** 卡片显示岗位、任务、门禁数量，用现有的启动动作开工。项目和执行设置都没写仓库时，卡片解释为什么还不能开工，而不是给一个点了也没用的开始按钮。面板宽度小于 760px 时，项目列表变成横条、详情占满宽度，标题、阻塞和 KPI 卡片仍然可读，不会被挤成两列。
 
-The governance page also carries project mode. Create a project from a requirement, a GitHub Issue URL, or a normalized Jira/Linear payload, choose its type, risk class, repository and release approver count, then optionally pin specific employees or add one inline; everything else is staffed by the project manager. Projects run as a strict relay: the project manager enters first, names the roster, and hands the baton to exactly one employee; that employee must finish and report before the next one starts, and no two project work items are active at once. When both backend and frontend seats exist, the backend implementation runs first and the frontend item depends on its delivered worktree and API contract, so the UI cannot invent an interface the server never built. The page shows the DAG with ready, active, blocked and done items, a per-project cost and duration line, and an event timeline. Each DAG row carries its process node and required skill, resolved from that task rather than the assignee's default; release rows show **人签字** instead of a skill. The ticket flow strip labels each stage with the process packages that govern the whole flow — `flow-intake` at intake, `flow-staffing` at dispatch, `flow-execute` plus `flow-debug` at work, `flow-review` plus `flow-security` at review, `flow-quality` at quality and `flow-closeout` at done — and each ticket header also shows the node and skill resolved for that ticket from its own project work item, so a reviewer ticket doing implementation work shows `work · flow-execute`, a bug-fix ticket shows `work · flow-debug`, and a security ticket shows `review · flow-security`, not its seat's default. Release stays a named human signature over a real release command, not a skill.
+治理页也承载项目模式。从需求、GitHub Issue URL 或规范化的 Jira/Linear 负载创建项目，选类型、风险级别、仓库和发布批准人数，再按需钉员工或内联加一个；其余由项目经理编制。项目按严格接力跑：项目经理先入场、点阵容，然后把接力棒交给唯一一名员工；这名员工必须做完并报告，下一个才能开始，任何时刻只有一个项目工作项在进行。后端和前端席位都存在时，后端实现先跑，前端项依赖它交付的 worktree 和 API 契约，UI 不能凭空造一个服务端没建过的接口。页面显示 DAG（就绪、进行、受阻、完成）、每个项目的成本与时长、事件时间线。每行 DAG 带它的流程节点和必需技能，按该任务解析而不是按人默认；发布行显示 **人签字** 而不是技能。工单流程条给每个阶段标上管全流程的流程包——入口 `flow-intake`、派单 `flow-staffing`、干活 `flow-execute` 加 `flow-debug`、评审 `flow-review` 加 `flow-security`、质量 `flow-quality`、完成 `flow-closeout`——工单头还显示按它自己的项目工作项解析出的节点和技能，所以做实现工作的评审工单显示 `work · flow-execute`，修缺陷工单显示 `work · flow-debug`，安全工单显示 `review · flow-security`，而不是席位的默认值。发布始终是实名的人在真实发布命令上签字，不是一个技能。
 
-Multi-repository work is expressed as a program: each line names one repository and its own requirement. A sequential program starts the next repository only after the previous project completed and released; a parallel program starts every repository together. Each repository keeps its own DAG, PR, checks and release gate rather than sharing one branch.
+多仓库工作写成“程序”：每行一个仓库和它自己的需求。串行程序等上一个项目完成并发布后才启动下一个仓库；并行程序同时启动所有仓库。每个仓库保留自己的 DAG、PR、检查和发布门禁，不共享一个分支。
 
-Each gate needs a named verdict. A free-text note is optional when approving and required when rejecting; the test, review and check evidence stays linked to the gate. High-risk non-security work automatically staffs a dedicated security role and adds an independent security gate before implementation; the same rule applies to every high-risk type, not only projects classified as `security`. A high-risk release uses one named human approver; the model cannot sign, and the gate stays awaiting review until that person records a verdict. One reasoned risk acceptance can also be recorded as an audit note, but it never replaces the signature. Every release waits for green PR checks and a recorded release run. The page runs lint/test/SAST/mutation commands into QA evidence (SAST commands receive `DSH_SAST_BASELINE`), runs the configured release commands and monitor, and records a rollback with its reason. The project form also enables strong verification: `auto`, `single-model` or `multi-model`, blind review passes, a minimum number of distinct reviewer models, a 400-line whole-packet diff cap (200 per chunk), an 80% mutation floor, six context files / 48,000 characters, 250,000 tokens and 30 minutes per pass, typed check kinds and an optional reasoned risk acceptance. The detail page shows the policy and effective mode, team model fingerprints with whether each was explicitly configured or inherited, family/variant metadata, packet size, checks, review findings and per-gate blockers. It warns when the reviewer shares a family with the implementer (same-family size variants are weak independence) and when a two-pass high-risk project keeps `minReviewerModels` at 1; both are advisories, not silent policy changes. Review metrics show pass failures, blocking/unique/resolved findings, ignored and low-confidence counts, reviewer tokens/minutes, over-budget and unverified-budget passes, distinct reviewer models, same-family vs cross-family passes, disagreement and rescue rates; these are descriptive only and never satisfy a gate. `auto` becomes multi-model only when the reviewer role has an explicit second model; it never promotes an inherited Pro default by itself, and a project reviewer ticket will not use the global fallback model. The project form sets repository-context caps, team rules, known non-issues (path glob plus optional issue text and reason), a confidence floor and per-pass token/time ceilings for new projects; the detail page can apply changed context caps, rules, known non-issues and cost ceilings to an existing project without losing its recorded reviews. The detail page shows context files in the pending packet, ignored/low-confidence counts, tokens/minutes, findings with **已修复 / 接受为非问题 / 重新打开** triage buttons, and an explicit **发到 PR** action when a pull request is attached. Triage and PR posting are human actions, never automatic. The evidence model is documented separately for developers. If automatic push or PR creation fails, the project shows the integration error and offers **Retry integration**; a linked Issue offers **Re-check Issue** and shows a requirement-drift warning when its title or body changed. After a host restart, ended tickets are settled and items whose ticket disappeared are blocked rather than left occupying the relay slot. A blocked item can be reopened, and cancelling a project stops its in-flight tickets.
+每个门禁都需要具名结论。通过时备注可选，拒绝时必填；测试、评审和检查证据链在门禁上。高风险的非安全工作会自动配一个专职安全岗位，并在实现前加一道独立安全门禁；所有高风险类型都这样，不只标成 `security` 的项目。高风险发布要一个实名的人类批准人；模型不能签字，门禁一直等这个人记录结论。可以另记一条带理由的风险接受作为审计备注，但它永远替代不了签字。每次发布都等 PR 检查变绿并记录一次发布运行。页面把 lint/测试/SAST/变异测试命令跑成 QA 证据（SAST 命令会收到 `DSH_SAST_BASELINE`），运行配置的发布命令和监控，并记录带原因的回滚。项目表单还开启强验证：`auto`、`single-model` 或 `multi-model`、盲审轮次、最少不同评审模型数、整包 diff 400 行上限（每块 200 行）、变异测试 80% 下限、六个上下文文件 / 48,000 字符、每轮 250,000 tokens 和 30 分钟、带类型的检查种类、可选带理由的风险接受。详情页显示策略与生效模式、团队模型指纹（各是显式配置还是继承）、家族/变体元数据、包大小、检查、评审发现和每道门禁的阻塞项。评审人与实现人同家族时会警告（同家族不同尺寸变体的独立性弱），两轮高风险项目把 `minReviewerModels` 留成 1 也会警告；两者只是提示，不会偷偷改策略。评审指标显示轮次失败、阻塞/独有/已解决发现、忽略与低置信计数、评审 tokens/分钟、超预算与未验证预算轮次、不同评审模型数、同家族与跨家族轮次、分歧率与救援率；这些只是描述，永远不满足门禁。只有评审岗位显式配了第二个模型，`auto` 才变多模型；它不会自己把继承来的 Pro 默认提成多模型，项目评审工单也不使用全局备用模型。项目表单为新项目设置仓库上下文上限、团队规则、已知非问题（路径 glob 加可选问题文本和理由）、置信下限、每轮 token/时间上限；详情页可以把改过的上下文上限、规则、已知非问题和成本上限应用到已有项目，而不丢已记录的评审。详情页显示待评包里的上下文文件、忽略/低置信计数、tokens/分钟、带 **已修复 / 接受为非问题 / 重新打开** 分诊按钮的发现，以及挂了 PR 时的显式 **发到 PR** 动作。分诊和发 PR 都是人的动作，绝不自动。证据模型另有开发者文档。自动推送或建 PR 失败时，项目显示集成错误并提供 **重试集成**；关联了 Issue 的还提供 **重新检查 Issue**，标题或正文变了会提示需求漂移。宿主重启后，已结束工单被结算，工单消失的工作项标为受阻而不是继续占接力位。受阻项可以重新打开，取消项目会停掉在途工单。
 
-### Reading individual records
+### 单条记录怎么读
 
-A dropped message links to its Ticket, or to its Thread when it has no Ticket. The Source page explains whether its conversation disappeared or the Source stopped listening to it.
+被丢弃的消息链到它的工单，没工单时链到它的线程。来源页解释是会话消失了，还是来源不再监听它。
 
-A human follow-up still owned by an Executor is marked **Delivered to Ticket**, without an Eval. The Thread also shows hand-back reasons and context-only Subscriptions. **Evaluate again** can send that follow-up to Eval, or retry a Trigger with no effective judgement: one filtered by its Source, an unavailable Eval, or a delivered message with neither a non-stop Decision nor an Executor acknowledgement.
+仍归执行器所有的人类跟进标为 **已投递到工单**，不经过评估。线程也显示交回理由和仅作上下文的订阅。**重新评估** 可以把该跟进送去评估，或重试一条没有有效判断的触发：被来源过滤的、评估不可用的、或已投递但既无（非停止的）决定也无执行器确认的消息。
 
-Ticket details show the originating Trigger, Decision and reason, scope and Policy version. Assignments and secondary details are folded below the immediate actions. **Retry** is available for failed Input delivery or a Ticket waiting for a person after a blocked or failed Report. Ended Tickets show outcomes such as **Pull request merged** or **Stopped by a person**.
+工单详情显示起始触发、决定与理由、范围和策略版本。派工和次要细节折在主要动作下面。**重试** 用于输入投递失败，或受阻/失败报告后等人处理的工单。已结束工单显示结果，比如 **PR 已合并** 或 **被人停止**。
 
-## Settings groups
+## 设置分组
 
-- **Sources:** one card per Source with its switch, fields and verified account facts. GitHub also offers receive-all switches for new Issues, pull requests, comments and default-branch CI. Polling and read limits are under Advanced.
-- **Eval:** the Policy version and rules, followed by **On each Source** and the Eval settings. Each Source tab contains its allowed list, membership sync, admission table and bot list. Sync runs at startup and on **Sync now**. The admission table distinguishes receiving scope, sender membership and whether the message addresses the agent. Eval settings select the accept mode, timeout and assessment model.
-- **Execution:** worker model, concurrency, directory root, prepare command and blocked commands. Clicking an available variable inserts it into the prepare command.
-- **Prompts:** **Edit** changes team sections, built-in parts and skills. **Full prompt** shows the assembled text and compares it with saved text or defaults. **History** lists versions. Edited built-in parts are marked changed and can be reset; templates list their required placeholders.
+- **来源：** 每个来源一张卡，带开关、字段和核验过的账号事实。GitHub 另有新 Issue、PR、评论、默认分支 CI 的“接收全部”开关。轮询与读取上限在高级里。
+- **评估：** 策略版本与规则，然后 **各来源** 和评估设置。每个来源页签包含白名单、成员同步、准入表和机器人名单。同步在启动时和点 **立即同步** 时运行。准入表区分接收范围、发送者资格、消息是否指向 agent。评估设置选接单模式、超时和研判模型。
+- **执行：** worker 模型、并发数、目录根、准备命令、禁用命令。点可用变量会把它插进准备命令。
+- **提示词：** **编辑** 改团队段、内置部件和技能。**完整提示词** 显示组装后的文本，并与已保存文本或默认值对比。**历史** 列版本。改过的内置部件标为已修改，可重置；模板列出必需占位符。
 
-  An upgrade that changes an overridden default marks it **Default updated** (默认内容已更新). The panel compares the old and new defaults above the team's text. If the old default was not recorded, it compares the team's text with the new default instead. Choose **Keep my text** or **Use the new default**. Overrides for removed parts are listed below the tab bar and dropped on the next save.
-- **Deployment:** startup problems with **Check again**, the state directory and machine limits. Saved limits apply without restart. The DeepSeek Harness Plugin Manager exposes the same page.
+  升级改变了被覆盖的默认值时，该部件标 **默认内容已更新**。面板在团队文本上方对比新旧默认；没记录旧默认时，就用团队文本和新默认比。选择 **保留我的文本** 或 **使用新默认**。已删除部件的覆盖列在标签栏下方，下次保存时丢弃。
+- **部署：** 启动问题与 **重新检查**、状态目录、机器上限。保存的上限不重启即生效。DeepSeek Harness 插件管理器打开的是同一页。
 
-## Search
+## 搜索
 
-The header search finds Triggers by text, id, Feishu message id or a stored link, such as a GitHub comment URL. A Feishu link missing from the original message becomes searchable only after the host reads it during the current process lifetime.
+顶部搜索按文本、id、飞书消息 id 或已存链接（比如 GitHub 评论 URL）找触发。原消息里没有的飞书链接，只有在宿主在当前进程生命周期内读过之后才可搜。
 
-Search also finds Threads by references such as `#12` or a GitHub URL, and Tickets by title or a matching Thread.
+搜索也按 `#12`、GitHub URL 这类引用找线程，按标题或匹配线程找工单。
 
-## Principles
+## 原则
 
-1. **Focus on what matters.** Every element answers one of the three questions, or it is removed. A number appears only when it changes what the supervisor does.
-2. **Precise definitions.** Categories have checkable definitions, are mutually exclusive and cover every case, as the Ticket stages do. A label says whom a row waits for and what it needs, not an internal status code.
-3. **One place per concept.** Source state belongs in Source; Threads and Triggers in Trigger; Decisions in Eval; Tickets in Execution. Settings are grouped by the concept they configure. Overview summarizes these pages and links to them instead of becoming another detailed view.
-4. **Domain structure.** The panel uses the domain terms. Internal identifiers appear only in folded details, and names replace identifiers where they can be resolved.
-5. **Honest state.** A count equals the length of the list it links to, and no state contradicts another fact.
-6. **Quiet by default.** Healthy states take no extra space. Problems must be actionable; a one-off network error is not enough. Rows needing a person offer their action directly. Keep page explanations to one sentence and put further detail in the (?) tooltip. Destructive actions require confirmation.
-7. **Consistent controls.** Use DeepSeek Harness design tokens and control behavior. The same information should look the same throughout the panel. Each settings block has one save bar, visible only while changes exist, a save runs or a save fails.
+1. **只关注要紧的。** 每个元素都要回答三个问题之一，否则删掉。数字只有在能改变管理者动作时才出现。
+2. **定义精确。** 分类有可检查的定义、互斥、覆盖所有情况，像工单阶段那样。标签说明这一行在等谁、需要什么，而不是内部状态码。
+3. **一个概念一个位置。** 来源状态在来源页；线程和触发在触发页；决定在评估页；工单在执行页。设置按它配置的概念分组。概览只汇总并链接，不变成另一个详情视图。
+4. **领域结构。** 面板用领域术语。内部标识只出现在折叠详情里，能解析出名字的地方用名字。
+5. **状态诚实。** 计数等于它链接列表的长度，任何状态不与其他事实矛盾。
+6. **默认安静。** 健康状态不占额外空间。问题必须可处理，一次性的网络错误不算。需要人的行直接给动作。页面说明控制在一句，更多细节放进 (?) 提示。破坏性动作要确认。
+7. **控件一致。** 使用 DeepSeek Harness 的设计 token 和控件行为。同样的信息在全面板看起来一样。每个设置块一个保存条，只在有改动、正在保存或保存失败时可见。

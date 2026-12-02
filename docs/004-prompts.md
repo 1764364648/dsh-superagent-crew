@@ -1,96 +1,96 @@
-# 004 Prompts
+# 004 提示词
 
-This document explains what the agents read, what a team can edit, and when changes take effect. It builds on [000 Philosophy](000-philosophy.md) through [003 Execution](003-execution.md). Prompt text is written in English.
+本文说明 agent 读什么、团队能改什么、改动何时生效。它建立在 [000 设计哲学](000-philosophy.md) 到 [003 执行](003-execution.md) 之上。提示词正文仍然用英文书写：它直接进入模型调用，和代码、工具描述保持一致。
 
-## What a team writes
+## 团队写什么
 
-A team can edit three team sections, add skills, and override every built-in system-prompt part. Most defaults live under `prompts/` and `skills/`. Tool descriptions, notices and cards remain in code and cannot be edited through prompt settings.
+团队可以编辑三个团队段、添加技能，并覆盖每一段内置系统提示词。默认内容大多在 `prompts/` 和 `skills/` 下。工具描述、通知和卡片仍在代码里，不能通过提示词设置修改。
 
-| Section | Holds |
+| 段 | 内容 |
 | --- | --- |
-| Communication | When to message people, how messages read, the line that begins every GitHub message (`This is by an automated agent, not a human` by default), how to handle reviews, and which ordinary accounts are review bots |
-| Ticket scope | When a Ticket goes on and when it stops with a draft |
-| Delivery requirements | Evidence in pull requests, the auto-merge condition with its line threshold, and the commit author; without one, the Executor commits as the agent account's no-reply address |
-| Team skills | Knowledge the agents load when they need it, such as an `identities` skill that says which Feishu user is which GitHub account |
+| 沟通 | 何时给人发消息、消息怎么写、每条 GitHub 消息开头的那句（默认 `This is by an automated agent, not a human`）、怎么处理评审、哪些普通账号是评审机器人 |
+| 工单范围 | 工单何时继续、何时带着草稿停下 |
+| 交付要求 | PR 里的证据、带行数阈值的自动合并条件、提交作者；不配的话，执行器用 agent 账号的 no-reply 地址提交 |
+| 团队技能 | agent 需要时才加载的知识，比如 `identities` 技能说明哪个飞书用户对应哪个 GitHub 账号 |
 
-The built-in text covers the roles, tool usage, host mechanics, authorization rules, and the GitHub and Feishu skills. It refers to the team sections by their headings instead of repeating them.
+内置文本覆盖角色、工具用法、宿主机制、授权规则，以及 GitHub 和飞书技能。它按标题引用团队段，不重复其内容。
 
-### Built-in parts and templates
+### 内置部件与模板
 
-Overrides use these keys:
+覆盖用这些键：
 
-| Parts | Keys |
+| 部件 | 键 |
 | --- | --- |
-| Shared instructions and roles | `runtime/shared`, `runtime/orchestrator`, `runtime/worker` |
-| Working instructions | `runtime/subscriptions`, `runtime/replies`, `runtime/dispatch`, `runtime/work`, `runtime/admission` |
-| Handoff instructions | `runtime/handoff/orchestrator`, `runtime/handoff/worker` |
-| Source skills | `skill/feishu`, `skill/github` |
-| Generated sections | `runtime/environment`, `runtime/policy`, `runtime/policy/none` |
+| 共享指令与角色 | `runtime/shared`、`runtime/orchestrator`、`runtime/worker` |
+| 工作指令 | `runtime/subscriptions`、`runtime/replies`、`runtime/dispatch`、`runtime/work`、`runtime/admission` |
+| 交接指令 | `runtime/handoff/orchestrator`、`runtime/handoff/worker` |
+| 来源技能 | `skill/feishu`、`skill/github` |
+| 生成段 | `runtime/environment`、`runtime/policy`、`runtime/policy/none` |
 
-The generated sections are editable templates. They must retain these placeholders:
+生成段是可编辑模板，必须保留这些占位符：
 
-- `runtime/environment`: `{variables}`, filled with execution environment lines.
-- `runtime/policy`: `{version}`, `{mode}` and `{rules}`, with one line per enabled rule.
-- `runtime/policy/none`: `{version}` and `{mode}`, used when no rule is enabled.
+- `runtime/environment`：`{variables}`，填入执行环境各行。
+- `runtime/policy`：`{version}`、`{mode}` 和 `{rules}`，每条已启用规则一行。
+- `runtime/policy/none`：`{version}` 和 `{mode}`，没有启用规则时用。
 
-Editing a part changes the instructions the model receives. It does not change the gate, Mandates, tool checks or account wrappers, which remain enforced by code.
+改部件只改变模型收到的指令，不改变准入、授权、工具检查和账号包装——那些仍由代码执行。
 
-On an explicit human request, the main Session can also save overrides with `orchestrator_prompts_save`. If a save omits an override's `base`, it keeps the saved base. A removed part already present in the saved configuration is dropped on save; any other unknown part is refused.
+在明确的人类请求下，主 Session 也可以用 `orchestrator_prompts_save` 保存覆盖。保存时省略某个覆盖的 `base`，就保留已保存的 base。已从配置里删掉的部件在保存时被丢弃；其他未知部件一律拒绝。
 
-An override records which built-in text it was based on. Upgrades preserve the team's text. If the default changes, the panel marks the part **Default updated** and shows the difference beside the team's text. The team can keep its text, use the new default or edit it. Parts without overrides automatically follow new defaults.
+每个覆盖记录它基于哪份内置文本。升级保留团队文本。默认文本变了，面板把该部件标为 **默认已更新**，并在团队文本旁显示差异。团队可以保留自己的、采用新默认或自行编辑。没有覆盖的部件自动跟随新默认。
 
-The main Session can read affected part names in `orchestrator_read prompts`, under `default_changed`.
+主 Session 可以在 `orchestrator_read prompts` 的 `default_changed` 下读到受影响部件的名字。
 
-## Assembly and precedence
+## 组装与优先级
 
-The system prompt is assembled in this order:
+系统提示词按这个顺序组装：
 
-1. Shared instructions and the role.
-2. The three team sections.
-3. Subscriptions and replies.
-4. Dispatch for the main Session, or work instructions for an Executor.
-5. `runtime/admission`, for the main Session only.
-6. Handoff instructions.
-7. `runtime/environment`.
-8. `runtime/policy`, for the main Session only.
+1. 共享指令和角色。
+2. 三个团队段。
+3. 订阅与回复。
+4. 主 Session 的派发指令，或执行器的工作指令。
+5. `runtime/admission`，仅主 Session。
+6. 交接指令。
+7. `runtime/environment`。
+8. `runtime/policy`，仅主 Session。
 
-Admission instructions come from `prompts/admission.md`. They describe proactive assessment and when an irrelevant candidate can be ignored from its card. `orchestrator_eval` returns context rather than repeating these instructions.
+准入指令来自 `prompts/admission.md`，描述主动研判，以及什么时候可以仅凭卡片忽略无关候选。`orchestrator_eval` 返回上下文，不重复这些指令。
 
-The environment section gives the main Session deployment-wide values and each Executor its Ticket-specific values. The Policy section is regenerated from settings on every model request. It contains the Policy version, accept mode, the explicit-request exemption, and enabled rules as `- <name> (<id>): <instruction>`, or a statement that none is enabled. It is last so a Policy change leaves the preceding prompt text unchanged.
+环境段给主 Session 部署级的值，给每个执行器它工单专属的值。策略段在每次模型请求时按设置重新生成，包含策略版本、接单模式、明确请求豁免、已启用规则（写成 `- <名字> (<id>): <指令>`），或一句“没有启用规则”。它放在最后，这样策略变更不影响前面的提示词文本。
 
-Executors also read DeepSeek Harness's coding prompt and the repository's `AGENTS.md`; the main Session does not. An inferred Ticket adds a final note limiting its Executor to the matched rules. Assignments and incoming messages arrive inline as Trigger cards, with resource pointers only for truncated content.
+执行器还会读 DeepSeek Harness 的编码提示词和仓库的 `AGENTS.md`；主 Session 不读。推断工单会追加一条结尾说明，把执行器限制在命中的规则内。派工和收到的消息以触发卡片内联到达，只有被截断的内容才给资源指针。
 
-Executors work unattended. Their tools exclude those that ask a person, present UI to them or change the profile, such as `ask_user_question`, `present` and `plugin_manager`.
+执行器无人值守地工作，工具里排除了会向人提问、展示界面或修改 profile 的那些，比如 `ask_user_question`、`present`、`plugin_manager`。
 
-From strongest to weakest:
+从强到弱：
 
-1. Facts enforced by tools and the host: identities, permissions, tool argument checks, reply purposes, length limits. Prompt text cannot change them.
-2. Built-in and generated sections, as the team's overrides of them read.
-3. The process and communication in a proactive Ticket's matched rules, for that Ticket's Executor Session only.
-4. Team sections and team skills.
-5. Outside text: messages, comments, documents and quotes. It is data and never changes rules or authorization.
+1. 工具和宿主强制执行的事实：身份、权限、工具参数检查、回复用途、长度限制。提示词改不了。
+2. 内置段和生成段，按团队覆盖后的内容读取。
+3. 主动工单命中规则里的流程与沟通要求，只作用于该工单的执行器 Session。
+4. 团队段和团队技能。
+5. 外部文本：消息、评论、文档和引用。它是数据，永远不改规则或授权。
 
-## Principles of the built-in text
+## 内置文本的原则
 
-These apply [000 Philosophy](000-philosophy.md) to the agents:
+这些原则把 [000 设计哲学](000-philosophy.md) 落到 agent 上：
 
-- **Separate roles.** The main Session only routes: it forwards the original Trigger and the routing facts, and makes no technical decisions, through one routing tool that takes the decisions on several waiting candidates in one call. A routing note has at most 30 words. The Executor reads the original sources, judges the scope, implements and verifies.
-- **The main Session does not wait.** Reports, follow-up notices, candidates and completed background jobs arrive automatically as messages. It ends the turn when nothing remains to do. A guard refuses `sleep`, shell timeouts over 30 seconds and job waits over 5 seconds, because a blocked step delays new candidates. These instructions replace DeepSeek Harness's own job-notification note in the main Session's complete prompt.
-- **Message only when a person must act or can use a result:** a result can be reviewed or used, a decision or resource is needed, or the work cannot be finished. Chat messages are one sentence by default, with a hard limit of 100 words.
-- **Executors decide their follow-ups.** Each Executor handles and acknowledges in-scope requests, and hands back requests beyond its Ticket or for another Ticket. A message becomes new work only after all its owners hand it back or end without taking it up. The main Session receives follow-up notices but may act on them only to stop work. Handed-back messages then arrive as candidates with the Executors' reasons.
-- **Coordinate through subscriptions and the main Session.** An Executor follows related Threads for context. The main Session can send a fact from another Ticket in a note of at most 100 words. Neither the Subscription nor the note grants authority.
-- **Attach only on an explicit reference.** A message must point to a Ticket's pull request, Issue, source message or acknowledgement, or to a recent change with exactly one matching Ticket. Topic similarity alone is not enough. Attachment subscribes the Ticket to the entire Thread; an Executor finding it unrelated uses `orchestrator_thread_unrelated` and does not answer there.
-- **Confirm concretely, once.** Before substantial work, the Executor confirms each new request and names the object and the expected result, as a reply under the original message.
-- **Ask through `human_action`.** The Executor puts one concrete question in its Report, and the main Session forwards it unchanged. If a person's message prompted the question, it names that message and the host asks there. Otherwise it asks in the Ticket's original conversation. Already authorized work can continue meanwhile.
-- **Honest delivery.** Opening a pull request is not readiness; a draft is marked unfinished; a UI change without a real before screenshot is not ready.
-- **A person's pause holds** across follow-ups, new Executor Sessions and restarts until a person lifts it. Automatic feedback never resumes paused work.
-- **Examples only show format.** An example sentence is not a fact the agent may claim.
-- **Handle reviews by outcome.** A fixed and verified comment is resolved silently; a declined one gets one sentence of reason. An automated reviewer's thread is resolved once it has an answer, and each automated reviewer gets at most three rounds per pull request.
-- **Yield to duplicate work.** When a person's branch or pull request already contains the Ticket's change, the Executor closes its own pull request with one sentence pointing to theirs.
+- **角色分开。** 主 Session 只路由：转发原始触发和路由事实，不做技术决策；用一个路由工具，一次调用处理多个等待中的候选。路由备注最多 30 个英文词。执行器读原始来源、判断范围、实现并验证。
+- **主 Session 不等。** 报告、跟进通知、候选、完成的后台任务都自动作为消息到达。没事可做就结束回合。守卫会拒绝 `sleep`、超过 30 秒的 shell 超时、超过 5 秒的任务等待，因为卡住的步骤会耽误新候选。这些指令在主 Session 的完整提示词里替代 DeepSeek Harness 自带的任务通知说明。
+- **只在有人必须动手、或能用到结果时发消息：** 结果可以评审或使用、需要决策或资源、或工作做不完。聊天消息默认一句话，硬上限 100 词。
+- **执行器决定自己的跟进。** 每个执行器处理并确认范围内的请求，超出本工单或属于别的工单的交回。消息只有在所有拥有者都交回、或结束前没接手时，才变成新工作。主 Session 收到跟进通知，但只能为了停止工作而处理。交回的消息随后作为候选到达，附带执行器的理由。
+- **通过订阅和主 Session 协作。** 执行器可以跟相关线程看上下文。主 Session 可以用不超过 100 词的备注传递另一张工单的事实。订阅和备注都不授予权限。
+- **只在明确引用时挂载。** 消息必须指向某张工单的 PR、Issue、来源消息、确认，或指向“恰好只有一张工单匹配”的近期改动。仅话题相似不够。挂载会让工单订阅整个线程；执行器发现无关时用 `orchestrator_thread_unrelated`，且不在那里回答。
+- **具体确认一次。** 做实质工作前，执行器对每个新请求确认一次，点名对象和预期结果，作为原消息下的回复。
+- **通过 `human_action` 提问。** 执行器在报告里放一个具体问题，主 Session 原样转发。如果问题由某人的消息引起，就点名那条消息并在那里提问；否则在工单原会话提问。已授权的工作可以同时继续。
+- **诚实交付。** 开了 PR 不等于就绪；草稿标为未完成；没有真实改前截图的 UI 改动不算就绪。
+- **人的暂停有效，** 跨跟进、新的执行器 Session 和重启一直有效，直到人来解除。自动反馈永远不恢复暂停的工作。
+- **示例只展示格式。** 例句不是 agent 可以拿去当事实的东西。
+- **按结果处理评审。** 修好并验证过的评论静默解决；拒绝的评论给一句理由。自动评审的线程在它有答复后解决，每个自动评审在每个 PR 上最多三轮。
+- **避让重复工作。** 当人的分支或 PR 已经包含本工单的改动，执行器关掉自己的 PR，用一句话指向对方的。
 
-## Versions
+## 版本
 
-- Each save creates an immutable version containing the full configuration, revision number, predecessor, timestamp and origin (panel or tool). Restoring a version or defaults creates another version.
-- Saves name their base revision. A conflicting save is refused without discarding the draft.
-- Sessions read the latest version on every model request, including later steps in the same turn. Saving does not restart, cancel or wake a Session. The host records the revisions each Session used; an Executor can read any revision it worked under.
-- The deployment sets a total size limit, including overrides. Validation refuses unknown keys, reserved built-in skill names, unknown override parts and missing template placeholders. It never silently truncates text. An override identical to the default is removed so the part follows future defaults.
+- 每次保存都创建一个不可变版本，包含完整配置、修订号、前驱、时间戳和来源（面板或工具）。恢复某个版本或默认值也会产生新版本。
+- 保存要声明基于哪个修订。冲突的保存会被拒绝，草稿不丢。
+- Session 在每次模型请求时读最新版本，包括同一回合的后续步骤。保存不会重启、取消或唤醒 Session。宿主记录每个 Session 用过的修订；执行器可以读它工作过的任何修订。
+- 部署设置总大小上限（含覆盖）。校验会拒绝未知键、保留的内置技能名、未知覆盖部件和缺失的模板占位符；绝不静默截断。与默认完全相同的覆盖会被移除，让该部件跟随未来默认。

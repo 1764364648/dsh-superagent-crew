@@ -1,17 +1,17 @@
-# Dependency licenses
+# 依赖许可证
 
-Generated from `sbom.json` (CycloneDX 1.7) by `node scripts/check-licenses.mjs --write docs/licenses.md`.
+由 `node scripts/check-licenses.mjs --write docs/licenses.md` 从 `sbom.json`（CycloneDX 1.7）生成。
 
-- components: 289
-- allowed: 277
-- weak / file-level copyleft: 12
-- forbidden: 0
-- unknown: 0
+- 组件：289
+- 允许：277
+- 弱 / 文件级 copyleft：12
+- 禁止：0
+- 未知：0
 
-Allowed: MIT, ISC, BSD-2/3-Clause, Apache-2.0, 0BSD, CC0-1.0, Unlicense, BlueOak-1.0.0, Python-2.0, WTFPL, Zlib, CC-BY-4.0.
-Forbidden: GPL, AGPL, SSPL, BUSL, Commons Clause and other strong copyleft or non-competing licenses.
+允许：MIT、ISC、BSD-2/3-Clause、Apache-2.0、0BSD、CC0-1.0、Unlicense、BlueOak-1.0.0、Python-2.0、WTFPL、Zlib、CC-BY-4.0。
+禁止：GPL、AGPL、SSPL、BUSL、Commons Clause 及其他强 copyleft 或限制竞争的许可证。
 
-## Review: weak / file-level copyleft
+## 复核：弱 / 文件级 copyleft
 
 - `lightningcss@1.33.0` — MPL-2.0
 - `lightningcss-android-arm64@1.33.0` — MPL-2.0
@@ -25,4 +25,3 @@ Forbidden: GPL, AGPL, SSPL, BUSL, Commons Clause and other strong copyleft or no
 - `lightningcss-linux-x64-musl@1.33.0` — MPL-2.0
 - `lightningcss-win32-arm64-msvc@1.33.0` — MPL-2.0
 - `lightningcss-win32-x64-msvc@1.33.0` — MPL-2.0
-

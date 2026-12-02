@@ -1,116 +1,84 @@
-# Security policy
+# 安全策略
 
-## Supported versions
+*最后核对：2026-12-02*
 
-| Version | Supported |
+## 支持的版本
+
+| 版本 | 支持 |
 | --- | --- |
-| `0.3.x` | Yes |
-| `0.2.x` | No |
-| `0.1.x` | No |
+| `0.3.x` | 是 |
+| `0.2.x` | 否 |
+| `0.1.x` | 否 |
 
-This is a research prototype. A fix is best-effort, not a commercial SLA.
+这是一个研究原型。修复尽力而为，不是商业 SLA。
 
-## Reporting a vulnerability
+## 报告漏洞
 
-Do **not** open a public issue for a vulnerability.
+**不要** 为漏洞开公开 issue。
 
-Use the repository host's private vulnerability reporting / security advisory feature.
-If that is unavailable, contact the maintainer through the public contact address in
-`package.json` and state that the report is security-sensitive. Never include live
-credentials, customer data or a working exploit against a third-party system.
+用仓库托管平台的私密漏洞报告 / 安全公告功能。没有的话，通过 `package.json` 里的公开联系地址联系维护者，并注明报告涉及安全。绝不要附上有效凭据、客户数据，或对第三方系统的可用利用代码。
 
-Please include:
+请附：
 
-- affected version and commit;
-- the tool, role or endpoint involved;
-- reproduction steps and the expected versus actual result;
-- impact, especially whether it crosses a role boundary or reaches host files;
-- any suggested fix.
+- 受影响版本和提交；
+- 涉及的工具、岗位或接口；
+- 复现步骤，以及预期结果与实际结果；
+- 影响，尤其是是否越过了岗位边界或碰到了宿主文件；
+- 建议的修法。
 
-Target response: acknowledge within 72 hours, triage within 7 days, and coordinate
-disclosure within 90 days or sooner when a fix ships. Credit is offered unless you ask
-to remain anonymous.
+响应目标：72 小时内确认，7 天内定级，90 天内（修复先落地则可更早）协调披露。除你要求匿名外，会署名致谢。
 
-## Threat model
+## 威胁模型
 
-The assets worth protecting are:
+值得保护的资产：
 
-- the host filesystem and process table;
-- GitHub/Feishu credentials and model API keys;
-- the repository contents and pull-request permissions;
-- the integrity of role contracts, gate decisions and audit records;
-- other tenants' data on the same host.
+- 宿主文件系统和进程表；
+- GitHub/飞书凭据和模型 API key；
+- 仓库内容与 PR 权限；
+- 岗位契约、门禁结论和审计记录的完整性；
+- 同一宿主上其他租户的数据。
 
-Trust boundaries:
+信任边界：
 
-1. **Untrusted input** — GitHub issues, Feishu messages, web pages, attachments, model
-   output, skill text and tool results.
-2. **Role boundary** — a worker may only call the tools, paths, programs and hosts in
-   its `RoleProfile`.
-3. **Host boundary** — the DSH process, its state directory, credentials and network.
-4. **Supply chain** — third-party skills and dependencies.
+1. **不可信输入**——GitHub issue、飞书消息、网页、附件、模型输出、技能文本和工具结果。
+2. **岗位边界**——worker 只能调用它 `RoleProfile` 里的工具、路径、程序和主机。
+3. **宿主边界**——DSH 进程、它的状态目录、凭据和网络。
+4. **供应链**——第三方技能和依赖。
 
-## Security controls in this repository
+## 本仓库的安全控制
 
-- **Skill gate**: `write`, `edit`, `bash`, `pwsh`, `job_kill`, `web_search` and
-  `web_fetch` require a gate skill recorded from a successful `tools/post-execute`
-  result. The model's claim that it loaded a skill is not trusted.
-- **Role tool scope**: a non-empty `profile.tools` narrows the worker's tool set;
-  mutating roles are still blocked from tools outside it.
-- **Role policy**: `allowPaths`, `allowCommands` and `allowDomains` are checked at the
-  tool input layer:
-  - paths must match role globs; `..` traversal is rejected;
-  - shell commands are split on `;`, `&&`, `||` and `|`; each segment must start with an
-    allowed program; command substitution, backticks, redirection and background `&` are
-    rejected; destructive `git reset --hard`, `git push`, `docker prune`,
-    `kubectl delete`, `npm publish` and similar are rejected even when the program is
-    allowed;
-  - `web_fetch` hosts must match the role's domain list (`*` and `*.example.com`
-    supported); local-network access is still denied by the existing host governance.
-- **Approval gate**: publish, push and other sensitive actions still go through the
-  host's approval flow and audit log.
-- **Supply chain**: skill manifest records source, version and SHA-256; the license
-  gate blocks strong copyleft; CI runs gitleaks and the local secret heuristic.
+- **技能门禁**：`write`、`edit`、`bash`、`pwsh`、`job_kill`、`web_search`、`web_fetch` 需要一条由成功 `tools/post-execute` 结果记录的门禁技能。模型声称自己加载过技能，不算数。
+- **岗位工具范围**：非空的 `profile.tools` 会收窄 worker 的工具集；有写权限的岗位仍被挡在范围之外的工具之外。
+- **岗位策略**：`allowPaths`、`allowCommands`、`allowDomains` 在工具输入层检查：
+  - 路径必须匹配岗位 glob；`..` 穿越拒绝；
+  - shell 命令按 `;`、`&&`、`||`、`|` 切段，每段必须以允许的程序开头；命令替换、反引号、重定向、后台 `&` 拒绝；破坏性的 `git reset --hard`、`git push`、`docker prune`、`kubectl delete`、`npm publish` 之类即使程序允许也拒绝；
+  - `web_fetch` 主机必须匹配岗位域名表（支持 `*` 和 `*.example.com`）；本地网访问仍被现有宿主治理拒绝。
+- **审批门**：发布、推送和其他敏感操作仍走宿主审批流和审计日志。
+- **供应链**：技能 manifest 记录来源、版本和 SHA-256；许可证门禁挡强 copyleft；CI 跑 gitleaks 和本地密钥启发式。
+- **桌面自动化是 opt-in 且钉死的**：`ui-operator` 只能通过 vendored `wincu` 插件到达宿主桌面，它的 55 个文件做过静态审计（无安装脚本、无遥测、零运行时依赖），浏览器泳道关闭。14 个 UIA 工具默认后台执行，真输入回落会在事后恢复原前台窗口，所以一次运行不会把屏幕从正在用它的人手里抢走。
 
-## Known limitations
+## 已知限制
 
-- **The OS sandbox is partial.** Worker Sessions use the DSH host's `workspace-write`
-  preset, so shell and file writes are confined to the session workspace. On Windows the
-  ACL backend is partial: reads stay unconfined, NTFS hard links can alias a file across
-  paths, and the workspace integrity label needs an elevated host process. The role policy
-  remains an input filter, not a kernel boundary.
-  `python -c`, `node -e`, `npx` or a build script inside an allowed program can still read
-  what the process can read, and can write inside the workspace. Run untrusted work in a
-  container or a disposable VM with no host credentials.
-- **Prompt injection is not solved.** Gate skills and role policies reduce the blast
-  radius; they do not make a model immune to instructions inside a repository, issue or
-  web page. Treat every model decision that reaches a tool as untrusted.
-- **Skill text is code-adjacent.** A `scan=review` skill may contain scripts. The role
-  matrix decides whether the worker can run them; review the skill before enabling a
-  role that has shell access.
-- **The live eval is not a real-repository run.** It covers 21 roles × 3 text scenarios
-  plus 21 virtual tool trajectories; no virtual tool has side effects, and the trajectory
-  score measures planning and tool discipline rather than execution against a live repo.
-- **Local Windows test suite has host-specific failures.** Passing role and documentation
-  tests is not proof that every host integration works.
+- **操作系统沙箱是部分的。** Worker Session 用 DSH 宿主的 `workspace-write` 预设，shell 和文件写入限制在会话工作区。Windows 上 ACL 后端是部分的：读不受限、NTFS 硬链接可跨路径别名、工作区完整性标签需要提权的宿主进程。岗位策略仍是输入过滤，不是内核边界。允许程序里的 `python -c`、`node -e`、`npx` 或构建脚本，仍能读进程能读的东西，也能写工作区内。不可信工作请放到没有宿主凭据的容器或一次性虚拟机里跑。
+- **提示词注入没有解决。** 门禁技能和岗位策略缩小爆炸半径，但不能让模型对仓库、issue 或网页里的指令免疫。凡是到达工具的模型决定，都按不可信处理。
+- **技能文本接近代码。** `scan=review` 的技能可能带脚本；岗位矩阵决定 worker 能否运行它们。给有 shell 权限的岗位启用技能前先审。
+- **live eval 不是真仓库运行。** 它覆盖 21 岗位 × 3 个文本场景，加 21 条虚拟工具轨迹；虚拟工具都没有副作用，轨迹分数衡量计划和工具纪律，而不是对着真实仓库执行。
+- **本地 Windows 测试套件有宿主相关失败。** 岗位和文档测试通过，不等于每个宿主集成都好用。
+- **有桌面能力的 worker 看得到整个桌面，不只是工作区。** UI Automation 读元素树，并通过 `screenshot` 读到登录用户能看到的任何窗口的像素；岗位 `allowPaths` 约束不了这个。把 `ui-operator` 当成和键盘前那个人同等权限，只在没有它不该读的凭据或数据的宿主上启用。vendored 插件以宿主自己的权限运行。
 
-## Deployment guidance
+## 部署建议
 
-- Run with a dedicated unprivileged user and a dedicated `DSH_HOME`.
-- Do not mount the host root, the user's home, SSH keys, cloud credentials or a
-  production kubeconfig into the workspace.
-- Use a GitHub token scoped to the target repository, not an organization-wide token.
-- Keep the panel on loopback unless you put authentication and TLS in front of it.
-- Rotate any credential that may have appeared in a prompt, log, screenshot or
-  attachment. The secret scanner is a heuristic, not proof of absence.
-- Review third-party skills before enabling them; a skill can carry instructions that
-  conflict with the role contract.
+- 用专用非特权用户和专用 `DSH_HOME` 运行。
+- 不要把宿主根、用户主目录、SSH 密钥、云凭据或生产 kubeconfig 挂进工作区。
+- 用只限目标仓库的 GitHub token，不要组织级 token。
+- 面板留在回环地址，除非你在前面加了认证和 TLS。
+- 任何可能出现在提示词、日志、截图或附件里的凭据都轮换。密钥扫描是启发式，不是“不存在”的证明。
+- 启用第三方技能前先审；技能可能带着与岗位契约冲突的指令。
 
-## Supply-chain policy
+## 供应链策略
 
-- New dependencies need a permissive license and a lockfile entry.
-- `pnpm licenses:check` is a release gate; `docs/licenses.md` records the last run.
-- `pnpm sbom --sbom-format cyclonedx --lockfile-only > sbom.json` produces the SBOM
-  attached to releases. CI uploads it as an artifact.
-- Do not vendor paid runners, private MCP servers or scripts you cannot redistribute.
-- A skill's `Attribution` section must name the upstream source and what was not copied.
+- 新依赖需要宽松许可证和 lockfile 条目。
+- `pnpm licenses:check` 是发布门禁；`docs/licenses.md` 记录最后一次运行。
+- `pnpm sbom --sbom-format cyclonedx --lockfile-only > sbom.json` 生成随发布附带的 SBOM，CI 作为 artifact 上传。
+- 不要 vendor 付费 runner、私有 MCP 服务，或你无权再分发的脚本。
+- 技能的 `Attribution` 段必须写上游来源，以及哪些没有复制。

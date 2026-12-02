@@ -1,36 +1,38 @@
-# 008 Cookbook
+# 008 开发手册
 
-This cookbook shows how to extend dsh-superagent. It uses the terms in [001 Domain model](001-domain.md) and [002 Authorization](002-authorization.md), and the components in [007 Architecture](007-architecture.md).
+*最后核对：2026-12-02*
 
-## Add a Source
+这本手册讲怎么扩展 dsh-superagent。它用 [001 领域模型](001-domain.md) 和 [002 授权](002-authorization.md) 里的术语，以及 [007 架构](007-architecture.md) 里的组件。
 
-This recipe implements a Source kind called `webhook`. It reads an imaginary message queue through an invented CLI, `hookq`, and converts messages to Triggers. All other interfaces are part of dsh-superagent.
+## 新增一个来源
 
-The implementation has four responsibilities: translate events, define receiving and authorization rules, provide replies and context, and maintain a polling loop. The numbered steps build those pieces in order.
+这个例子实现一个叫 `webhook` 的来源种类：用一个虚构的命令行 `hookq` 读一个想象出来的消息队列，再把消息转成触发。其他接口都是 dsh-superagent 的一部分。
 
-The example assumes this CLI contract:
+实现有四件事：翻译事件、定义接收与授权规则、提供回复和上下文、维护轮询循环。下面按顺序搭这些部件。
 
-- `hookq pull --after <n> --json` prints the messages after position `n`, oldest first: `{"me": "<the agent's id on the queue>", "items": […], "next": <position>}`. An item has `id`, `conversation`, `thread` (the id of the message that started its thread, absent on that message), `sender` with `id` and `bot`, `mentions_me`, `text`, `at` and `url`.
-- `hookq reply --conversation <id> --to <message id> --key <key> --text <text>` replies under a message, once per key. For a conversation that was deleted it fails with `{"error": {"code": 410, "message": "…"}}` on standard error.
-- `hookq thread --conversation <id> --root <message id> --json`, with `--after <cursor>` for a later page, prints a page of a thread, oldest first: `{"items": […], "next": "<cursor>"}`, without `next` on the last page.
+例子假定这个 CLI 契约：
 
-Put the kind and its plugin entry in `src/sources/webhook.ts`, following `src/sources/github.ts`. If the Source grows, split translation, Channel and polling code into separate modules as the Feishu Source does.
+- `hookq pull --after <n> --json` 打印位置 `n` 之后的消息，旧的在前：`{"me": "<agent 在队列里的 id>", "items": […], "next": <位置>}`。一条 item 有 `id`、`conversation`、`thread`（开启该线程的消息 id，在那条消息上缺省）、`sender`（含 `id` 和 `bot`）、`mentions_me`、`text`、`at`、`url`。
+- `hookq reply --conversation <id> --to <消息 id> --key <key> --text <文本>` 在某条消息下回复，每个 key 只回一次。对话已删除时在标准错误返回 `{"error": {"code": 410, "message": "…"}}`。
+- `hookq thread --conversation <id> --root <消息 id> --json`，可带 `--after <cursor>` 翻页，打印线程的一页，旧的在前：`{"items": […], "next": "<cursor>"}`，最后一页没有 `next`。
 
-### 1. Map the events onto the domain
+把种类和它的插件条目放进 `src/sources/webhook.ts`，照着 `src/sources/github.ts` 写。来源变大时，把翻译、渠道和轮询代码拆成独立模块，像飞书来源那样。
 
-Choose stable mappings before writing code. Trigger ids, Thread ids and Channel addresses are persisted, so changing them later can disconnect existing records.
+### 1. 把事件映射到领域
 
-| Concept | For the webhook queue |
+写代码前先把映射定下来。触发 id、线程 id 和渠道地址都会持久化，以后改就可能和已有记录断开。
+
+| 概念 | webhook 队列里 |
 | --- | --- |
-| Trigger | One message |
-| Thread | A message and the replies to it in one conversation: `<conversation>:<id of the first message>` |
-| Actor | The sender's id on the queue, as the allowed list names it |
-| Channel address | The conversation and the message a reply goes under |
-| Receiving scope | A conversation, with its own row in the admission table |
+| 触发 | 一条消息 |
+| 线程 | 一条消息加同一对话里对它的回复：`<conversation>:<第一条消息 id>` |
+| 操作者 | 发送者在队列里的 id，白名单也这么写 |
+| 渠道地址 | 回复落在哪个对话、哪条消息下 |
+| 接收范围 | 一个对话，在准入表里有自己一行 |
 
-### 2. Configuration: schema, fields, facts and health
+### 2. 配置：schema、字段、事实与健康
 
-The module imports what the steps below use:
+模块先导入后面要用的东西：
 
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
@@ -68,35 +70,35 @@ export const webhookKind: SourceKind<WebhookConfig> = {
       label: { zh: '轮询间隔 / 秒', en: 'Polling interval / seconds' } },
   ],
   health: ['webhook'],
-  // find, scope, channel, threadContext, policy and environment follow in the next steps.
+  // find、scope、channel、threadContext、policy、environment 在后续步骤补。
 }
 ```
 
-- `kind` is the stable Source id. It appears in Trigger `source`, Thread-key prefixes, the `source:webhook` settings block and the Source Policy.
-- `schema` validates stored configuration and supplies defaults. Before an operator saves an instance, the registry creates an enabled instance from those defaults. Make defaults receive nothing; this example defaults to no conversations.
-- `fields` generates the Source settings form without custom panel code. A `rows` field edits entries keyed by its first column; `advanced` hides less common settings. Implement `refreshLabels` if the Source can resolve ids to display names. Save those names under `KV.sources.labels(kind)`. Columns with `choose` and `refresh` can then offer them.
-- Optional `facts(deployment)` displays values derived by setup, such as the account behind a CLI. Setup currently checks only GitHub and Feishu fields listed in `SETUP_FIELDS`, so this example supplies no facts.
-- `health` declares the Source's health entries, initially `starting`. Registration claims each name and refuses collisions with entries such as `runtime`, `reply`, `worker` or effect kinds. Use the kind's name and reserve `sync:<id>` for Policy syncs. An `error` makes the status script exit 2 and the hourly check notify the operator, so report it only when human action may be needed.
+- `kind` 是稳定的来源 id。它出现在触发的 `source`、线程键前缀、`source:webhook` 设置块和来源策略里。
+- `schema` 校验已存配置并给默认值。操作者保存实例之前，注册表会按这些默认值建一个启用的实例。默认值要什么都收不到；这个例子的默认是空对话列表。
+- `fields` 生成来源设置表单，不用写面板代码。`rows` 字段按第一列作键编辑条目；`advanced` 收起不常用设置。来源能把 id 解析成显示名时实现 `refreshLabels`，把名字存进 `KV.sources.labels(kind)`；带 `choose` 和 `refresh` 的列就能提供这些名字。
+- 可选的 `facts(deployment)` 显示设置推导出来的值，比如某个 CLI 背后的账号。目前 setup 只检查 `SETUP_FIELDS` 里的 GitHub 和飞书字段，所以这个例子不给 facts。
+- `health` 声明该来源的健康条目，初始是 `starting`。注册会占用每个名字，并拒绝与 `runtime`、`reply`、`worker` 或效果种类冲突。用种类名，`sync:<id>` 留给策略同步。`error` 会让状态脚本退出 2、每小时巡检通知操作者，所以只在可能需要人处理时才报。
 
-### 3. Translate a message into a Trigger
+### 3. 把消息翻译成触发
 
-Validate CLI responses before converting them:
+转换之前先校验 CLI 响应：
 
 ```ts
-/** One message as `hookq pull` and `hookq thread` print it. */
+/** 一条消息，按 `hookq pull` 和 `hookq thread` 打印的样子。 */
 const MessageSchema = z.looseObject({
   id: z.string().min(1), conversation: z.string().min(1), thread: z.string().optional(),
   sender: z.looseObject({ id: z.string(), bot: z.boolean().default(false) }), mentions_me: z.boolean().default(false),
   text: z.string(), at: z.string(), url: z.string().optional(),
 })
 type QueueMessage = z.infer<typeof MessageSchema>
-/** The answer of `hookq pull`, whose items are read one by one, and of `hookq thread`. */
+/** `hookq pull` 的应答（items 逐条读）和 `hookq thread` 的应答。 */
 const PageSchema = z.looseObject({ me: z.string(), items: z.array(z.unknown()), next: z.number().int() })
 const ThreadPageSchema = z.looseObject({ items: z.array(MessageSchema), next: z.string().optional() })
 ```
 
 ```ts
-/** The Trigger of one queue message; the agent's own messages produce none. */
+/** 一条队列消息的触发；agent 自己的消息不产生触发。 */
 export function webhookTrigger(message: QueueMessage, me: string): Trigger | undefined {
   if (message.sender.id === me) return undefined
   const thread = `${message.conversation}:${message.thread ?? message.id}`
@@ -117,22 +119,22 @@ export function webhookTrigger(message: QueueMessage, me: string): Trigger | und
 }
 ```
 
-- **Stable ids.** Derive the Trigger id from the queue id through `key`. `Engine.receive` returns `duplicate` for stored ids, and duplicate accepts create only one Ticket. Re-reading messages is therefore safe. To treat edits as new events, include an edit version in the id, as GitHub does with comment `updated_at`.
-- **Threads.** The first Thread is primary and owns the Eval. Additional Threads add Correlation context. The Source chooses the id; its full key is `webhook:<id>`.
-- **Sender.** Use Source-native ids in `actor`. Set `human: false` for bots and CI. Listed bots can only become inferred candidates. An empty actor id, as for CI, uses the admission cell for unlisted, unaddressed senders. Set `addressed` to `mention` or `direct` only when the message actually addresses the agent; this gives an allowed person's message explicit strength. Never produce a Trigger for the agent's own message.
-- **Reply destination and metadata.** `channel` identifies where replies go; `url` links to the source message. `channel.thread` groups messages for ordered delivery: a Ticket's later messages wait behind its earlier ones until an earlier message has failed three times. Other Tickets do not wait. Keep Source-specific fields in `meta`, such as the receiving conversation and Thread root. Both `meta` and `text` are untrusted data, not authorization.
+- **稳定 id。** 用 `key` 从队列 id 推出触发 id。`Engine.receive` 对已存 id 返回 `duplicate`，重复接单只建一张工单，所以重读消息是安全的。要把编辑当成新事件，就在 id 里带上编辑版本，GitHub 用评论的 `updated_at` 这么做。
+- **线程。** 第一个线程是主线程，拥有评估。附加线程加关联上下文。id 由来源决定，完整键是 `webhook:<id>`。
+- **发送者。** `actor` 用来源原生 id。机器人、CI 设 `human: false`。名单上的机器人只能成为推断候选。空操作者 id（比如 CI）走“不在名单、未指向”的准入格。只有消息真的指向 agent 时才设 `addressed` 为 `mention` 或 `direct`，这样白名单上的人才能拿到明确强度。agent 自己的消息永不产生触发。
+- **回复目的地与元数据。** `channel` 说明回复去哪；`url` 链到源消息。`channel.thread` 给消息分组以有序投递：同一工单后面的消息要等前面的，直到前面连续失败三次；别的工单不用等。来源相关字段放 `meta`，比如接收对话和线程根。`meta` 和 `text` 都是不可信数据，不是授权。
 
-Agents can read the new kind through `orchestrator_read trigger/<id>` and `thread/<key>`. These expose message text, disposition and neighboring Triggers. A new kind does not automatically receive a built-in skill, resources for original service records or pull-request binding.
+agent 可以通过 `orchestrator_read trigger/<id>` 和 `thread/<key>` 读新种类，看到消息文本、去向和邻近触发。新种类不会自动获得内置技能、原服务记录的资源或 PR 绑定。
 
-Text search works without extra code. Implement `find(query)` when people use Source-specific references such as message ids, URLs or `#12`. Return the Thread keys and search terms those references identify:
+文本搜索不用额外代码。只有人们会用来源特有引用（消息 id、URL、`#12`）时才实现 `find(query)`，返回这些引用指向的线程键和搜索词：
 
 ```ts
   find: query => ({ threads: [], terms: [...new Set(query.match(/\bm[0-9]+\b/g) ?? [])] }),
 ```
 
-Here a queue message id in the query, such as `m42`, searches the Triggers for it.
+这里查询里的队列消息 id（比如 `m42`）会拿去搜触发。
 
-### 4. What the Source receives: scope
+### 4. 来源接收什么：范围
 
 ```ts
   scope({ meta }, config) {
@@ -142,13 +144,13 @@ Here a queue message id in the query, such as `m42`, searches the Triggers for i
   },
 ```
 
-The Engine calls `scope` through `SourceRegistry` for each incoming Trigger. Out-of-scope messages are stored as filtered with their reason and create no Thread. Pass messages to `receive` rather than silently dropping them in the polling loop, so the panel can explain filtering.
+每条进来的触发，Engine 都通过 `SourceRegistry` 调 `scope`。范围外的消息按过滤保存并带原因，不建线程。别在轮询循环里悄悄丢掉，要交给 `receive`，面板才能解释为什么被过滤。
 
-`observed: true` means the Source receives unaddressed messages in that scope, allowing admission-table decisions for them. `row` identifies the corresponding admission row.
+`observed: true` 表示来源在该范围接收未指向消息，允许为它们做准入表判断。`row` 对应准入行。
 
-Revalidation calls `scope` with the Mandate's stored metadata. Make it depend only on `meta` and configuration. Resuming requires `listened`, not `observed`. Without `scope`, a kind receives every Trigger it produces but observes none.
+重新校验会用授权里存的元数据调 `scope`。让它只依赖 `meta` 和配置。恢复要求 `listened`，不要求 `observed`。没有 `scope` 的种类，产生的每条触发都接收，但什么都不观察。
 
-### 5. Replies: the Channel
+### 5. 回复：渠道
 
 ```ts
   channel: {
@@ -174,17 +176,17 @@ export async function sendWebhook(host: Pick<SourceContext, 'commands'>, message
 }
 ```
 
-- **Idempotent sends.** Outbox calls `SourceRegistry.send`, which invokes `channel.send`. Messages wait while the Source plugin is unloaded. A send may fail after the remote service received it, so retries must not duplicate messages. Use `message.id` as an idempotency key: `hookq` supports `--key`; GitHub stores a hidden comment marker; Feishu accepts an idempotency key.
-- **Permanent versus retryable failure.** Return `sent` on success and `gone` only when delivery is permanently impossible, such as the example's 410. A gone message is retained as dropped and never queued again; it appears in `GET sources` and on the Source page. Throw for other failures so Outbox retries after 5 seconds, doubling to 300 seconds. `CliError.code` is the code reported by the CLI output.
-- **Allowed destinations.** `allowed(address, config)` checks only the saved address and current configuration. Put every required fact in the address; for example, Feishu records whether the chat is direct. A destination no longer listened to is dropped, while a disabled Source leaves messages waiting. Without `allowed`, all addresses are permitted while the Source is enabled.
-- **Links.** `link(address, links)` returns the URL and label the panel displays through `SourceRegistry.link`.
+- **幂等发送。** Outbox 调 `SourceRegistry.send`，后者调 `channel.send`。来源插件卸载期间消息等待。远端收到后发送才失败的情况是可能的，所以重试不能重复消息。用 `message.id` 当幂等键：`hookq` 支持 `--key`；GitHub 存隐藏评论标记；飞书接受幂等键。
+- **永久失败与可重试失败。** 成功返回 `sent`；只有投递永久不可能时才返回 `gone`，比如例子里的 410。gone 消息按丢弃保留，不再排队，会出现在 `GET sources` 和来源页。其他失败直接抛，Outbox 5 秒后重试，翻倍到 300 秒。`CliError.code` 是 CLI 输出里报的码。
+- **允许的目的地。** `allowed(address, config)` 只查已存地址和当前配置。需要的事实都放进地址里，比如飞书记录该群是不是私聊。不再监听的会话被丢弃；来源关闭时消息等待。没有 `allowed` 时，来源启用期间所有地址都允许。
+- **链接。** `link(address, links)` 返回面板通过 `SourceRegistry.link` 显示的 URL 和标签。
 
-### 6. Thread context for assessments
+### 6. 研判用的线程上下文
 
 ```ts
   threadContext: {
     messageId: trigger => String(trigger.meta.messageId ?? ''),
-    // A queue thread is flat: its root, and the message a reply answers, are on its first page, as on GitHub.
+    // 队列线程是平的：根消息和它回复的那条消息都在第一页，GitHub 也是这样。
     read: async (commands, trigger, _part, cursor) => {
       const page = ThreadPageSchema.parse(JSON.parse(await commands.run('hookq', ['thread', '--conversation',
         String(trigger.meta.conversation), '--root', String(trigger.meta.root), '--json', ...(cursor ? ['--after', cursor] : [])])))
@@ -195,21 +197,21 @@ export async function sendWebhook(host: Pick<SourceContext, 'commands'>, message
   },
 ```
 
-Proactive assessment needs the conversation around a Trigger. `orchestrator_eval` reads an initial window; `orchestrator_eval_read` expands pages, the root or the parent message. Implement the optional `threadContext` interface to provide these reads:
+主动研判需要触发周围的对话。`orchestrator_eval` 读初始窗口，`orchestrator_eval_read` 翻页、读根或父消息。实现可选的 `threadContext` 接口来提供：
 
-- `read(commands, trigger, part, cursor, config)` returns a `ContextPart`. Its `messages` use `ContextMessage`: `{id, from, at, text}` plus applicable `bot`, `deleted`, `reply_to`, `url`, `path` and `line` fields. `next` is omitted on the last page. `body` is the content shown to the assessing Session, here the same messages. Optional `status` can describe special results such as Feishu's `chat_neighbours`. `part` is `thread`, `root` or `parent`.
-- `messageId(trigger)` finds the Trigger's own message among them.
-- `images(text)` and `image(…)` are for a kind whose messages carry images, as Feishu's do; the example leaves them out.
+- `read(commands, trigger, part, cursor, config)` 返回 `ContextPart`。`messages` 用 `ContextMessage`：`{id, from, at, text}`，加适用的 `bot`、`deleted`、`reply_to`、`url`、`path`、`line`。最后一页省略 `next`。`body` 是展示给研判 Session 的内容，这里就是同一批消息。可选 `status` 描述特殊结果，比如飞书的 `chat_neighbours`。`part` 是 `thread`、`root` 或 `parent`。
+- `messageId(trigger)` 在其中找到触发自己的那条消息。
+- `images(text)` 和 `image(…)` 给消息带图的种类用（飞书就是），本例略去。
 
-A kind without `threadContext` gives assessments no Thread context; the Trigger's own text stays readable.
+没有 `threadContext` 的种类，研判拿不到线程上下文；触发自己的文本仍可读。
 
-If messages reply to earlier messages, add `repliesTo(trigger)`. It returns the corresponding Trigger id, allowing follow-up notices and worker Inputs to show the replied-to message when stored. For example, if `hookq` supplies `reply_to` and translation stores it as `meta.replyTo`:
+消息会回复更早的消息时，加 `repliesTo(trigger)`，返回对应触发 id，让跟进通知和 worker 输入能显示被回复的消息（如果存了）。比如 `hookq` 提供 `reply_to`、翻译时存进 `meta.replyTo`：
 
 ```ts
   repliesTo: trigger => typeof trigger.meta.replyTo === 'string' ? key('webhook', trigger.meta.replyTo) : undefined,
 ```
 
-### 7. Who may ask: the Source's part of the Policy
+### 7. 谁可以提需求：来源在策略里的部分
 
 ```ts
   policy: {
@@ -227,13 +229,13 @@ If messages reply to earlier messages, add `repliesTo(trigger)`. It returns the 
   },
 ```
 
-- `schema` validates the Source Policy, including `allowed` sender ids. Id comparison is case-insensitive. Admission tables are validated separately and shared across kinds. This Policy part is saved at `policy.sources.webhook` and contributes to the Policy version.
-- `fields` generates the form under **Eval → On each Source**, beginning with `allowed`. `explicit` explains how to address the agent. Optional `unnamed: {person, bot}` supplies display labels for opaque ids such as Feishu's `ou_…`; this example omits it because queue ids are readable names.
-- `rows(config)` lists admission scopes and their available cells. Each row id must match the `row` returned by `scope`. Unaddressed-message cells are available only where the Source observes those messages. Kinds without `rows` use default cells.
-- Optional `bots` lists bots eligible for inferred candidacy, using the same entry shape as `allowed`. Without it, no bot is admitted.
-- Optional `sync: {label, ready(part), run(host, part, signal)}` refreshes membership at startup and on **Sync now**. Feishu uses chat membership. Failures appear under `sync:<id>` and retry after one minute, doubling to one hour until successful.
+- `schema` 校验来源策略，含 `allowed` 发送者 id。id 比较不区分大小写。准入表另做校验，跨种类共用。这部分存在 `policy.sources.webhook`，计入策略版本。
+- `fields` 在 **评估 → 各来源** 下生成表单，以 `allowed` 开头。`explicit` 解释怎么指向 agent。可选 `unnamed: {person, bot}` 给不透明 id 提供显示标签（飞书的 `ou_…` 就是）；本例省掉，因为队列 id 本来可读。
+- `rows(config)` 列准入范围和可用格。每行 id 必须和 `scope` 返回的 `row` 一致。只有来源观察未指向消息时，那些格才可用。没有 `rows` 的种类用默认格。
+- 可选 `bots` 列可成推断候选的机器人，条目形状同 `allowed`；不写就一个机器人都不准入。
+- 可选 `sync: {label, ready(part), run(host, part, signal)}` 在启动和 **立即同步** 时刷新成员。飞书用群成员。失败显示在 `sync:<id>`，一分钟后重试，翻倍到一小时直到成功。
 
-### 8. Variables for the Executor
+### 8. 给执行器的变量
 
 ```ts
   environment: {
@@ -245,11 +247,11 @@ If messages reply to earlier messages, add `repliesTo(trigger)`. It returns the 
   },
 ```
 
-Execution settings show declared `variables` beside the prepare command even when the Source is disabled. While enabled, `values` supplies Ticket-specific values using deployment, configuration and the originating Trigger.
+即使来源禁用，执行设置也会在准备命令旁显示声明的 `variables`。启用期间，`values` 按部署、配置和起始触发给工单专属值。
 
-The prepare command reads environment variables; the worker reads their values in its instructions. Use the `DSH_SUPERAGENT_<KIND>_…` prefix, return an empty value for Tickets from another Source, and never include credentials.
+准备命令读环境变量；worker 在指令里读它们的值。用 `DSH_SUPERAGENT_<KIND>_…` 前缀，别的来源来的工单返回空值，绝不带凭据。
 
-### 9. The plugin entry and its loop
+### 9. 插件条目与循环
 
 ```ts
 export const name = 'dsh-superagent-webhook'
@@ -259,7 +261,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const source = sourceContext(ctx.orchestrator, webhookKind)
     const controller = new AbortController()
-    // DSH ends its process on an unhandled rejection, so a failure that escapes the loop becomes the Source's health.
+    // DSH 遇到未处理的 rejection 会结束进程，所以逃出循环的失败要变成来源健康。
     const running = watch(source, controller.signal)
       .catch((error: unknown) => { source.report('webhook', { state: 'error', detail: String(error) }) })
     return async () => { controller.abort(); await running }
@@ -267,12 +269,12 @@ export function apply(ctx: Context): void {
 }
 ```
 
-The plugin injects `orchestrator`. Its first effect registers the kind and unregisters it on disposal. The second runs the polling loop with a `SourceContext`. Disposal aborts the loop and awaits completion, including during application stop or restart.
+插件注入 `orchestrator`。第一个 effect 注册种类，销毁时注销。第二个用 `SourceContext` 跑轮询循环；销毁时中止并等待结束，应用停止或重启时也一样。
 
 ```ts
 async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
   await ctx.ready
-  // Setup restarts dsh-superagent once it resolves the accounts; until then the Source reads nothing.
+  // 设置把账号解析完会重启 dsh-superagent；在此之前来源什么都不读。
   if (!ctx.configured()) { ctx.report('webhook', health('paused', 'setupPending')); return }
   let failures = 0
   while (!signal.aborted) {
@@ -286,7 +288,7 @@ async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
         ctx.report('webhook', { state: 'ready', detail: `${read} messages, ${unreadable} unreadable`, at })
       } catch (error) {
         failures += 1
-        // One network failure is retried on the next round; three in a row need a person.
+        // 一次网络失败下一轮重试；连续三次才需要人。
         if (!signal.aborted && failures >= 3) {
           ctx.report('webhook', health('error', 'pollFailures', { count: String(failures), error: String(error) }))
         }
@@ -296,7 +298,7 @@ async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
   }
 }
 
-/** Read the queue after the cursor, take in each message, then move the cursor past them. */
+/** 读完游标之后的队列，逐条收进来，再把游标挪过去。 */
 export async function pollQueue(ctx: SourceContext, signal: AbortSignal): Promise<{ read: number; unreadable: number }> {
   const after = ctx.state.get(KV.webhook.cursor) ?? 0
   const output = await ctx.commands.withSignal(signal).run('hookq', ['pull', '--after', String(after), '--json'])
@@ -317,30 +319,29 @@ export async function pollQueue(ctx: SourceContext, signal: AbortSignal): Promis
 }
 ```
 
+- **设置与开关。** 等 `ctx.ready`；`ctx.configured()` 为 false 时什么都不读。每轮重读 `ctx.config(kind)`：来源关闭时它是 undefined。
+- **游标。** 读取位置存在 `ctx.state`，键在 `KV`（`src/kv.ts`）里用类型化条目声明，比如 `webhook: {cursor: record<number>('webhook-cursor')}`。`tests/store.spec.ts` 要求键字面量只出现在那个注册表里。外部包可以用导出的 `record` 和 `family` 定义键。设 `undefined` 删除记录；`ctx.atomic` 把写入放进一个事务。
 
-- **Setup and the switch.** Wait for `ctx.ready`, and read nothing while `ctx.configured()` is false. Read `ctx.config(kind)` on every round: it is undefined while the Source is off.
-- **Cursors.** Store read positions in `ctx.state` using typed entries in `KV` (`src/kv.ts`), such as `webhook: {cursor: record<number>('webhook-cursor')}`. `tests/store.spec.ts` requires key literals to appear only in that registry. External packages can define keys with exported `record` and `family`. Setting `undefined` removes a record; `ctx.atomic` groups writes in a transaction.
+  只在覆盖到的触发全部存储之后才推进游标。中途打断的轮次游标不动；稳定 id 让重放安全。时间戳游标用 `src/sources/poll.ts` 的 `cursorAt(started)`，它减五秒给远端迟写留余量。
+- **线程元数据。** 收到触发后调 `ctx.threads.describe(key, {label, url, facts})` 填显示信息。`ctx.threads.patch(key, meta)` 转给 `threads.patchMeta`，设置来源拥有的键，值为 `undefined` 时删除。两者都忽略不存在的线程，包括被过滤触发的线程。
+- **逐条错误。** 统计畸形条目后继续，不要整批失败。`src/infra/commands.ts` 的 `validItems(item, list, tally)` 支持这种模式。独立轮询的线程用 `src/sources/poll.ts` 的 `pollThreads`，它把每次失败记成 `pollError`。它的 `polled` 谓词保留在订线程，以及最后一次触发和工单结束这两者较晚者之后两周。
+- **健康。** 只通过 `ctx.report` 写已声明条目。`health(state, code, values)` 提供固定文案，如 `setupPending`、`sourceOff`、`pollFailures`。先数连续失败，再报 `error`。
+- **中止。** 把 signal 传给 `ctx.commands.withSignal(signal)` 和 `delay`，并在条目之间检查，停止或重启能立刻结束循环。
 
-  Advance a cursor only after every covered Trigger has been stored. An interrupted round leaves the cursor unchanged; stable ids make replay safe. For timestamp cursors, `cursorAt(started)` from `src/sources/poll.ts` subtracts five seconds to allow for late remote writes.
-- **Thread metadata.** After receiving a Trigger, call `ctx.threads.describe(key, {label, url, facts})` to populate its display information. `ctx.threads.patch(key, meta)` delegates to `threads.patchMeta`, setting Source-owned keys or removing them when the value is `undefined`. Both ignore absent Threads, including those of filtered Triggers.
-- **Per-item errors.** Count malformed items and continue rather than failing the entire batch. `validItems(item, list, tally)` in `src/infra/commands.ts` supports this pattern. For independently polled Threads, use `pollThreads` from `src/sources/poll.ts`; it records each failure as `pollError`. Its `polled` predicate keeps live subscriptions and a two-week window after the later of the last Trigger and Ticket end.
-- **Health.** Write only declared entries through `ctx.report`. `health(state, code, values)` provides fixed messages such as `setupPending`, `sourceOff` and `pollFailures`. Count consecutive failures before reporting `error`.
-- **Abort.** Pass the signal to `ctx.commands.withSignal(signal)` and to `delay`, and check it between items, so a stop or a restart ends the loop at once.
+这个例子不发来源主动通知；需要的话调 `ctx.notify`，Outbox 会像其他回复一样投递。
 
-This example does not send Source-originated notices. A Source that needs them calls `ctx.notify`; Outbox delivers them like other replies.
+它也不把线程绑到工单完成。只有来源的线程生命周期决定工作是否完成时才用 `ctx.tickets.bindThread` 和 `threadClosed`（GitHub PR 就是这样）。工单何时结束仍由 Engine 决定。
 
-It also does not bind Threads to Ticket completion. Use `ctx.tickets.bindThread` and `threadClosed` only when a Source's Thread lifecycle determines whether work is done, as GitHub pull requests do. The Engine still decides when the Ticket ends.
+### 10. 注册插件
 
-### 10. Register the plugin
-
-Build the module as its own entry in `tsdown.config.ts`:
+在 `tsdown.config.ts` 里把模块建独立入口：
 
 ```ts
 entry: { index: 'src/index.ts', 'github-watch': 'src/sources/github.ts', 'feishu-watch': 'src/sources/feishu.ts',
   'webhook-watch': 'src/sources/webhook.ts' },
 ```
 
-Then export the built file in `package.json` by adding `"./webhook-watch": "./lib/webhook-watch.js"` to `exports`, and add the plugin to the `insert` list of the bundle's `cordis.patch.yml`, disabled, as Feishu is:
+然后在 `package.json` 的 `exports` 里加 `"./webhook-watch": "./lib/webhook-watch.js"` 导出构建产物，把插件加进 bundle 的 `cordis.patch.yml` 的 `insert` 列表，默认禁用，像飞书那样：
 
 ```yaml
     - id: dsh-superagent-webhook
@@ -348,15 +349,15 @@ Then export the built file in `package.json` by adding `"./webhook-watch": "./li
       disabled: true
 ```
 
-Enable the plugin in a profile's `cordis.patch.yml` with `id: dsh-superagent-webhook` and `disabled: false`. Build and restart. The new Source appears in Sources settings and under **Eval → On each Source**.
+在某个 profile 的 `cordis.patch.yml` 里用 `id: dsh-superagent-webhook`、`disabled: false` 启用，构建并重启。新来源会出现在来源设置和 **评估 → 各来源** 下。
 
-Add its module and spec to the module and test tables in [007 Architecture](007-architecture.md). `tests/docs.spec.ts` checks that both indexes are complete.
+把它的模块和测试加进 [007 架构](007-architecture.md) 的模块表和测试表；`tests/docs.spec.ts` 检查两张索引是否完整。
 
-### 11. Tests
+### 11. 测试
 
-Create `tests/webhook.spec.ts` using the pattern in `tests/sources.spec.ts`: a real Store in a temporary directory, a `SourceRegistry` with `HealthBoard`, an Engine with stand-in ports, and a `SourceContext` from `sourceContextOf`.
+照 `tests/sources.spec.ts` 的写法建 `tests/webhook.spec.ts`：临时目录里的真 Store、带 `HealthBoard` 的 `SourceRegistry`、用替身端口搭的 Engine，以及 `sourceContextOf` 出来的 `SourceContext`。
 
-Mock CLI calls by spying on `Commands.run`. Also spy on `withSignal`, because it normally returns a new `Commands` instance.
+通过 spy `Commands.run` 来模拟 CLI 调用；也要 spy `withSignal`，因为它通常返回新的 `Commands` 实例。
 
 ```ts
 function host(overrides: Partial<SourceContextDeps> = {}) {
@@ -365,7 +366,7 @@ function host(overrides: Partial<SourceContextDeps> = {}) {
     sources: { webhook: { enabled: true, config: { conversations: [{ id: 'ops', listen: 'mentions' }] } } },
     policy: { sources: { webhook: { allowed: [{ id: 'alice' }] } } },
   }))
-  // The registry claims the kind's health entries on the board, where the test reads them.
+  // 注册表把种类的健康条目占用在 board 上，测试从那里读。
   const board = new HealthBoard()
   const sources = new SourceRegistry(() => store.settings(), board)
   sources.register(webhookKind)
@@ -374,12 +375,12 @@ function host(overrides: Partial<SourceContextDeps> = {}) {
     outbox: { send: vi.fn(), status: () => undefined, withdraw: vi.fn() } })
   const commands = new Commands(() => testDeployment(), {}, new AbortController().signal)
   const receive = vi.fn((trigger: Trigger) => { const result = engine.receive(trigger); engine.evaluateDue(); return result })
-  // The Source's own notices go to the outbox, which keeps their receipts and sends nothing here.
+  // 来源自己的通知进 outbox，这里只保留回执，不发任何东西。
   const deps: SourceContextDeps = { store, engine, outbox: { send: message => { store.receipts.add(message) } }, commands, sources,
     deployment: testDeployment(), ready: Promise.resolve(), configured: () => true, receive, ...overrides }
   return { ...deps, store, engine, commands, receive, health: board.all, ctx: sourceContextOf(deps, webhookKind) }
 }
-/** The queue as `hookq` answers it. */
+/** `hookq` 应答的队列。 */
 function queue(h: ReturnType<typeof host>, answer: () => unknown) {
   vi.spyOn(h.commands, 'withSignal').mockReturnValue(h.commands)
   return vi.spyOn(h.commands, 'run').mockImplementation(async () => JSON.stringify(answer()))
@@ -392,7 +393,7 @@ it('takes in what the queue holds after the cursor, once, and moves the cursor a
   expect(await h.receive.mock.results[0]!.value).toBe('stored')
   expect(await h.receive.mock.results[1]!.value).toBe('filtered')
   expect(h.store.get(KV.webhook.cursor)).toBe(3)
-  // An allowed sender who mentions the agent makes an explicit request.
+  // 白名单上的人 @ 了 agent，构成明确请求。
   expect(h.engine.candidate(key('webhook', 'm1'))?.strength).toBe('explicit')
   await pollQueue(h.ctx, new AbortController().signal)
   expect(await h.receive.mock.results[2]!.value).toBe('duplicate')
@@ -400,26 +401,26 @@ it('takes in what the queue holds after the cursor, once, and moves the cursor a
 })
 ```
 
-`message(id, fields)` builds a queue item. Cover at least:
+`message(id, fields)` 造一条队列项。至少覆盖：
 
-- the translation: a stable id, the Thread, the actor, `human` and `addressed`, and no Trigger for the agent's own message;
-- a round: Triggers stored once, one outside the scope `filtered`, the cursor moved after them, an allowed sender's mention evaluated as `explicit`;
-- a round cut short, which keeps its cursor;
-- `send`: `sent`, `gone` for a 410 only, and a throw for any other failure, with the CLI's error built by `commandError`;
-- the Thread context: the messages of a page and the cursor of the next, as `tests/registry.spec.ts` reads a kind's Threads through `SourceRegistry.threadContext`;
-- the plugin: `apply` registers the kind and reports `setupPending` while setup waits, its disposers unregister the kind, and a failure that escapes the loop becomes the Source's health instead of an unhandled rejection;
-- the Source's part of the Policy and its admission rows, as `tests/registry.spec.ts` and `tests/policy.spec.ts` check the Feishu Source's.
+- 翻译：稳定 id、线程、操作者、`human` 和 `addressed`，agent 自己的消息不产生触发；
+- 一轮：触发只存一次，范围外一条 `filtered`，游标挪到它们之后，白名单发送者的 @ 研判为 `explicit`；
+- 被打断的一轮保持游标不动；
+- `send`：`sent`、只有 410 才 `gone`、其他失败抛错，CLI 错误用 `commandError` 构造；
+- 线程上下文：一页消息和下一页游标，按 `tests/registry.spec.ts` 通过 `SourceRegistry.threadContext` 读种类线程的方式；
+- 插件：`apply` 注册种类，setup 等待时报 `setupPending`，销毁函数注销种类，逃出循环的失败变成来源健康而不是未处理 rejection；
+- 来源在策略里的部分和准入行，按 `tests/registry.spec.ts` 和 `tests/policy.spec.ts` 检查飞书来源的方式。
 
-### Checklist
+### 检查清单
 
-1. Map Triggers, Threads, actors, Channel addresses and receiving scopes.
-2. Write the kind: `schema`, `fields`, `health`, and `facts` if setup derives any.
-3. Translate events into Triggers with stable ids, and drop the agent's own.
-4. Decide what the Source receives in `scope`, from `meta` alone.
-5. Give it a Channel whose `send` posts each message once and answers `gone` only when the conversation can never receive it.
-6. Give assessments its Thread context, if it can read a Thread.
-7. Give it a part of the Policy with `allowed` and the admission rows.
-8. Register its execution environment variables.
-9. Write the plugin entry and a loop that waits for setup, follows the switch, moves cursors after `receive`, keeps errors per item, reports health and stops on abort; name the cursors in `KV`.
-10. Add the build entry, the export and the `cordis.patch.yml` insert, and list the module and its spec in the tables of 007.
-11. Test it as `tests/sources.spec.ts` tests the other Sources.
+1. 映射触发、线程、操作者、渠道地址和接收范围。
+2. 写种类：`schema`、`fields`、`health`，setup 能推导出事实的话再加 `facts`。
+3. 用稳定 id 把事件翻译成触发，丢掉 agent 自己的消息。
+4. 在 `scope` 里只凭 `meta` 决定来源接收什么。
+5. 给渠道：`send` 每条消息只发一次，只有会话永远收不到时才答 `gone`。
+6. 能读线程就给研判提供线程上下文。
+7. 给策略写 `allowed` 和准入行。
+8. 注册执行环境变量。
+9. 写插件入口和循环：等 setup、跟随开关、在 `receive` 之后挪游标、逐条保留错误、报健康、可中止；游标键写进 `KV`。
+10. 加构建入口、导出和 `cordis.patch.yml` 插入项，并把模块和测试列进 007 的表。
+11. 照 `tests/sources.spec.ts` 测其他来源的方式测它。

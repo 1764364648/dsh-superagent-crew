@@ -1,21 +1,18 @@
-# Contributing
+# 参与贡献（CONTRIBUTING）
 
-Thanks for improving dsh-superagent. This repository is a research prototype with a
-strict evidence culture: a change is not done because it compiles, but because its claim
-is reproducible.
+*最后核对：2026-12-02*
 
-## Before you start
+谢谢你改进 dsh-superagent。这个仓库是研究原型，讲究证据：改动不是“能编译就算完成”，而是它的说法能被复现。
 
-- Read [SECURITY.md](SECURITY.md) if the change touches tools, permissions, prompts, role
-  profiles, skills or execution.
-- Read [docs/industry-benchmark.md](docs/industry-benchmark.md) before claiming a
-  capability is "industry best". Unsupported dimensions stay marked as gaps.
-- Open an issue for a change that alters a role contract, a gate, a permission default or
-  a public claim. Small typo fixes can go straight to a pull request.
+## 动手之前
 
-## Development setup
+- 改动涉及工具、权限、提示词、岗位档案、技能或执行，先读 [SECURITY.md](SECURITY.md)。
+- 要在文档里说某项能力是“业界最好”，先读 [docs/industry-benchmark.md](docs/industry-benchmark.md)。没有证据支撑的维度继续标成缺口。
+- 改动会改变岗位契约、门禁、权限默认值或公开说法的，先开 issue。错别字之类可以直接提 PR。
 
-Requirements: Node `^22.19.0 || >=24`, pnpm `11.7.0`.
+## 开发环境
+
+要求：Node `^22.19.0 || >=24`，pnpm `11.7.0`。
 
 ```bash
 corepack enable
@@ -25,55 +22,43 @@ pnpm vitest run
 pnpm build
 ```
 
-On Windows, the full suite has known host-specific failures (missing `sleep`, file
-permission-bit assertions). Report which tests fail and why; do not silently skip them.
+Windows 上全量测试有已知的宿主相关失败（缺 `sleep`、文件权限位断言）。说明哪些用例失败、为什么，不要静默跳过。
 
-## What a pull request must contain
+## PR 必须包含什么
 
-1. **A test for a behavior change.** A new role policy, gate, prompt field or skill
-   contract needs a spec that fails without the change and passes with it.
-2. **A baseline update** when the 21-role static evidence changes:
+1. **行为改动要有测试。** 新的岗位策略、门禁、提示词字段或技能契约，需要一条“不改就失败、改了才通过”的用例。
+2. **21 岗位静态证据变了，更新基线：**
 
    ```bash
    DSH_HOME=/path/to/dsh-home ROLE_EVAL_OUT=docs node --experimental-transform-types scripts/role-eval.ts
    ```
 
-3. **A benchmark update** when the change touches a dimension in
-   `docs/industry-benchmark.md`. Change the status and the evidence column together.
-4. **A changelog entry** in [CHANGELOG.md](CHANGELOG.md) for user-visible behavior.
-5. **No secrets, credentials, customer data or private repository URLs.** Run
-   `pnpm secrets:check` before pushing.
-6. **No new dependency without a license check.** Run:
+3. **改动碰到 `docs/industry-benchmark.md` 里的维度，同步更新基准**，状态列和证据列一起改。
+4. **用户可见的行为变化，写进 [CHANGELOG.md](CHANGELOG.md)。**
+5. **不许带密钥、凭据、客户数据或私有仓库 URL。** 推送前跑 `pnpm secrets:check`。
+6. **新依赖必须先过许可证检查：**
 
    ```bash
    pnpm sbom --sbom-format cyclonedx --lockfile-only > sbom.json
    pnpm licenses:check
    ```
 
-   GPL/AGPL/SSPL/BUSL dependencies are blocked. MPL/LGPL/EPL need an explicit review in
-   the pull request.
+   GPL/AGPL/SSPL/BUSL 依赖一律拦截。MPL/LGPL/EPL 要在 PR 里写明评审结论。
 
-## Role and skill changes
+## 岗位与技能改动
 
-- A role is a versioned contract, not a prompt string. If you change responsibilities,
-  non-goals, tool boundaries, definition of done, handoff, stop conditions or output
-  contracts, bump `RoleProfile.version` and update the test expectations.
-- A gate skill must be loadable from a clean `DSH_HOME`. If it needs scripts, declare
-  that in the manifest; `scan=review` is not a silent pass.
-- Do not add `allowed-tools` to a role evidence skill. Tool permission belongs to the
-  role matrix in `src/app/projects.ts`, not to a skill's frontmatter.
-- New third-party skills need: source URL, license, SHA-256, version, and an
-  `Attribution` section. Do not vendor paid runners or scripts you cannot redistribute.
+- 岗位是有版本的契约，不是一段提示词。改了职责、非目标、工具边界、完成定义、交接、停止条件或输出契约，就要升 `RoleProfile.version` 并更新测试预期。
+- 门禁技能必须能在干净的 `DSH_HOME` 里加载。带脚本的在 manifest 里声明；`scan=review` 不是默许通过。
+- 不要在岗位证据技能里加 `allowed-tools`。工具权限属于 `src/app/projects.ts` 的岗位矩阵，不属于技能 frontmatter。
+- 新的第三方技能要写：来源 URL、许可证、SHA-256、版本，以及 `Attribution` 段。不要 vendor 付费 runner 或你无权再分发的脚本。
 
-## Commit and review
+## 提交与评审
 
-- Keep one logical change per commit. Prefer a new commit over amending a pushed one.
-- Do not skip hooks (`--no-verify`) or signing unless the maintainer asks.
-- A reviewer checks the claim, not the diff size: run the command, read the generated
-  artifact, and compare the number in the pull request with the number in the file.
-- By submitting a pull request you agree to license your contribution under the
-  repository's [MIT license](LICENSE).
+- 一个提交一个逻辑改动。已经推送的提交，优先新开提交而不是 amend。
+- 不要跳过钩子（`--no-verify`）或签名，除非维护者要求。
+- 评审看的是说法对不对，不是 diff 大小：跑那条命令、读生成的产物、把 PR 里的数字和文件里的数字对一遍。
+- 提交 PR 即表示你同意按仓库的 [MIT 许可证](LICENSE) 授权你的贡献。
 
-## Reporting a security issue
+## 报告安全问题
 
-Do not open a public issue. Follow [SECURITY.md](SECURITY.md).
+不要开公开 issue，按 [SECURITY.md](SECURITY.md) 走。

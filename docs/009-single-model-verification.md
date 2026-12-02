@@ -1,137 +1,139 @@
-# 009 Verification and model independence
+# 009 验证与模型独立性
 
-This document describes the project-mode verification that runs when the same model writes the code, and the optional mode where a genuinely different configured model reviews it. It does not treat two roles, two accounts or two chat sessions as independent evidence by themselves.
+*最后核对：2026-12-02*
 
-## Why the model cannot be the judge
+本文讲项目模式下“同一个模型写代码”时怎么验证，以及可选模式：由一个真正不同的已配置模型来评审。它不把两个角色、两个账号或两个聊天会话本身当成独立证据。
 
-The same weights on the same evidence share the same blind spots. Asking one session to "check again" mostly increases confidence, not information. Multi-agent debate between copies of one model tends to converge through agreement rather than through independent evidence, and can consume several times the tokens while producing a worse answer than isolated self-review. N-version programming with one model also produces highly correlated failures, so majority voting is weaker than it looks.
+## 为什么模型不能当裁判
 
-What does help is separating the *producer* from the *artifact*:
+同一套权重、同一份证据，盲区也一样。让同一个会话“再检查一遍”，多半只是提高自信，不增加信息。同一个模型的多个副本互相辩论，容易靠“达成一致”收敛而不是靠独立证据，还可能多烧几倍 token，结果比单独自审更差。同一个模型做 N 版本编程，失败高度相关，多数投票没有看起来那么强。
 
-- **Cross-context review**: a fresh session that sees only the final artifact becomes a better critic than the session that produced it.
-- **External selection**: generate candidates, then let tests or execution select, instead of letting the model vote.
-- **Deterministic oracles**: typecheck, build, tests, SAST, secret scan, dependency audit, mutation, property and differential checks answer questions whose correct result is known outside the model.
-- **Small review packets**: review quality collapses on large diffs, so a bounded diff is a requirement, not a convenience.
+真正有用的是把 **生产者** 和 **产物** 分开：
 
-The implementation therefore keeps the model as a *finding producer* and moves the pass/fail decision to tool output plus a human signature.
+- **跨上下文评审**：一个全新会话只看最终产物，比产出它的会话更适合当批评者。
+- **外部选择**：先生成候选，让测试或执行来选，而不是让模型投票。
+- **确定性裁判**：类型检查、构建、测试、SAST、密钥扫描、依赖审计、变异测试、属性测试和差分检查，回答的是“正确答案在模型之外已知”的问题。
+- **小评审包**：diff 一大，评审质量就塌，所以限制 diff 是硬要求，不是舒适选项。
 
-## What the policy enforces
+因此实现里模型只当 **发现的生产者**，通过/不通过由工具输出加人的签字决定。
 
-Every new project gets `verification.policy`:
+## 策略强制什么
 
-| Field | Meaning |
+每个新项目都有 `verification.policy`：
+
+| 字段 | 含义 |
 | --- | --- |
-| `enforced` | New panel and external projects set this; direct `planProject` calls default to false so old tests and legacy projects keep their previous gates |
-| `mode` | `auto` (default), `single-model` or `multi-model`. `auto` becomes multi-model only when the reviewer role was **explicitly** staffed with a second model; an inherited global default is not enough |
-| `minReviewerModels` | When multi-model is effective, the number of distinct reviewer models required; default 1 |
-| `blindReview` | Reviewer tickets receive a packet instead of upstream worktrees, integration history or the implementer's report |
-| `reviewPasses` | `2` for high risk and security; `1` otherwise. The two passes use different checklists and never debate each other |
-| `maxDiffLines` | Default 200. A larger diff is split into chunks; a single chunk beyond this size is marked incomplete and blocks the gate |
-| `maxReviewDiffLines` | Default 400. Hard ceiling on the whole packet diff; anything beyond it is truncated and marked incomplete, which blocks the gate instead of pretending the full change was reviewed |
-| `required` | Deterministic evidence kinds the gate expects. The base list includes typecheck, build, unit, SAST, secret and dependency; medium risk adds integration, high risk adds mutation |
-| `mutationThreshold` | Default 80%. A mutation score below it blocks release even when tests are green |
-| `requireHumanSignoff` | The model never approves a gate; a named person records the verdict, while the test/review evidence stays linked and a free-text note is optional on approval, required on rejection |
-| `allowRiskAcceptance` | A high-risk release may record one reasoned risk acceptance alongside its single named signer; the acceptance is an audit note, not a second signature |
-| `maxContextFiles` | Read-only repository files included with the diff; default 6, `0` keeps the packet diff-only |
-| `maxContextChars` | Hard character ceiling for the context portion; default 48000 |
-| `rules` | Team rules appended to the packet, optionally scoped by a path glob |
-| `knownNonIssues` | Accepted non-issues, matched by path glob and optional issue text (`src/generated/** | 自动生成 | 生成代码`). Matching findings stay visible but never block; a path-only rule still silences the whole path |
-| `sastBaseline` | Default `.dsh/sast-baseline.json`. Every SAST command receives it as `DSH_SAST_BASELINE` so the tool can report only new findings |
-| `confidenceThreshold` | Findings below this model-reported confidence are marked ignored; `0` disables the filter |
-| `maxReviewTokens` | Per-pass token ceiling; default 250000. Missing usage blocks the gate because the budget cannot be checked |
-| `maxReviewMinutes` | Per-pass wall-clock ceiling; default 30 minutes. Missing duration blocks the gate |
+| `enforced` | 面板和外部项目会打开；直接调 `planProject` 默认 false，让旧测试和遗留项目保持原来的门禁 |
+| `mode` | `auto`（默认）、`single-model`、`multi-model`。只有评审岗位被 **显式** 配了第二个模型，`auto` 才变多模型；继承来的全局默认不算 |
+| `minReviewerModels` | 多模型生效时要求的不同评审模型数；默认 1 |
+| `blindReview` | 评审工单收到评审包，而不是上游 worktree、集成历史或实现者报告 |
+| `reviewPasses` | 高风险和安全用 `2`，其他 `1`。两轮用不同检查清单，互不辩论 |
+| `maxDiffLines` | 默认 200。更大的 diff 切块；单块超过这个大小标为不完整并卡住门禁 |
+| `maxReviewDiffLines` | 默认 400。整包 diff 硬上限；超出就截断并标不完整，卡住门禁，而不是假装整份改动都评审过了 |
+| `required` | 门禁要求的确定性证据种类。基础列表含类型检查、构建、单元、SAST、密钥、依赖；中风险加集成，高风险加变异 |
+| `mutationThreshold` | 默认 80%。低于它即使测试全绿也卡发布 |
+| `requireHumanSignoff` | 模型永不批准门禁；实名的人记录结论，测试/评审证据链在门禁上，通过时备注可选、拒绝时必填 |
+| `allowRiskAcceptance` | 高风险发布可以在唯一实名签字人之外记一条带理由的风险接受；它是审计备注，不是第二个签名 |
+| `maxContextFiles` | 随 diff 附带的只读仓库文件；默认 6，`0` 表示只给 diff |
+| `maxContextChars` | 上下文部分的字符硬上限；默认 48000 |
+| `rules` | 追加到评审包的团队规则，可选用路径 glob 限定 |
+| `knownNonIssues` | 已接受的非问题，按路径 glob 加可选问题文本匹配（`src/generated/** | 自动生成 | 生成代码`）。命中的发现仍然可见但永不卡门禁；只有路径的规则整个路径都静默 |
+| `sastBaseline` | 默认 `.dsh/sast-baseline.json`。每条 SAST 命令都以 `DSH_SAST_BASELINE` 收到它，让工具只报新增发现 |
+| `confidenceThreshold` | 低于该模型自报置信度的发现标为忽略；`0` 关闭过滤 |
+| `maxReviewTokens` | 每轮 token 上限；默认 250000。缺用量会卡门禁，因为预算没法核 |
+| `maxReviewMinutes` | 每轮墙钟上限；默认 `0`（不限）。`0` 显式关闭；设正值后，没记录时长的轮次卡门禁 |
 
-The check kinds are `typecheck`, `build`, `unit`, `integration`, `sast`, `secret`, `dependency`, `mutation`, `property`, `differential`, `fuzz` and `formal`. A command line may declare its kind (`mutation: npx stryker run`); otherwise the runtime classifies it from the command text. The policy never installs a mutation runner or a formal verifier by itself: the project supplies the command that actually exists in its language and toolchain.
+检查种类有 `typecheck`、`build`、`unit`、`integration`、`sast`、`secret`、`dependency`、`mutation`、`property`、`differential`、`fuzz`、`formal`。命令行可以自己声明种类（`mutation: npx stryker run`），否则运行时按命令文本分类。策略从不自己装变异测试器或形式验证器：项目提供它语言和工具链里真实存在的命令。
 
-## Single-model and multi-model
+## 单模型与多模型
 
-The policy has two independence levels:
+策略有两级独立性：
 
-- **`single-model`**: the reviewer is the same model, but runs in a fresh session with only the packet. This is the fallback when only one model is configured. The gate relies on deterministic evidence and a person, not on the model's self-assessment.
-- **`multi-model`**: the reviewer must run on a different model from the author, and the reviewer role must carry an **explicit** model assignment. The runtime records a model fingerprint (`provider`, `model`, optional `reasoningEffort`, `family`, `variant`) on every staffed member and every review pass. The code-review and release gates block when a required pass has no fingerprint, uses the author's model, the reviewer model was merely inherited from the global default, or the number of distinct reviewer models is below `minReviewerModels`.
-- **`auto`**: multi-model is enforced only when the reviewer role was explicitly staffed with a second model. If the reviewer only inherits the global executor default, the project stays single-model; a default Pro model cannot enter the multi-model path by itself.
+- **`single-model`**：评审还是同一个模型，但在全新会话、只拿评审包里跑。只配了一个模型时的回落。门禁靠确定性证据和人，不靠模型自评。
+- **`multi-model`**：评审必须跑在与作者不同的模型上，且评审岗位必须有 **显式** 模型指派。运行时给每个上场的成员和每轮评审记录模型指纹（`provider`、`model`、可选 `reasoningEffort`、`family`、`variant`）。必需轮次没有指纹、用了作者模型、评审模型只是从全局默认继承、或不同评审模型数低于 `minReviewerModels` 时，代码评审和发布门禁卡住。
+- **`auto`**：只有评审岗位被显式配了第二个模型才强制多模型；评审只继承全局执行器默认时，项目仍是单模型，默认的 Pro 模型不能自己进多模型路径。
 
-The `Pro` / `Flash` choice is not hard-coded anywhere. The reviewer runs exactly the model the user assigned to that digital employee. If the primary reviewer model is unavailable, a project reviewer ticket does **not** use the global fallback model: the ticket fails and the gate stays blocked. Falling back to Pro would turn a cross-model review back into a same-model review while the record still claimed otherwise.
+`Pro` / `Flash` 的选择没有硬编码在任何地方。评审跑的就是用户指派给那个数字员工的模型。主评审模型不可用时，项目评审工单 **不会** 用全局备用模型：工单失败、门禁保持卡住。回落到 Pro 会把跨模型评审变回同模型评审，而记录还声称是跨模型。
 
-Model independence is established from the staffing, not from a self-declared label in the review JSON. Each digital employee can already carry its own model override. The project records both the model and whether it was explicit or inherited; only an explicit reviewer model counts toward `auto`. A human-only manual review has no model fingerprint and therefore cannot satisfy a multi-model gate.
+模型独立性由编制建立，不由评审 JSON 里自报的标签建立。每个数字员工本来就可以带自己的模型覆盖。项目同时记录模型和它是显式还是继承；只有显式评审模型才算进 `auto`。纯人工评审没有模型指纹，所以满足不了多模型门禁。
 
-The blind packet does not name the author or the author's model. The reviewer is told only that the ticket should run on a different model; the runtime records the actual fingerprint and blocks an author-identical pass. Asking the reviewer to self-declare "I am independent" would add a claim without adding evidence, so the prompt deliberately leaves that to the gate.
+盲评审包不写作者，也不写作者的模型。评审只被告知该工单应在不同模型上跑；运行时记录真实指纹并卡住与作者相同的轮次。让评审自报“我是独立的”只会多一句声明、不多一分证据，所以提示词故意把这件事留给门禁。
 
-Two fingerprints being different does not automatically make them independent. The key is still `provider/model`, so `Pro` and `Flash` from the same vendor count as two models, but they share a vendor and much of their training and tuning. Each model may also carry optional `family` (training lineage, e.g. `deepseek`) and `variant` (size label, e.g. `flash` or `pro`). The panel compares family when present, falls back to provider when absent, and shows an advisory when the reviewer and implementer share a family. It does not block `Pro` + `Flash`, because that is still the second model the user explicitly configured, but it does not call it strong independence either.
+两个指纹不同，不自动等于独立。键仍是 `provider/model`，所以同厂商的 `Pro` 和 `Flash` 算两个模型，但共享厂商和大量训练、调优。每个模型还可以带可选 `family`（训练谱系，比如 `deepseek`）和 `variant`（尺寸标签，比如 `flash` 或 `pro`）。面板有 family 时比 family，没有就比 provider，评审与实现同族时给提示。它不卡 `Pro` + `Flash`，因为那仍是用户显式配的第二个模型，但也不把它叫强独立。
 
-`minReviewerModels` defaults to 1 so a project with one explicit second model can use the mode. On a high-risk project with `reviewPasses: 2`, that means both checklists may be run by the same reviewer model. The two passes are still separate tickets, separate sessions and separate checklists, but they are **checklist independence, not model independence**. The panel advises setting `minReviewerModels: 2` for high risk when a second reviewer model is available; it never raises the requirement by itself. With one model, `single-model` remains valid: fresh session, packet only, deterministic evidence and a human signature.
+`minReviewerModels` 默认 1，这样只有一个显式第二模型的项目也能用该模式。高风险项目 `reviewPasses: 2` 时，这意味着两份清单可能由同一个评审模型跑。两轮仍是独立工单、独立会话、独立清单，但那是 **清单独立，不是模型独立**。面板会建议高风险且有两个评审模型时设 `minReviewerModels: 2`，但从不自己抬高要求。只有一个模型时，`single-model` 仍然成立：全新会话、只给评审包、确定性证据加人工签字。
 
-## Review metrics
+## 评审指标
 
-When a pass is recorded, the project recomputes descriptive metrics: completed/failed passes, blocking findings, unique blocking findings, resolved blocking findings, distinct reviewer models, same-family vs cross-family passes, ignored findings, low-confidence findings, reviewer tokens, reviewer minutes, passes over a configured budget, passes whose budget cannot be verified, `disagreementRate` and `rescueRate`.
+记录一轮评审后，项目重算描述性指标：完成/失败轮次、阻塞发现、唯一阻塞发现、已解决阻塞发现、不同评审模型数、同族与跨族轮次、被忽略发现、低置信发现、评审 tokens、评审分钟、超出配置预算的轮次、预算无法核实的轮次、`disagreementRate` 和 `rescueRate`。
 
-`disagreementRate` is `1 - Jaccard` of the two passes' blocking findings (`file:line:issue`); it is `null` until both passes exist or when neither pass found a blocking issue. `rescueRate` is resolved unique blocking findings divided by unique blocking findings; it is `null` when there were no blocking findings. These are **observation proxies**, not gate inputs and not proof that a defect would have shipped. They answer "are the reviewers finding different things and are those findings later confirmed", not "is the code correct".
+`disagreementRate` 是两轮阻塞发现（`file:line:issue`）的 `1 - Jaccard`；两轮都还没出现、或都没发现阻塞问题时为 `null`。`rescueRate` 是已解决的唯一阻塞发现除以唯一阻塞发现；没有阻塞发现时为 `null`。这些是 **观察代理**，不是门禁输入，也不证明缺陷本来会流出。它们回答“评审们是否发现了不同问题、这些问题后来是否被确认”，不回答“代码对不对”。
 
-A different model is not a correctness proof. It reduces correlated blind spots; it does not replace tests, mutation, acceptance review or the human signature.
+不同模型不是正确性证明。它降低相关盲区，替代不了测试、变异、验收评审和人的签字。
 
-## Repository context, rules and false-positive control
+## 仓库上下文、规则与误报控制
 
-A diff-only reviewer misses the caller, shared type or contract that the changed hunk breaks. Before the packet is built, `src/app/review-context.ts` collects a bounded read-only context set in priority order: changed files, direct relative imports of changed files, then files whose text mentions a changed file name. It never reads git history, commit messages, the implementer's report or unrelated repository content. Component, dependency, build, vendor, lock and binary paths are skipped; one file is capped at 700 lines / 40000 characters and the whole set is capped by `maxContextFiles` and `maxContextChars`. A path that escapes the worktree is refused. The reviewer is told that missing context must produce `coverage: partial`, not a guess.
+只看 diff 的评审会漏掉被改代码块破坏的调用方、共享类型或契约。构建评审包之前，`src/app/review-context.ts` 按优先级收集有界的只读上下文：改动文件、改动文件的直接相对导入、正文提到改动文件名的文件。它永不读 git 历史、提交信息、实现者报告或无关仓库内容。组件、依赖、构建、vendor、锁文件和二进制路径跳过；单文件上限 700 行 / 40000 字符，整组受 `maxContextFiles` 和 `maxContextChars` 限制。越出 worktree 的路径拒绝。评审被告知：缺上下文必须写 `coverage: partial`，不能猜。
 
-`rules` lets the team add its own review rules, optionally scoped with a glob (`src/auth/** | 鉴权失败必须返回 403`). Only rules matching at least one changed file enter the packet, and each finding can name the rule it violated. `knownNonIssues` is a separate list matched by path glob and optional issue text (`src/generated/**` silences that path; `src/generated/** | 自动生成 | 生成代码` only silences findings whose issue contains that text): a matching finding remains in the audit trail but is marked `ignored` and excluded from gate blockers. `confidenceThreshold` does the same for findings whose model-reported confidence is below the floor. Missing confidence is not treated as low confidence, because absence of a score is not evidence of a false positive.
+`rules` 让团队加自己的评审规则，可用 glob 限定（`src/auth/** | 鉴权失败必须返回 403`）。只有匹配至少一个改动文件的规则进包，每条发现可以点名它违反的规则。`knownNonIssues` 是另一张表，按路径 glob 加可选问题文本匹配（`src/generated/**` 静默整个路径；`src/generated/** | 自动生成 | 生成代码` 只静默问题文本含该串的发现）：命中的发现留在审计里但标 `ignored`，不算门禁阻塞。`confidenceThreshold` 对低于下限的发现做同样的事。缺置信度不当低置信，因为没分数不是误报的证据。
 
-Findings are de-duplicated within a pass by `file:line:issue`; the strongest severity and highest confidence survive. A human can triage one finding as **resolved**, **ignored** (accepted non-issue) or **open** again. Triage changes only the review record and the blocker calculation; it never edits code and never hides the finding. Known non-issues and low-confidence filters do not remove findings from the record either. Editing a project's policy re-applies the known-non-issue and confidence rules to recorded findings, but a finding a person already triaged keeps that human decision instead of being silently overridden.
+一轮之内按 `file:line:issue` 去重，保留最强严重度和最高置信度。人可以把一条发现分诊为 **已解决**、**忽略（接受为非问题）** 或重新 **打开**。分诊只改评审记录和阻塞计算，永不改代码，也永不隐藏发现。已知非问题和低置信过滤同样不从记录里删发现。改项目策略会把已知非问题和置信规则重新应用到已记录发现，但人已经分诊过的保留人的决定，不会被静默覆盖。
 
-The PR export is explicit, never automatic. `POST governance/projects/:id/pull-request/review-comments` posts one summary comment plus best-effort inline comments for open `critical`/`major` findings that have a line number. GitHub rejects a line outside the diff; that failure is collected in `errors` and the summary still posts. The summary lists blocking findings, accepted non-issues, the reviewer model and the coverage status, and states that it is AI evidence, not a gate approval.
+导出到 PR 是显式动作，永不自动。`POST governance/projects/:id/pull-request/review-comments` 发一条汇总评论，并对有行号的未解决 `critical`/`major` 发现尽力发行内评论。GitHub 会拒绝 diff 之外的行号，这种失败收进 `errors`，汇总照发。汇总列出阻塞发现、已接受非问题、评审模型和覆盖状态，并声明这是 AI 证据，不是门禁批准。
 
-## Cost and time
+## 成本与时间
 
-`maxReviewTokens` and `maxReviewMinutes` are per-pass ceilings, defaulting to 250000 tokens and 30 minutes. When either is configured, a pass with no recorded usage or duration **blocks** the gate, because the budget cannot be verified; a pass over the ceiling also blocks. `0` disables each ceiling explicitly. This is deliberately a gate input rather than a dashboard warning: an unmeasured review cannot claim to have met a cost constraint. The panel shows tokens, minutes and the number of over-budget passes.
+`maxReviewTokens` 和 `maxReviewMinutes` 是可选每轮上限。token 默认 250000，分钟默认 `0` 即不限墙钟。某上限设成正值后，没记录用量或时长的轮次 **卡住** 门禁，因为预算没法核；超上限的轮次也卡。`0` 显式关闭对应上限。这是刻意做成门禁输入而不是看板警告：没测量的评审不能声称满足了成本约束。面板显示 tokens、分钟和超预算轮次数。
 
-## How a review runs
+## 一轮评审怎么跑
 
-1. The implementer ticket ends and its worktree contains the change.
-2. Before the reviewer ticket is dispatched, the runtime builds a packet from `git diff` (committed, working and staged changes), the acceptance criteria, the recorded tool checks, and a bounded read-only context set (changed files, direct relative imports, mentioners) plus the applicable team rules and known non-issues. Untracked text files are added as new-file hunks (binary files are skipped), so a new-file change is reviewable rather than invisible.
-3. The reviewer gets the packet and one absolute result path outside the worktree. It is told not to read git history, the implementer's report, upstream worktrees or the first review's conclusion.
-4. The reviewer submits the result through `orchestrator_review_submit` with `checklist`, `verdict`, `coverage`, `summary` and `findings` (`severity`, `file`, `line`, `issue`, `evidence`). The reviewer has `write=false`, so the host validates the payload and writes the pass result to the review file itself; the tool is registered only on a code-review ticket. The runtime stamps the reviewer's actual staffing model onto the recorded pass.
-5. The runtime reads that file when the ticket ends. A missing or malformed file is recorded as a **failed** pass, not as an approval. A checklist mismatch is also a failed pass.
-6. A second pass, when required, uses the `spec` checklist: acceptance coverage, boundaries, compatibility and regressions. It is a new ticket and a new session; it does not see pass one's result.
+1. 实现工单结束，worktree 里带着改动。
+2. 派评审工单之前，运行时用 `git diff`（已提交、工作区、暂存）、验收标准、已记录工具检查、有界只读上下文（改动文件、直接相对导入、提及者）加适用团队规则和已知非问题，构建评审包。未跟踪的文本文件按新文件块加入（二进制跳过），这样新增文件可评审，而不是隐身。
+3. 评审拿到包，以及 worktree 之外一个绝对结果路径。它被告知不要读 git 历史、实现者报告、上游 worktree 或第一轮结论。
+4. 评审通过 `orchestrator_review_submit` 提交结果：`checklist`、`verdict`、`coverage`、`summary`、`findings`（`severity`、`file`、`line`、`issue`、`evidence`）。评审是 `write=false`，宿主校验负载并自己把轮次结果写进评审文件；该工具只在代码评审工单上注册。运行时把评审实际的上场模型盖到记录的轮次上。
+5. 工单结束时运行时读那个文件。文件缺失或畸形记为 **失败** 轮次，不是批准；清单不匹配也算失败。
+6. 需要第二轮时用 `spec` 清单：验收覆盖、边界、兼容性和回归。新工单、新会话，看不到第一轮结果。
 
-Only after every required pass, and only when each has `coverage: complete`, no unresolved `critical`/`major` findings, and the deterministic checks meet the policy does the code-review gate become passable.
+只有所有必需轮次都完成、每轮 `coverage: complete`、没有未解决的 `critical`/`major` 发现、确定性检查满足策略，代码评审门禁才可过。
 
-## What blocks a gate
+## 什么会卡住门禁
 
-| Gate | Blocking evidence |
+| 门禁 | 阻塞证据 |
 | --- | --- |
-| Security | A high-risk project's `security-review` task is not done, or the independent security gate has no named evidence. It runs before implementation and is owned by the security role |
-| Code review | Missing pass, failed verdict, partial coverage, unresolved non-ignored major/critical finding, two passes with the same checklist, a configured but unrecorded token/time budget or an over-budget pass, a packet diff beyond the whole-packet cap, and in multi-model mode a missing/author-identical reviewer model or too few distinct reviewer models. Known non-issues and findings below the confidence floor are excluded |
-| QA | Missing, failed or below-threshold deterministic check (mutation excluded until release) |
-| Release | All code-review and QA blockers, mutation below threshold, and a high-risk release with no named human signer |
+| 安全 | 高风险项目的 `security-review` 任务没做完，或独立安全门禁没有具名证据。它在实现之前跑，由安全岗位拥有 |
+| 代码评审 | 缺轮次、结论失败、覆盖不完整、未解决的未忽略 major/critical 发现、两轮用同一清单、配了但没记录的 token/时间预算或超预算轮次、整包 diff 超上限，以及多模型模式下评审模型缺失/与作者相同或不同评审模型太少。已知非问题和低于置信下限的发现排除在外 |
+| QA | 确定性检查缺失、失败或低于阈值（变异在发布前不算） |
+| 发布 | 所有代码评审和 QA 阻塞、变异低于阈值、高风险发布没有具名人类签字人 |
 
-The blockers are attached to each gate as `gate.blockers`, so the panel can show what is missing before a person tries to approve. The approve endpoint recomputes them and refuses with the same list.
+阻塞项挂在各门禁的 `gate.blockers` 上，面板在人尝试批准前就能看到缺什么。批准接口会重算，并用同一份清单拒绝。
 
-## What this does not prove
+## 这不能证明什么
 
-In single-model mode the reviewer is still the same model. A passing review means "this model, with a bounded packet and no production history, did not find a blocking defect", not "the code is correct". In multi-model mode the probability of a shared blind spot is lower, but a passing review still means "these two models did not find a blocking defect"; it is not proof of correctness. The deterministic layer carries the claims whose answer is known; the human carries the release decision. Formal verification is supported as an optional check kind, but a verifier accepting a specification does not prove the specification matches the requirement, so it does not replace acceptance review.
+单模型模式下评审还是同一个模型。评审通过只意味着“这个模型在有界评审包、没有生产历史的条件下没找到阻塞缺陷”，不意味着“代码正确”。多模型模式下共享盲区的概率更低，但通过仍只意味着“这两个模型没找到阻塞缺陷”，不是正确性证明。确定性层承担“答案已知”的主张；人承担发布决定。形式验证作为可选检查种类支持，但验证器接受一份规格，不证明规格符合需求，所以它替代不了验收评审。
 
-For the same reason, this feature does not add a second account or a second role as a substitute for independence. Risk acceptance is explicit, recorded with an actor, a reason and a scope, and never relaxes deterministic evidence.
+同理，这个功能不拿第二个账号或第二个角色当独立性的替代。风险接受是显式的，记录操作者、理由和范围，永不放宽确定性证据。
 
-## Deliberately not automatic
+## 刻意不自动化的
 
-Some research-backed techniques are not enabled by default because they either multiply cost or require a tool the target project does not have:
+一些有研究支撑的技术默认不开，因为它们要么成倍增加成本，要么需要目标项目没有的工具：
 
-- **Candidate generation and execution selection** (CodeT-style): the project DAG still uses one implementer worktree per item. Generating several candidates and selecting by test execution would multiply tokens and branch management; the current model already gets external selection from the deterministic checks on the single candidate.
-- **Auto-installing mutation or formal tools**: the policy names the command kind and the floor, but the project supplies the command that exists in its language. A universal mutation runner would silently produce a misleading score.
-- **Generated property/metamorphic suites as trusted evidence**: the check kinds accept them, but they must run as commands and pass; a model-written test that never fails on a mutant does not satisfy mutation.
-- **Buying or routing a second model automatically**: multi-model mode is opt-in and uses models the operator has already configured on digital employees. It never purchases a provider or silently sends a review to a model the operator did not enable.
+- **候选生成与执行选择**（CodeT 式）：项目 DAG 仍是每个工作项一个实现 worktree。生成多个候选再按测试执行选，会成倍增加 token 和分支管理；现有模型已经从单候选的确定性检查拿到外部选择。
+- **自动安装变异或形式工具**：策略只点名命令种类和下限，项目提供它语言里真实存在的命令。通用变异测试器会悄悄给出误导性分数。
+- **把生成的属性/蜕变测试当可信证据**：检查种类接受它们，但必须作为命令跑并通过；模型写的测试在变异体上永不失败，满足不了变异要求。
+- **自动购买或路由第二个模型**：多模型模式是 opt-in，用的是操作者已经配在数字员工上的模型。它绝不购买提供商，也绝不悄悄把评审发给操作者没启用的模型。
 
-These are outer-loop improvements. They do not replace the gate that this document describes, and none of them makes a same-model review independent by itself.
+这些是外环改进，不替代本文描述的门禁，也没有一项能让同模型评审自己变独立。
 
-## Surface
+## 接口
 
-- `POST governance/projects/:id/reviews/:pass` records a manual review result when a reviewer cannot write the file; an optional `model` fingerprint is accepted but the staffing model wins when both exist. It also accepts `tokens`, `durationMs` and per-finding `confidence` / `rule`.
-- `POST governance/projects/:id/reviews/:pass/findings/:findingId` triages one finding as `open`, `resolved` or `ignored` with an optional note.
-- `POST governance/projects/:id/pull-request/review-comments` posts the recorded pass to the attached PR: one summary plus best-effort inline comments, with non-fatal inline errors.
-- `PUT governance/projects/:id/verification` updates an existing project's policy in place, preserving recorded checks and reviews.
-- `POST governance/projects/:id/risk-acceptance` records a high-risk single-model or one-signer acceptance with a reason of at least 10 characters.
-- `POST governance/projects/:id/quality/run` accepts `commands` or typed `checks` and records each kind, output and mutation score.
-- The panel shows the policy and effective mode, team model fingerprints, context/rules/known-non-issue counts, pending packet size including context files, checks, review passes and their models, token/minute budgets, findings with triage buttons and per-gate blockers; the project form and the detail page can set `auto`, `single-model` or `multi-model`, the minimum distinct reviewer models, pass count, diff cap, context caps, team rules, known non-issues, confidence floor, token/time ceilings and mutation floor.
+- `POST governance/projects/:id/reviews/:pass`：评审写不了文件时记录人工评审结果；可选 `model` 指纹，两者都有时以上场模型为准。也接受 `tokens`、`durationMs` 和每条发现的 `confidence` / `rule`。
+- `POST governance/projects/:id/reviews/:pass/findings/:findingId`：把一条发现分诊为 `open`、`resolved` 或 `ignored`，可带备注。
+- `POST governance/projects/:id/pull-request/review-comments`：把记录的轮次发到关联 PR：一条汇总加尽力行内评论，行内错误不致命。
+- `PUT governance/projects/:id/verification`：原地更新已有项目策略，保留已记录检查和评审。
+- `POST governance/projects/:id/risk-acceptance`：记录高风险单模型或单签字人的接受，理由至少 10 个字符。
+- `POST governance/projects/:id/quality/run`：接受 `commands` 或带类型的 `checks`，记录每种、输出和变异分数。
+- 面板显示策略与生效模式、团队模型指纹、上下文/规则/已知非问题计数、待评包大小（含上下文文件）、检查、评审轮次及其模型、token/分钟预算、带分诊按钮的发现和每道门禁的阻塞项；项目表单和详情页可以设 `auto`、`single-model`、`multi-model`、最少不同评审模型数、轮次数、diff 上限、上下文上限、团队规则、已知非问题、置信下限、token/时间上限和变异下限。
 
-## Tests
+## 测试
 
-`tests/project-verification.spec.ts` covers policy defaults, explicit-zero normalization, command classification, mutation parsing, diff chunking, packet contents with rules/context/known non-issues, the two-checklist requirement, failed/partial reviews, deterministic evidence, risk acceptance, the `auto` mode transition, same-model/author-identical rejection, the minimum distinct reviewer-model floor, glob matching, de-duplication, confidence and known-non-issue filtering, human triage, token/time budget blockers and the PR comment body/export. `tests/review-context.spec.ts` covers context priority, caps, skipped paths and refusal to read outside the worktree. `tests/projects.spec.ts` keeps the legacy `enforced: false` path and the one-signer release behavior. `tests/docs.spec.ts` checks that this module and test are listed in [007 Architecture](007-architecture.md).
+`tests/project-verification.spec.ts` 覆盖策略默认值、显式零归一化、命令分类、变异解析、diff 切块、带规则/上下文/已知非问题的评审包内容、双清单要求、失败/部分评审、确定性证据、风险接受、`auto` 模式切换、同模型/同作者拒绝、最少不同评审模型下限、glob 匹配、去重、置信与已知非问题过滤、人工分诊、token/时间预算阻塞、PR 评论正文/导出。`tests/review-context.spec.ts` 覆盖上下文优先级、上限、跳过的路径和拒绝读 worktree 之外。`tests/projects.spec.ts` 保留遗留 `enforced: false` 路径和单签字人发布行为。`tests/docs.spec.ts` 检查本模块和测试列在 [007 架构](007-architecture.md) 里。

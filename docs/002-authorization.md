@@ -1,155 +1,157 @@
-# 002 Authorization
+# 002 授权
 
-Authorization determines who may start work and what that work may include. This document builds on [001 Domain model](001-domain.md).
+*最后核对：2026-12-02*
 
-The host enforces allowed lists, rules and Mandates. Messages, comments and quoted documents are inputs to a decision; they cannot change those permissions.
+授权决定谁可以发起工作、这件工作可以包含什么。本文建立在 [001 领域模型](001-domain.md) 之上。
 
-## Two paths for a Trigger
+宿主负责执行白名单、规则和授权。消息、评论和被引用的文档只是决策的输入，不能改变这些权限。
 
-### Eval: deciding whether to start work
+## 触发的两条路径
 
-The Source records whether a message addresses the agent: `mention` for a mention of the bot or agent account, and `direct` for a direct message. The gate checks the sender and the Source's Policy:
+### 评估：决定是否开工
 
-- An allowed person who addresses the agent makes an explicit request.
-- A person's follow-up on a Thread with Tickets follows the rules below.
-- Other human messages use the admission table for their receiving scope.
-- A bot on the Source's bot list can produce an inferred candidate, never an explicit request. Other bots are not admitted.
+来源记录一条消息是否指向 agent：`mention` 表示提到了机器人或 agent 账号，`direct` 表示私聊。准入层检查发送者与来源的策略：
 
-### Subscriptions: continuing existing work
+- 白名单上的人指向 agent，构成明确请求。
+- 人在已有工单的线程上跟进，按下文规则处理。
+- 其他人类消息按接收范围查准入表。
+- 来源机器人名单上的机器人可以产生推断候选项，永远不能产生明确请求；其他机器人不予准入。
 
-Every message on a subscribed Thread reaches its subscribed Tickets as context, including messages from bots and CI. This delivery bypasses the gate and grants no new authority. Each Ticket remains limited by its Mandate.
+### 订阅：继续已有工作
 
-A person's message on a Ticket's own Thread belongs to that Ticket's Executor to decide. The same applies when the main Session attaches a message to a Ticket. While an Executor owns the message, it takes no Eval and gets no Decision. Each Executor either handles the request within its Ticket's scope or hands it back for routing elsewhere.
+订阅线程上的每条消息都会作为上下文到达订阅它的工单，包括机器人和 CI 的消息。这种投递绕过准入层，不授予新权限。每张工单仍受自己的授权限制。
 
-Ownership continues while the Ticket is live, even if a person removes its Subscription. It also covers an ended Ticket that was not stopped by a person and has the message waiting to resume it.
+人发在工单自己线程上的消息，归该工单的执行器决定。主 Session 把消息挂到某张工单时同理。消息归执行器所有期间，不经过评估、也不产生决定；执行器要么在工单范围内处理，要么交回以便另行路由。
 
-The main Session receives a follow-up notice. While an Executor owns the message, the main Session may only stop work on the person's request; accept, attach, ignore and requeue are refused. A stop still passes through the gate with the follow-up strength described below.
+归属关系在工单存活期间一直有效，即使有人删掉了它的订阅。它也覆盖“未被人停掉、且有消息正等它恢复”的已结束工单。
 
-### Handing back and releasing follow-ups
+主 Session 会收到跟进通知。消息归执行器所有时，主 Session 只能按当事人要求停止工作；接单、挂载、忽略、重新排队都会被拒绝。停止仍要过准入层，强度按下文“跟进”规则。
 
-An Executor hands a message back once when it asks for work beyond the Ticket's scope or belongs to another Ticket. The Ticket keeps its Subscription. If an attached Thread is unrelated, the Executor hands back the messages it owns there.
+### 交回与释放跟进
 
-A message goes to a fresh Eval only after no Ticket still owns it. Its candidate includes the Executors' reasons. The gate judges it as an ordinary message on that Thread, and the main Session can accept it, attach it elsewhere or ignore it. Handing back a message the Ticket did not own, such as a bot message or one a person already sent to Eval, queues nothing.
+执行器只在两种情况下交回消息一次：请求超出工单范围，或消息属于另一张工单。工单保留订阅。如果挂载的线程无关，执行器把那里归它所有的消息交回。
 
-When a Ticket ends, it releases follow-ups its Executor did not read or take up. These include messages never delivered to the Executor and messages delivered after its last Report or turn end, provided it neither acknowledged, answered nor handed them back. Each released message goes to Eval when no other Ticket owns it. A stop ends only the stopped Ticket's work.
+只有当没有任何工单再拥有这条消息时，它才进入新的评估；候选项里带上各执行器给出的理由。准入层按该线程上的普通消息判断，主 Session 可以接单、挂到别处或忽略。交回一条工单本来就不拥有的消息（比如机器人消息，或人已经发给评估的消息）不会排任何队。
 
-A stopped Ticket does not send its stop message to Eval again unless another Ticket handed it back. The main Session that stopped it may accept the rest of the message as new work.
+工单结束时，释放执行器没读过、没接手的跟进，包括从未投递给执行器的消息，以及在最后一次报告或回合结束之后才投递、而执行器既没确认、没回答、也没交回的消息。每条被释放的消息，在没有其他工单拥有它时进入评估。停止只结束被停那张工单的工作。
 
-A person can send an owned follow-up to Eval from the panel. If the main Session then attaches it back to a live Ticket, the Executor receives it again. The panel also offers re-evaluation when no effective judgement covers the message.
+被停的工单不会把自己的停止消息再发给评估，除非是另一张工单交回的。停掉它的主 Session 可以把消息剩余部分当新工作接单。
 
-### Context-only subscriptions
+人可以从面板把一条已归属的跟进送去评估。若主 Session 随后又把它挂回在途工单，执行器会再次收到。没有有效判断覆盖该消息时，面板也会提供“重新评估”。
 
-An Executor can follow a related Thread, such as another Issue or pull request, for context. Its messages reach the Ticket but grant no authority or follow-up strength. Human messages there do not resume an ended Ticket unless the main Session attaches a message from that Thread. Notes from the main Session about other work are also context only.
+### 仅作上下文的订阅
 
-Human messages that reach no Ticket, including Threads whose Tickets were stopped by a person, take the Eval path. Bot messages take that path independently of their delivery to subscribed Tickets.
+执行器可以为看上下文而跟一个相关线程，比如另一个 Issue 或 PR。那里的消息会到达工单，但不授予权限、也不给跟进强度。除非主 Session 把该线程上的一条消息挂过来，否则那里的人类消息不会恢复已结束工单。主 Session 关于其他工作的备注也只是上下文。
 
-## Strength
+没有到达任何工单的人类消息（包括工单被人停掉的线程），走评估路径。机器人消息无论是否投递给订阅工单，都独立走评估路径。
 
-| Strength | Cases |
+## 强度
+
+| 强度 | 情形 |
 | --- | --- |
-| explicit | A person on the list addresses the agent, or follows up on a Thread that already has a Ticket; a cell of the admission table set to explicit request |
-| inferred | A person not on the list follows up on a Thread with a Ticket, unless their cell of the admission table is explicit; a cell of the admission table set to inferred candidate; a message of a bot on the Source's bot list that addresses the agent or arrives where the Source receives every message |
-| not admitted | Any other bot's message, everything the admission table ignores, and every inferred case while the accept mode is `off` |
+| 明确 explicit | 白名单上的人指向 agent，或在已有工单的线程上跟进；准入表某格设为“明确请求” |
+| 推断 inferred | 不在名单上的人在已有工单的线程上跟进（除非该格设为明确）；准入表某格设为“推断候选”；来源机器人名单上的机器人指向 agent，或在来源接收全部消息的范围里发言 |
+| 不准入 | 其他机器人的消息、准入表忽略的一切，以及 `off` 模式下所有推断情形 |
 
-For an unlisted person, an explicit admission cell takes precedence even on a Thread with Tickets and works in every accept mode. Otherwise their follow-up is inferred and is not admitted in `off` mode. Messages on Threads followed only for context use the admission table instead of follow-up strength.
+对不在名单上的人，明确格优先，即使在已有工单的线程上也生效，且在任何接单模式下都有效。否则其跟进为推断，`off` 模式下不准入。仅在上下文线程上的消息按准入表处理，不用跟进强度。
 
-## Admission
+## 准入
 
-Each Source's Policy has an admission table. Its rows are receiving scopes:
+每个来源的策略有一张准入表，行是接收范围：
 
-- **Feishu:** each configured chat, other chats the bot receives mentions from, and direct messages. Other chats are received only when **其他群** is set to **仅 @** on the Feishu card.
-- **GitHub:** new Issues, new pull requests, comments and the default branch's CI.
+- **飞书**：每个已配置的群、机器人收到 @ 的其他群、私聊。其他群只有在飞书卡片上把 **其他群** 设为 **仅 @** 时才接收。
+- **GitHub**：新 Issue、新 PR、评论、默认分支 CI。
 
-A row has up to three cells. Each cell decides whether a message becomes an explicit request, an inferred candidate or nothing:
+一行最多三格，每格决定消息变成明确请求、推断候选，还是什么都不做：
 
-| Cell | Choices | Default |
+| 格 | 可选 | 默认 |
 | --- | --- | --- |
-| On the list, not addressing the agent | inferred, ignore | inferred |
-| Not on the list, addressing the agent | explicit, inferred, ignore | ignore |
-| Not on the list, not addressing the agent | inferred, ignore | ignore |
+| 在名单上、未指向 agent | 推断、忽略 | 推断 |
+| 不在名单、指向 agent | 明确、推断、忽略 | 忽略 |
+| 不在名单、未指向 agent | 推断、忽略 | 忽略 |
 
-Cells for unaddressed messages are available only where the Source receives every message, such as a Feishu chat set to **全部消息** or a GitHub scope with its receive-all switch enabled. A CI result has no sender, so its row offers only the last cell. Bot messages use the bot list instead of these cells.
+“未指向”的格只在来源接收全部消息时可用，比如设为 **全部消息** 的飞书群，或打开“接收全部”开关的 GitHub 范围。CI 结果没有发送者，所以那行只有最后一格。机器人消息走机器人名单，不走这些格。
 
-Setting the unlisted-addressed cell to explicit lets anyone in that scope request work by mentioning the agent. This can be useful for a dedicated support chat. Inferred candidates still depend on the accept mode. Follow-ups normally bypass this table, except that an explicit cell still grants explicit strength.
+把“不在名单但指向 agent”的格设为明确，该范围内的任何人都能通过 @ agent 发起工作，适合专门的支持群。推断候选仍受接单模式约束。跟进通常绕过准入表，但明确格仍能给它明确强度。
 
-The admission table is part of the Policy version. Weakening a cell does not immediately stop open Tickets accepted under it. It can revoke their Mandates when they are revalidated before resuming.
+准入表属于策略版本。放宽或收紧某一格不会立刻停掉按旧格接单的在途工单；在它们恢复前重新校验时，可能吊销授权。
 
-### Bots and automated reviewers
+### 机器人与自动评审
 
-The host recognizes GitHub Apps, logins ending in `[bot]`, and Feishu bots as bots. A Source can list bots such as `dependabot[bot]` whose messages may become inferred candidates. They must either address the agent or post in a scope that receives every message. They cannot make explicit requests or stop Tickets.
+宿主把 GitHub App、以 `[bot]` 结尾的登录名、飞书机器人识别为机器人。来源可以列出一批机器人（比如 `dependabot[bot]`），它们的消息可以成为推断候选。它们必须指向 agent，或在接收全部消息的范围里发言；不能发明确请求，也不能停工单。
 
-An automated reviewer using an ordinary account counts as a person to the host. Its comments reach subscribed Tickets and generate follow-up notices. Team prompt text must identify such accounts as automated reviewers.
+用普通账号的自动评审，在宿主眼里仍算人。它的评论会到达订阅工单并产生跟进通知。团队提示词必须写明哪些账号是自动评审。
 
-## Routing candidates
+## 路由候选项
 
-The main Session routes explicit candidates with `orchestrator_route`. One call can contain several accept, attach, stop or ignore decisions. Each item is processed independently: a refused item or a missing field does not prevent the others from running.
+主 Session 用 `orchestrator_route` 路由明确候选项。一次调用可以包含多个接单、挂载、停止或忽略决定。每条独立处理：某条被拒或字段缺失，不影响其他条执行。
 
-An inferred candidate normally needs a full assessment. There is one shortcut: if its card clearly touches no enabled rule, such as plain chat or unrelated discussion, the main Session may ignore it directly. The Decision records `ignoredFromCard` to distinguish this from a rule assessment. The main Session reads the enabled rules in its Policy prompt section.
+推断候选通常需要完整研判。只有一个捷径：如果它的卡片明显不涉及任何已启用规则（比如闲聊、无关讨论），主 Session 可以直接忽略，决定里记 `ignoredFromCard` 以区别于规则研判。主 Session 从自己的策略提示词段读取已启用规则。
 
-Accepting an inferred candidate always requires an assessment. Direct accept refuses a Trigger that the gate did not admit as explicit.
+接受推断候选一律需要研判。直接接单会拒绝准入层未判为明确的触发。
 
-## Accept mode and rules
+## 接单模式与规则
 
-The accept mode is part of the Policy:
+接单模式属于策略：
 
-| Mode | Effect |
+| 模式 | 效果 |
 | --- | --- |
-| `off` | Nothing inferred becomes a candidate, such as an unaddressed message, a bot's message or the follow-up of a person not on the list |
-| `observe` (default) | Inferred candidates are assessed; a positive assessment is recorded as ignore marked "would accept", and nothing is accepted |
-| `auto` | A positive assessment of an inferred candidate accepts it |
+| `off` | 一切推断都不成为候选，比如未指向的消息、机器人消息、不在名单者的跟进 |
+| `observe`（默认） | 推断候选照常研判；正向研判记录为“本会接单”的忽略，不真接 |
+| `auto` | 推断候选的正面研判直接接单 |
 
-Explicit requests work in every mode. Start in `observe` and switch to `auto` after reviewing the recorded Decisions. Each assessment judges every enabled rule exactly once, whether it matches or not. A proactive accept requires at least one matching rule.
+明确请求在任何模式下都有效。先 `observe`，看过记录的决定再切 `auto`。每次研判对每条已启用规则各判断一次，命中与否都要判。主动接单至少需要命中一条规则。
 
-Each rule describes a kind of proactive work. The Ticket's Mandate records the matched rules, and its Executor receives their names and instructions.
+每条规则描述一类主动工作。工单的授权记录命中的规则，执行器会收到规则名和说明。
 
-For that Ticket, a rule's process and communication requirements override the defaults. A silence rule can suppress an acknowledgement; a review rule can name the required reviewer and approval before merge. Requirements that apply to every Ticket belong in team prompt sections instead.
+对该工单，规则里的流程与沟通要求覆盖默认值：静默规则可以压掉确认；评审规则可以指定必须的评审人和合并前批准。适用所有工单的要求应写进团队提示词段。
 
-## Policy version
+## 策略版本
 
-Rules, accept mode and each Source's Policy form the Policy version. Every Mandate records the version under which it was accepted.
+规则、接单模式和每个来源的策略共同构成策略版本。每份授权记录它接单时的版本。
 
-A version change discards running Evals and queues their Triggers again. It also sends a policy-changed Input to each affected live Ticket. The Input explains whether:
+版本变更会作废在跑的评估并重新排队它们的触发，同时给每张受影响在途工单投递一条“策略已变更”输入，说明：
 
-- a matched rule changed, including its new text, or no longer applies;
-- the requester may no longer start work; or
-- proactive work is no longer accepted, for example because the mode changed from `auto`.
+- 命中的规则改了（附新文本），或不再适用；
+- 发起人已不能发起工作；
+- 或主动工作不再被接受，比如模式从 `auto` 改掉。
 
-Unaffected Tickets receive no notice. The change does not immediately revoke live Tickets' Mandates.
+不受影响的工单不会收到通知。变更不立刻吊销在途工单的授权。
 
-Source configuration is separate from Policy. It controls what enters the system: which chats are read and whether a scope receives all messages or only mentions. A Mandate records its Source and receiving scope. Resuming needs the Source to still listen to the Thread, but does not require it to still receive every message there.
+来源配置与策略分开。它决定什么进入系统：读哪些群、范围是收全部消息还是只收 @。授权记录它的来源和接收范围。恢复要求来源仍在监听该线程，但不要求仍接收那里的全部消息。
 
-Replies wait while their Source is off. They are dropped if the Source no longer listens to their destination.
+来源关闭期间，回复排队等待；如果来源不再监听目标地址，回复被丢弃。
 
-A condition on what the Executor may do with its own result, such as when it may merge, does not decide who may authorize work. It is part of the agent's instructions, not of the Policy.
+“执行器能对自己的结果做什么”这类条件（比如何时可以合并）不决定谁有权授权工作，属于 agent 指令，不属于策略。
 
-## Resume and stop
+## 恢复与停止
 
-An ended Ticket keeps its Mandate. A person's message on one of its own Threads can resume the same work without a new Eval or Decision, regardless of who sent it. Bots and CI do not wake ended Tickets. The Executor decides whether the request fits the scope and ends the round if it does not.
+已结束工单保留授权。人在它自己的某个线程上发消息，可以不经过新的评估或决定直接恢复同一件工作，不管消息是谁发的。机器人和 CI 不会唤醒已结束工单。执行器判断请求是否在范围内，不在就结束这一轮。
 
-Only three operations change a Mandate: accept creates it, a person's stop withdraws it, and failed revalidation revokes it. A Ticket stopped by a person stays ended and receives nothing more. Work requested there needs a new accept.
+只有三种操作会改变授权：接单创建它、人喊停撤回它、重新校验失败吊销它。被人停掉的工单保持结束，什么都收不到；要在那里做事需要新的接单。
 
-### Revalidation before resume
+### 恢复前的重新校验
 
-The Source must still listen to the original Thread. The remaining checks depend on the Mandate's basis:
+来源必须仍在监听原线程。其余检查取决于授权依据：
 
-- An explicit follow-up Mandate passes.
-- An inferred Mandate needs `auto` mode and its matched rules still enabled.
-- A Mandate admitted by a table cell must still receive at least its original strength under today's table and sender membership. Removing a sender from the list can therefore revoke a Mandate accepted through the listed-sender cell.
-- A bot's Mandate requires that bot to remain on the Source's bot list. Inferred table and bot Mandates also need `auto` mode and enabled matched rules.
-- Other Mandates require the sender to remain on the Source's allowed list.
+- 明确跟进授权直接通过。
+- 推断授权需要 `auto` 模式，且命中的规则仍启用。
+- 由准入表某格准入的授权，按今天的表和发送者资格，仍要能给出至少原强度。把人从名单移走，可能吊销通过“名单内”格接的授权。
+- 机器人授权要求该机器人仍在来源机器人名单上。推断表和机器人授权还需要 `auto` 模式与启用的命中规则。
+- 其他授权要求发送者仍在来源白名单上。
 
-If revalidation fails, the Ticket stays ended and takes none of its waiting messages. Each message is treated as having reached no Ticket; if no other Ticket owns it, it goes to Eval. The main Session is not told it reached a worker. This also applies after a processing pause. Attaching to the Ticket is refused, and further work requires a new accept.
+校验失败时，工单保持结束、不接收任何等待消息。每条消息按“没到达任何工单”处理；没有别的工单拥有它就进入评估。主 Session 不会被通知“已到达执行器”。处理暂停后同理。挂到该工单会被拒绝，继续做事需要新的接单。
 
-- **A person saying "stop" in a Thread is an ordinary Trigger,** and Eval decides stop. An Executor cannot declare that a person asked it to stop.
-- **Stop in the panel is a command.** It acts on the Ticket directly and is recorded as a manual stop.
-- **Waiting conditions belong to Sources.** A condition such as "no assignee for N hours" would be a Source that waits and checks again itself; Eval never waits.
+- **人在线程里说“停”是普通触发，** 由评估决定停止。执行器不能宣称有人要求它停。
+- **面板上的停止是命令，** 直接作用于工单，记为人工停止。
+- **等待类条件属于来源。** “N 小时无人认领”这种条件应做成一个自己反复等待、检查的来源；评估永远不等。
 
-## When Eval does not finish
+## 评估没跑完时
 
-The time limit starts when the candidate reaches the main Session. Time spent waiting for delivery does not count, and an undelivered candidate never expires.
+时限从候选项到达主 Session 开始算。等待投递的时间不计，未投递的候选项永不超时。
 
-An expired Eval queues its Triggers for another attempt. After two consecutive retries, the third expiry records `unavailable`. An assessment failure also records `unavailable`; a later Trigger can start a new Eval. A Policy change or a decision made against an outdated Policy records `unavailable` and immediately queues the batch under the current version.
+超时的评估把触发重新排队再试。连续两次重试后，第三次超时记录为 `unavailable`。研判失败也记 `unavailable`；后续触发可以开新的评估。策略变更、或基于过期策略做决定，都记 `unavailable` 并立刻按当前版本重排该批。
 
-The `evals` health entry reports unresolved unavailable Decisions from the last hour. `scripts/dsh-superagent status` includes that error.
+`evals` 健康项报告最近一小时未解决的 `unavailable` 决定，`scripts/dsh-superagent status` 会带上这个错误。
 
-The panel asks for human attention only when the unavailable Decision is less than 24 hours old, is still the latest Decision on its Thread, has not been dismissed, and the Thread is neither queued nor evaluating. A person can evaluate the Trigger again or dismiss the problem.
+只有当不可用决定距今不到 24 小时、仍是该线程最新决定、未被忽略、且线程既没排队也没在评估时，面板才会提请人工处理。人可以重新评估该触发，或忽略这个问题。

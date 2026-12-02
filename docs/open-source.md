@@ -1,38 +1,36 @@
-# Open-source release checklist
+# 开源发布检查清单
 
-This file records what is actually done, not what is planned. A checked item has an
-artifact in the repository; an unchecked item has none.
+这份文件记录实际做完的事，不是计划。勾上的项在仓库里有产物；没勾的没有。
 
-## Repository readiness
+## 仓库就绪情况
 
-| Item | Status | Evidence |
+| 项目 | 状态 | 证据 |
 | --- | --- | --- |
-| Public README with scope, quick start and limitations | Done | `README.md` |
-| License | Done | `LICENSE` (MIT, 2026) |
-| Contribution guide | Done | `CONTRIBUTING.md` |
-| Code of conduct | Done | `CODE_OF_CONDUCT.md` |
-| Security policy and threat model | Done | `SECURITY.md` |
-| Changelog | Done | `CHANGELOG.md` (0.4.0) |
-| CI workflow | Added, **not run on a public remote** | `.github/workflows/ci.yml` |
-| Dependency update bot | Added, not active | `.github/dependabot.yml` |
-| SBOM | Generated locally; CI uploads it | `sbom.json` (not committed) |
-| License gate | Passed | `docs/licenses.md`; 289 components, 277 allowed, 12 MPL-2.0, 0 forbidden, 0 unknown |
-| Secret heuristic | Passed | `node scripts/check-secrets.mjs`, 322 files |
-| Role live eval | Passed against a real model endpoint | `docs/role-live-baseline.md`; 84 calls (63 text + 21 tool trajectories), 21/21 roles, average 100 |
-| gitleaks history scan | **Not run** | CI only |
-| Git repository initialized | Done | `main`, root commit `6d06f52` |
-| Remote configured (private first) | Done | `origin` `github.com/1764364648/dsh-superagent-crew`, private |
-| Tag / GitHub release | **No** | — |
-| npm publish | **Deliberately disabled** | `"private": true`; this is a DSH bundle, not a library |
+| 公开 README，含范围、快速开始和限制 | 完成 | `README.md` |
+| 许可证 | 完成 | `LICENSE`（MIT，2026） |
+| 贡献指南 | 完成 | `CONTRIBUTING.md` |
+| 行为准则 | 完成 | `CODE_OF_CONDUCT.md` |
+| 安全策略与威胁模型 | 完成 | `SECURITY.md` |
+| 变更日志 | 完成 | `CHANGELOG.md`（0.4.0） |
+| CI 工作流 | 已添加，**未在公开远端跑过** | `.github/workflows/ci.yml` |
+| 依赖更新机器人 | 已添加，未启用 | `.github/dependabot.yml` |
+| SBOM | 本地生成；CI 会上传 | `sbom.json`（未提交） |
+| 许可证门禁 | 通过 | `docs/licenses.md`；289 个组件，277 允许，12 个 MPL-2.0，0 禁止，0 未知 |
+| 密钥启发式扫描 | 通过 | `node scripts/check-secrets.mjs`，322 个文件 |
+| 岗位 live eval | 对真实模型端点通过 | `docs/role-live-baseline.md`；84 次调用（63 文本 + 21 工具轨迹），21/21 岗位，平均 100 |
+| gitleaks 历史扫描 | **未跑** | 只在 CI 里 |
+| Git 仓库已初始化 | 完成 | `main`，根提交 `6d06f52` |
+| 已配远端（先私有） | 完成 | `origin` `github.com/1764364648/dsh-superagent-crew`，私有 |
+| Tag / GitHub release | 本地打了 `v0.4.0`；未发 GitHub release | `git tag --list` |
+| npm 发布 | **刻意关闭** | `"private": true`；这是 DSH bundle，不是库 |
 
-## Before the first public push
+## 第一次公开推送之前
 
-1. Done: initialized `main` and created root commit `6d06f52` with 292 files.
-2. Confirm the license holder string in `LICENSE`. It currently says
-   "DeepSeek Harness Team"; change it only if the rights holder is different.
-3. Add the public remote and push a **private** repository first.
-4. Run the CI workflow on that remote. A green local typecheck is not a green CI run.
-5. Generate the SBOM and attach it to the first release:
+1. 完成：初始化 `main` 并建根提交 `6d06f52`；工作树现在跟踪 388 个文件。
+2. 确认 `LICENSE` 里的权利人字符串。目前写的是 “DeepSeek Harness Team”；权利人不同再改。
+3. 加公开远端，先推一个**私有**仓库。
+4. 在那个远端跑 CI。本地 typecheck 绿不等于 CI 绿。
+5. 生成 SBOM 并附到首个 release：
 
    ```bash
    pnpm sbom --sbom-format cyclonedx --lockfile-only > sbom.json
@@ -40,31 +38,24 @@ artifact in the repository; an unchecked item has none.
    pnpm secrets:check
    ```
 
-6. Run gitleaks over the full history, not only the working tree:
+6. 对整个历史跑 gitleaks，不只看工作树：
 
    ```bash
    gitleaks detect --source . --redact
    ```
 
-7. Review `docs/licenses.md`; the 12 MPL-2.0 `lightningcss` platform packages are
-   build-time only but must stay disclosed.
-8. Decide whether the three evidence skills are published as a separate skill pack or
-   only shipped in this repository. They are MIT and self-authored, so either is valid.
+7. 复核 `docs/licenses.md`；12 个 MPL-2.0 的 `lightningcss` 平台包只在构建期用，但必须继续披露。
+8. 决定三个证据技能是单独成技能包发布，还是只随本仓库发。它们是 MIT 且自研，两种都合规。
 
-## Release artifact
+## 发布产物
 
-- Version: `0.3.3`.
-- Artifact: source tarball from the tag, plus `sbom.json`.
-- Checksums: publish SHA-256 for the tarball and the SBOM.
-- No npm package until the maintainers decide; the `private` flag prevents an accidental
-  publish.
+- 版本：`0.4.0`。
+- 产物：tag 的源码压缩包，加 `sbom.json`。
+- 校验和：发布压缩包和 SBOM 的 SHA-256。
+- 在维护者决定前不发 npm 包；`private` 标记防止误发。
 
-## Provenance
+## 来源说明
 
-- Role evidence skills are first-party, MIT, and carry an `Attribution` section naming
-  the public methods they merge. No upstream scripts, MCP servers or paid runners are
-  vendored.
-- Community skills referenced by roles are external inputs; their source and license
-  status are recorded by `src/app/role-skills.ts` as `clean`, `review` or `blocked`.
-- The license report is generated from the lockfile, not from memory. Re-run it after
-  every dependency change.
+- 岗位证据技能是一方自研、MIT，并带 `Attribution` 段写明合并了哪些公开方法。没有 vendor 任何上游脚本、MCP 服务或付费 runner。
+- 岗位引用的社区技能是外部输入；来源和许可证状态记录在 `src/app/role-skills.ts`，标为 `clean`、`review` 或 `blocked`。
+- 许可证报告由 lockfile 生成，不靠记忆。每次改依赖后重跑。
