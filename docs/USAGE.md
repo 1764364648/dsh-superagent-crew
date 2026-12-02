@@ -66,21 +66,26 @@ chmod +x ~/.local/bin/gh-agent
 
 **第 6 步：验证它真的通了。** GitHub 卡片上没有“测试连接”按钮（这一仓里只有钉钉、QQ、电报、企业微信四个渠道实现了它，飞书和 GitHub 都没有），GitHub 的验证靠真事件：在目标仓库开一个 Issue，正文 @ 一下 agent 账号；或者按第 5 步打开“接收新 Issue”，开一个不带 @ 的 Issue。默认 60 秒一轮，一个周期内“来源”页 GitHub 卡上的“最近收到”时间会刷新，“触发”页在“24小时内有新触发”里出现这条线程，点进去能看到它属于哪个项目、路由给谁。没有出现，先看卡片是不是 `ready`，再照下面这张表对原话。
 
-**想让它真的改代码，还要给新工单一个仓库。** 设置 → 执行 → 准备命令（`executor.prepare`）：新工单目录建好之前，在根目录用 `sh` 跑一次，超时 10 分钟，例如
+**想让它真的改代码，先给它一个带代码的工单目录。** 两条路，选一条：
+
+1. **有本机仓库时走工作区。** 设置 → 执行 → 工作区模式选「独立工作区」，再把这个仓库的绝对路径填进旁边的仓库字段（启动自检里显示为“仓库已配置”）。之后每个新工单会自动 `git worktree add` 到独立目录、切一条 `dsh/<工单名>` 分支，评审门拿这条分支的 HEAD 作 diff 基准，不会混进主分支已有的提交。
+2. **没有本机仓库时走准备命令。** 设置 → 执行 → 准备命令（`executor.prepare`）：新工单目录建好之前，在它的父目录用 `sh -c` 跑一次，超时 10 分钟，例如
 
 ```sh
 git clone --depth 1 "https://github.com/owner/name.git" "$DSH_SUPERAGENT_DIR"
 ```
 
-准备命令拿到的环境变量里，GitHub 来源登记的是 `DSH_SUPERAGENT_GITHUB_REPOSITORY`、`_ACCOUNT`、`_COMMIT_EMAIL`、`_NUMBER`、`_PR_HEAD`，另有 `DSH_SUPERAGENT_DIR`（本工单目录）、`DSH_SUPERAGENT_NAME`、`DSH_SUPERAGENT_TICKET`。留空就是空目录，agent 只能在里面从零写；只收通知、只回评论时不需要这一步。
+Windows 上这条要能跑，PATH 里得有 `sh`（装了 Git for Windows 并带上命令行工具就有，本机是 `C:\Program Files\Git\bin\sh.exe`）；找不到 `sh` 时准备命令直接失败，工单显示失败并附命令输出，不会半途变成空目录继续。
+
+准备命令拿到的环境变量里，GitHub 来源登记的是 `DSH_SUPERAGENT_GITHUB_REPOSITORY`、`_ACCOUNT`、`_COMMIT_EMAIL`、`_NUMBER`、`_PR_HEAD`，另有 `DSH_SUPERAGENT_DIR`（本工单目录）、`DSH_SUPERAGENT_NAME`、`DSH_SUPERAGENT_TICKET`。留空就是空目录，agent 只能在里面从零写；只收通知、只回评论时两条都不用管。
 
 **接不上时，照卡片上的原话改：**
 
 | 卡片 / 启动自检上的话 | 实际原因 | 怎么修 |
 | --- | --- | --- |
 | 没有设置智能体的 GitHub CLI | 填了仓库但 CLI 空着 | 补 CLI 路径，或清空仓库只绑账号 |
-| 找不到智能体的 GitHub CLI | 路径错，或填了 `.cmd` / `.ps1` | 填 `gh.exe` 的绝对路径 |
-| 智能体的 GitHub CLI 读不到它的账号 | 没登录，或登录过期 | `gh auth login` 重登 |
+| 找不到智能体的 GitHub CLI | 路径写错，或只写了 `gh` 这种不带扩展名的名字 | 填 `gh.exe` 的绝对路径 |
+| 智能体的 GitHub CLI 读不到它的账号 | 没登录 / 登录过期，或填了 `.cmd`、`.ps1` 包装脚本（起进程不经 shell） | `gh auth login` 重登；或改填 `gh.exe` |
 | 智能体的 GitHub CLI 没有报告 GitHub 账号 | `gh api user` 的输出不是账号 JSON | 换干净的 `gh`，别包一层会打印日志的脚本 |
 | @xxx 读不到 owner/name | 仓库名写错、私有仓库没授权、token 缺 `repo` scope | 核对 `owner/name`，重登时选 `repo` |
 | @xxx 没有 owner/name 的推送权限 | 账号对这个仓库是 Read | 以 Write 邀请成 collaborator |
