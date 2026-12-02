@@ -4,7 +4,7 @@
   "license": "MIT",
   "version": "0.4.0",
   "private": true,
-  "description": "A proactive agent for one GitHub repository, as a DSH (DeepSeek Harness) bundle: it listens to GitHub and optionally Feishu, evaluates requests under a Policy, turns authorized ones into Tickets, and executes each in its own DSH Session.",
+  "description": "DSH Crew: a software-delivery crew as a DSH (DeepSeek Harness) bundle. Work arrives from GitHub, a local inbox, or the DingTalk, Telegram and QQ chat channels the bundle registers; the project-manager model staffs a project from 21 role-based digital employees, a task DAG runs it, and tool gates, approvals and chained audit keep it honest. Includes Windows desktop application verification through UI Automation.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -16,6 +16,10 @@
     "./client": "./lib/client.js",
     "./github-watch": "./lib/github-watch.js",
     "./feishu-watch": "./lib/feishu-watch.js",
+    "./dingtalk-watch": "./lib/dingtalk-watch.js",
+    "./telegram-watch": "./lib/telegram-watch.js",
+    "./wecom-watch": "./lib/wecom-watch.js",
+    "./qq-watch": "./lib/qq-watch.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
@@ -53,18 +57,30 @@
     "licenses:report": "node scripts/check-licenses.mjs --write docs/licenses.md",
     "secrets:check": "node scripts/check-secrets.mjs",
     "sandbox:patch": "node scripts/patch-windows-sandbox.mjs",
+    "agentteam:names": "node scripts/patch-agent-team-names.mjs",
     "context:policy": "node scripts/install-context-policy.mjs",
     "role:baseline": "node --experimental-transform-types scripts/role-eval.ts",
-    "role:live": "node --experimental-transform-types scripts/role-live-eval.ts"
+    "role:live": "node --experimental-transform-types scripts/role-live-eval.ts",
+    "role:live:replay": "node --experimental-transform-types scripts/role-live-replay.ts",
+    "role:observe": "node --experimental-transform-types scripts/worker-observe.ts"
   },
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
     "dsh": "^0.2.1-alpha.2"
   },
   "packageManager": "pnpm@11.7.0",
+  "pnpm": {
+    "ignoredBuiltDependencies": [
+      "protobufjs"
+    ]
+  },
   "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.77.0",
+    "@wecom/aibot-node-sdk": "^1.0.7",
+    "dingtalk-stream": "2.1.5",
     "jpeg-js": "0.4.4",
     "proper-lockfile": "4.1.2",
+    "ws": "^8.23.1",
     "yaml": "2.9.1",
     "zod": "4.4.3"
   },
@@ -125,6 +141,7 @@
     "@types/proper-lockfile": "4.1.4",
     "@types/react": "18.3.28",
     "@types/react-dom": "18.3.7",
+    "@types/ws": "^8.18.2",
     "jsdom": "29.1.1",
     "react": "18.3.1",
     "react-dom": "18.3.1",

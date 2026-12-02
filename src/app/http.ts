@@ -20,6 +20,7 @@ import type { Deployment, Machine } from '../deployment.ts'
 import type { DshExecutor } from '../executor/dsh.ts'
 import type { Health } from '../sources/host.ts'
 import { VERIFICATION_CHECK_KINDS, type ReviewInput, type VerificationPolicy } from './verification.ts'
+import type { MemoryLayer } from './memory.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import type { Sessions } from './sessions.ts'
 import type { Store } from './store.ts'
@@ -49,7 +50,7 @@ export interface HttpHost {
   readonly sources: SourceRegistry
   readonly prompts: Pick<Prompts, 'current' | 'version' | 'history' | 'preview' | 'save' | 'defaultChanged'>
   readonly sessions: Pick<Sessions, 'status' | 'notify' | 'delivery'>
-  readonly settings: Pick<Settings, 'view' | 'save' | 'pause' | 'sync' | 'refreshLabels'>
+  readonly settings: Pick<Settings, 'view' | 'save' | 'pause' | 'sync' | 'refreshLabels' | 'probeSource'>
   readonly engine: EngineForPeople
   readonly executor: Pick<DshExecutor, 'activeCount'>
   readonly health: Record<string, Health>
@@ -81,6 +82,12 @@ export interface HttpHost {
     | 'deleteEval' | 'sweepAgents' | 'retireAgent' | 'policyConfig' | 'savePolicy' | 'killSwitch' | 'setKillSwitch'
     | 'metricsText' | 'otlpTrace' | 'trace' | 'promoteEval' | 'screenshots'>
   governanceView(actor?: string): Promise<GovernanceView>
+  /** The layered-memory inventory the operator can inspect and prune; a filter narrows it, never widens a role's access. */
+  memoryPanel(filter?: { role?: string; scope?: MemoryLayer; q?: string }): GovernanceView['memory']
+  /** Delete one memory row by id; false when the row is already gone. */
+  deleteMemory(id: string, actor: string): boolean
+  /** Delete every expired row and report how many went. */
+  pruneMemory(actor: string): number
   /** Project-manager model proposes a roster; does not create a project or employees. */
   proposeStaffing(input: { requirement: string; title?: string; type?: 'feature' | 'bugfix' | 'architecture' | 'ui' | 'release' | 'security'
     risk?: 'low' | 'medium' | 'high'; pinnedWakerIds?: string[]; executionOrder?: ProjectRoleId[]; executionOrderReason?: string }): Promise<ProjectStaffing>
@@ -213,6 +220,9 @@ const DecisionsQuery = z.object({ kind: z.string().default(''), window: z.litera
 const count = z.coerce.number().int().nonnegative()
 const PromptsQuery = z.object({ revision: count.optional(), offset: count.default(0) })
 const AuditQuery = z.object({ limit: limit(1000, 10_000) })
+/** A panel filter over the layered memory; an unknown scope is a bad request rather than a silent full listing. */
+const MemoryQuery = z.object({ role: z.string().trim().max(64).optional(),
+  scope: z.enum(['working', 'episodic', 'semantic']).optional(), q: z.string().trim().max(200).optional() })
 const SourceBlock = z.templateLiteral(['source:', z.string().regex(/^[a-z][a-z0-9-]*$/)])
 const SettingsBlockSchema = z.union([z.enum(['policy', 'eval', 'executor', 'chatRouter']), SourceBlock])
 const SaveRequest = z.object({ value: z.unknown(), revision: z.number().int().nonnegative() })
@@ -229,6 +239,7 @@ function routes(runtime: HttpHost): Routes {
     'GET sources': () => sourcesStatus(views(runtime), runtime.health, setupState(runtime)),
     'GET settings': () => settingsView(store, runtime.sources, runtime.health, setupState(runtime), runtime.machine.stateDir),
     'POST sources/:id/labels': ({ params }) => runtime.settings.refreshLabels(params.id),
+    'POST sources/:id/test': ({ params }) => runtime.settings.probeSource(params.id),
     'GET threads': ({ query }) => {
       const { filter, offset, limit } = ThreadsQuery.parse(query)
       return threadList(views(runtime), filter, offset, limit)
@@ -459,7 +470,7 @@ function routes(runtime: HttpHost): Routes {
     },
     'PUT governance/projects/:id/build': async ({ actor, params, body }) => {
       const request = z.object({ command: z.string().trim().max(500).optional(),
-        timeoutMinutes: z.number().int().min(1).max(120).optional() }).strict().parse(await body())
+        timeoutMinutes: z.number().int().min(0).max(120).optional() }).strict().parse(await body())
       return runtime.updateBuild(params.id, request, actor)
     },
     'POST governance/projects/:id/risk-acceptance': async ({ actor, params, body }) => {
@@ -504,6 +515,9 @@ function routes(runtime: HttpHost): Routes {
     'POST governance/knowledge/:id/confirm': ({ actor, params }) => runtime.governance.confirmKnowledge(params.id, actor),
     'DELETE governance/knowledge/:id': ({ params }) => { runtime.governance.deleteKnowledge(params.id); return { deleted: params.id } },
     'GET governance/audit': ({ query }) => runtime.governance.auditExport(AuditQuery.parse(query).limit),
+    'GET governance/memory': ({ query }) => runtime.memoryPanel(MemoryQuery.parse(query)),
+    'DELETE governance/memory/:id': ({ params, actor }) => ({ removed: runtime.deleteMemory(params.id, actor) }),
+    'POST governance/memory/prune': ({ actor }) => ({ removed: runtime.pruneMemory(actor) }),
     'POST governance/audit/reseal': ({ actor }) => runtime.governance.resealAudit(actor),
     'GET governance/metrics': () => runtime.governance.metricsText(),
     'GET governance/traces/:id': ({ params }) => ({ traceId: runtime.governance.trace(params.id)?.traceId ?? '',

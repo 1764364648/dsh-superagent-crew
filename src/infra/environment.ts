@@ -5,7 +5,7 @@
  */
 import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { realpathSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import type { SubprocessOutputReader, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { Deployment } from '../deployment.ts'
@@ -228,6 +228,29 @@ export function applyEnvironment(variables: Record<string, string | undefined>, 
   const apply = (env: Record<string, string | undefined>): void => { for (const [name, value] of Object.entries(env)) { if (value === undefined) delete process.env[name]; else process.env[name] = value } }
   apply(values)
   return () => { apply(previous) }
+}
+
+/**
+ * A hard link inside a ticket's worktree aliases a file object that may sit outside it: the sandbox grants access per
+ * directory, but a link carries the target object's own security descriptor, so a link planted inside the granted
+ * tree reaches whatever the target's DACL allows. The platform cannot tell from the link where the other names
+ * point, so a change set containing one is refused at hand-off rather than committed as if it were a plain file.
+ */
+export function hardLinkedPaths(directory: string, paths: readonly string[]): string[] {
+  if (!WINDOWS) return []
+  return paths.filter(relative => {
+    try { return lstatSync(join(directory, relative)).nlink > 1 } catch { return false }
+  })
+}
+
+/** The paths one `git status --porcelain` line names, with git's quoting undone. */
+export function statusPaths(status: string): string[] {
+  return status.split('\n').flatMap(line => {
+    const path = line.slice(3).trim()
+    if (!path) return []
+    const [from, to] = path.includes(' -> ') ? path.split(' -> ') : [undefined, path]
+    return [to!, ...from ? [from] : []].map(item => item.trim().replace(/^"(.*)"$/, '$1'))
+  })
 }
 
 /** Spawns a command through the DSH subprocess runtime, which strips credential-shaped environment variables. */

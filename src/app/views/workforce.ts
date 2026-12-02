@@ -2,7 +2,7 @@
 import type { Ticket } from '../../core/index.ts'
 import type { Store } from '../store.ts'
 import type { ExecutorBinding } from '../../core/index.ts'
-import { bindingOf, executorUse, fallbackBinding, listGroups, listPermissionPresets, listWakers, profileOf } from '../wakers.ts'
+import { bindingOf, executorUse, fallbackBinding, listGroups, listPermissionPresets, listWakers, profileOf, roleHandle } from '../wakers.ts'
 import type { RoleProfile } from '../projects.ts'
 import type { PermissionPreset } from '../wakers.ts'
 
@@ -16,6 +16,8 @@ export interface WorkforceView {
     id: string
     name: string
     role: string
+    /** The name the employee is spawned under in Agent Teams, shown next to the Chinese name. */
+    handle: string
     brief: string
     instruction: string
     directory: string
@@ -62,7 +64,7 @@ export function workforce(store: Store, teamAvailable: boolean): WorkforceView {
   const tickets = windowTickets(store), use = executorUse(tickets), fallback = fallbackBinding(store)
   const wakers = listWakers(store).map(waker => {
     const stat = use.get(useKey('waker', waker.id)), profile = profileOf(store, 'waker', waker.id)
-    return { id: waker.id, name: waker.name, role: waker.role, brief: waker.brief, instruction: waker.instruction,
+    return { id: waker.id, name: waker.name, role: waker.role, handle: roleHandle(waker), brief: waker.brief, instruction: waker.instruction,
       directory: waker.directory, skills: waker.skills, tools: waker.tools ?? [], memory: waker.memory, ...(waker.model ? { model: waker.model } : {}),
       ...(waker.roleProfile ? { roleProfile: waker.roleProfile } : {}),
       match: waker.match, enabled: waker.enabled,

@@ -38,8 +38,10 @@ interface Skill { name: string; description: string; content: string }
  * Lower this limit when shrinking model-facing text; raise it only intentionally and explain why in the commit message.
  * The worker limit is 42_100: the stage-bound `orchestrator_report.assignment_id` field adds 91 characters that keep a
  * stale report from being recorded on the next assignment, which is worth the budget.
+ * Both limits carry the typed handoff (D1): a required five-field object on `orchestrator_report` adds a fixed 1.4k of
+ * schema to every role that reports, which is a deliberate contract change rather than prompt growth.
  */
-const BUDGET: Record<Role, number> = { orchestrator: 59_000, worker: 42_100 }
+const BUDGET: Record<Role, number> = { orchestrator: 59_300, worker: 43_500 }
 const PROMPTS = 'prompts/, skills/', TOOLS = 'src/app/tools/', SESSIONS = 'src/app/sessions.ts'
 const NOTICES = 'src/app/notices.ts', LINKS = 'src/app/links.ts', ASSESSMENT = 'src/app/assessment.ts'
 const EXECUTOR = 'src/executor/dsh.ts', ERRORS = 'src/core/errors.ts'
@@ -207,7 +209,8 @@ async function drive(host: Host) {
   await run(master, 'orchestrator_ticket_note', { ticket_id: a, text: 'Ticket B changes the same settings page.' })
   await runtime.pump()
   await runtime.idle()
-  await run(workerA, 'orchestrator_report', { state: 'ready', summary: 'Done.' })
+  await run(workerA, 'orchestrator_report', { state: 'ready', summary: 'Done.', handoff: { to: 'person',
+    artifacts: ['src/app/settings.ts'], evidence: ['vitest run passed'], open: [], risks: [] } })
   await runtime.receive(feishu('2', '再加一个按钮', { mentions: [], root_id: 'om_1' }))
   await vi.waitFor(async () => {
     await runtime.pump()

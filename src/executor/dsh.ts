@@ -4,12 +4,12 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { scopeParentOf } from '@deepseek-ai/dsh-scope'
 import { mkdir, rmdir, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { key, latestAssignment, latestReport, liveTicket, runningAssignment, threadKey, waitsForPerson } from '../core/index.ts'
 import type { AssessmentOutcome, Assignment, EngineForExecutor, Execution, Executor, Mandate, PolicyEffect, Ticket, TicketInput, Trigger }
   from '../core/index.ts'
 import type { Machine } from '../deployment.ts'
-import { ensureWorkspaceGrant, runAsWorker, verifyDirectory } from '../infra/environment.ts'
+import { ensureWorkspaceGrant, hardLinkedPaths, runAsWorker, statusPaths, verifyDirectory } from '../infra/environment.ts'
 import type { Settings } from '../policy.ts'
 import type { Store } from '../app/store.ts'
 import { Later, type Effects } from '../app/effects.ts'
@@ -17,17 +17,24 @@ import { executionRoot, type Variable } from '../app/execution-environment.ts'
 import type { Sessions } from '../app/sessions.ts'
 import { WorktreeNameSchema } from '../app/assessment.ts'
 import { resultRelay } from '../app/notices.ts'
-import { bindingOf, chooseProfile, profileOf, teammateName, withProfile } from '../app/wakers.ts'
+import { bindingOf, chooseProfile, profileOf, teammateNames, withProfile } from '../app/wakers.ts'
 import { withKnowledge } from '../app/governance.ts'
+import type { Project } from '../app/projects.ts'
+import { KV } from '../kv.ts'
 import { flowStageFor } from '../app/flow-skills.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { cancelled, collectJob, killJobs, runningJobs, stopBackground, stopSubagents, until, untilQuiet } from './background.ts'
 
 const now = (): string => new Date().toISOString()
-/** Returns the worker session ID (`worker-<ticketId>`) for a ticket. */
-export const workerSessionId = (ticketId: string): string => `worker-${ticketId}`
-/** Returns the ticket ID for a worker session ID (`worker-<ticketId>`), or undefined for non-worker sessions. */
-export const ticketOfSession = (sessionId: string): string | undefined => sessionId.startsWith('worker-') ? sessionId.slice('worker-'.length) : undefined
+/** Shared with the panel: a project card can open a node session without a lookup. */
+import { ticketOfSession, workerSessionId } from '../core/session-id.ts'
+export { ticketOfSession, workerSessionId }
+/** Whether two workspace paths name the same directory; Windows paths compare case-insensitively. */
+const sameWorkspace = (left: string, right: string): boolean => {
+  if (!left || !right) return false
+  const a = resolve(left), b = resolve(right)
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+}
 /** Maximum runtime for a workspace prepare command. */
 const PREPARE_TIMEOUT_MS = 10 * 60_000
 /** Maximum transient retry attempts for a launch or worker turn, and the initial backoff before resuming a turn. */
@@ -94,6 +101,22 @@ export interface ExecutorHost {
 /** Looks up a ticket's origin trigger in Store. */
 export const sourceTrigger = (host: { store: Pick<Store, 'triggers'> }, ticket: Ticket): Trigger | undefined =>
   host.store.triggers.get(ticket.origin.triggerId)
+/**
+ * The sidebar title of a project node's Session: `[3/7] 岗位 · 标题`. A ticket outside a project keeps its own title.
+ * DSH names a Session in its list and nothing else, so that list is the only way into a node's conversation: the title
+ * has to say which step of the plan the Session is, or a person cannot tell the next baton from the last one.
+ * DSH truncates a title at about 30 characters, so the project title stays out of it and the position goes first.
+ */
+export function workerTitle(host: { store: Pick<Store, 'triggers' | 'get'> }, ticket: Ticket): string {
+  const meta = sourceTrigger(host, ticket)?.meta as { projectId?: unknown; projectItem?: unknown } | undefined
+  const projectId = meta?.projectId, itemId = meta?.projectItem
+  if (typeof projectId !== 'string' || typeof itemId !== 'string') return ticket.title
+  const project = host.store.get<Project>(KV.projects.project(projectId))
+  const index = project ? project.workItems.findIndex(item => item.id === itemId) : -1
+  if (!project || index < 0) return ticket.title
+  const item = project.workItems[index]!
+  return `[${index + 1}/${project.workItems.length}] ${item.roleName} · ${item.title}`
+}
 
 /**
  * Returns additional system-prompt mandate instructions for a worker beyond the request: for work accepted proactively under
@@ -263,7 +286,10 @@ export class DshExecutor implements Executor {
     // A project that names a GitHub repository materializes it on the host and passes the local checkout here; the
     // deployment-wide executor.repository remains the fallback for ordinary tickets and local-path projects.
     const projectRepository = typeof source?.meta.projectRepository === 'string' ? source.meta.projectRepository.trim() : ''
-    const execution = projectRepository ? { ...base, repository: projectRepository } : base
+    // A project runs its nodes in one shared workspace: the checkout itself, so the person sees one workspace per
+// project instead of one per node. Each node still gets its own Session and its own clean context; only the
+// directory is shared, and the project executes its items strictly one at a time.
+    const execution = projectRepository ? { ...base, repository: projectRepository, directory: projectRepository } : base
     const request = `${ticket.title}\n${source?.text ?? ''}`
     // A project assigns this ticket to a named digital employee; honour it instead of keyword routing, so the company
     // staffing plan is not silently replaced by whichever Waker happens to match the request text.
@@ -298,7 +324,7 @@ export class DshExecutor implements Executor {
     const repository = (ticket.execution?.repository ?? settings.executor.repository).trim()
     // A configured repository turns each isolated ticket directory into its own git worktree; without it the old
     // directory-plus-prepare flow is unchanged.
-    if (repository && settings.executor.workspace === 'isolated') {
+    if (repository && settings.executor.workspace === 'isolated' && !sameWorkspace(directory, repository)) {
       const branch = `dsh/${ticket.execution?.name ?? ticket.id}`
       const signal = AbortSignal.any([this.host.lifetime, AbortSignal.timeout(PREPARE_TIMEOUT_MS)])
       const add = (args: string[]) => runAsWorker(this.host.context.subprocess, ['git', '-C', repository, ...args], repository, signal)
@@ -378,7 +404,7 @@ export class DshExecutor implements Executor {
         try {
           // Recreate the worker session if it was externally deleted.
           if (!this.host.context.agents.get(sessionId as SessionId)) {
-            await this.host.sessions.ensure(sessionId, ticket.execution?.directory ?? '', ticket.title, 'worker')
+            await this.host.sessions.ensure(sessionId, ticket.execution?.directory ?? '', workerTitle(this.host, ticket), 'worker')
           }
           if (input) await this.deliverInput(ticket, assignment, input)
         } catch (error) {
@@ -507,8 +533,9 @@ export class DshExecutor implements Executor {
     try { roster = teams.listMembers(agent) } catch (error) {
       throw new Error(`Agent Teams cannot resolve this ticket's Lead (${String(error)})`)
     }
+    const names = teammateNames(profile.members)
     for (const member of profile.members.slice(1)) {
-      const name = teammateName(member)
+      const name = names.get(member.id) ?? member.name
       const existing = roster.find(item => item.name === name)
       if (existing) {
         if (existing.status === 'failed') throw new Error(`Teammate ${name} (${member.name}) failed earlier in this session; start a new group ticket`)
@@ -591,7 +618,7 @@ export class DshExecutor implements Executor {
       AbortSignal.any([this.host.lifetime, AbortSignal.timeout(PREPARE_TIMEOUT_MS)]))
     if (!current()) return
     const sessionId = workerSessionId(ticket.id)
-    const agent = await this.host.sessions.ensure(sessionId, workspace, ticket.title, 'worker')
+    const agent = await this.host.sessions.ensure(sessionId, workspace, workerTitle(this.host, ticket), 'worker')
     if (!current()) return
     // A group ticket's Lead gets its named teammates before it reads the assignment, so delegation can start at once.
     await this.ensureTeammates(agent, ticket)
@@ -606,7 +633,7 @@ export class DshExecutor implements Executor {
     // Session lost the first, such as when someone deleted it.
     const first = `assignment:${ticket.id}`
     const later = ticket.assignments.length > 1
-    const told = later && await this.host.sessions.holds(sessionId, first)
+    const told = await this.host.sessions.holds(sessionId, first)
     if (!current()) return
     const retried = ticket.assignments.at(-2)?.endedReason === 'retried' ? { note: RETRIED } : {}
     const assignmentText = ticket.execution?.assignment ?? ''
@@ -618,7 +645,9 @@ export class DshExecutor implements Executor {
       : JSON.stringify({ ticket_id: ticket.id, title: ticket.title, assignment_id: assignment.id, ...(brief ? { assignment: brief } : {}),
         ...(read ? { assignment_chars: chars, assignment_read: read } : {}), ...(card ? { trigger: card } : {}),
         ...(batch.length ? { batch } : {}), ...retried })
-    const requestId = later ? `assignment:${ticket.id}:${assignment.id}` : first
+    // A resumed same Assignment still needs its own launch message id; the first one is already held by the Session.
+    const requestId = later ? `assignment:${ticket.id}:${assignment.id}` : told
+      ? `assignment:${ticket.id}:${assignment.id}:recovery:${ticket.undelivered.at(-1) ?? 'resume'}` : first
     await this.host.sessions.prompt(sessionId, requestId, text, 'queue',
       () => { if (!current()) throw new Error('Launch authorization changed before worker delivery') },
       () => { this.host.engine.assignmentStarted(ticket.id, assignment.id) })
@@ -790,6 +819,13 @@ export class DshExecutor implements Executor {
     try {
       const dirty = (await run(['status', '--porcelain'])).trim()
       if (!dirty) return
+      const links = hardLinkedPaths(directory, statusPaths(dirty))
+      if (links.length) {
+        // A hard link does not carry the worktree grant; it inherits the linked file's own DACL, so committing one
+        // would hide an alias to a file outside the sandbox behind a normal-looking change.
+        this.host.context.logger.warn('dsh-superagent refused to record %s hard link(s) of ticket %s: %s', links.length, ticket.id, links.join(', '))
+        throw new Error(`hard link(s) in the worktree alias files outside it: ${links.join(', ')}`)
+      }
       const files = dirty.split('\n').length
       await run(['add', '-A'])
       await run(['-c', 'user.name=dsh-superagent', '-c', 'user.email=superagent@localhost', 'commit', '-m',

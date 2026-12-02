@@ -5,7 +5,7 @@
 import type { Ticket } from '../core/index.ts'
 import { KV } from '../kv.ts'
 
-export interface ChatLink { chatId: string; briefSent: boolean }
+export interface ChatLink { chatId: string; briefSent: boolean; briefAttempts?: number }
 /** The subset of `Store` this module reads and writes; a fake satisfies it in tests. */
 export interface ChatLinkStore {
   get<V>(name: string): V | undefined
@@ -35,6 +35,16 @@ export function markBriefSent(store: ChatLinkStore, ticketId: string, link: Chat
   const sent: ChatLink = { ...link, briefSent: true }
   store.set(KV.chat.link(ticketId), sent)
   return sent
+}
+
+/**
+ * Records one failed delivery attempt and returns the updated link.
+ * A chat whose Session no longer exists fails the same way on every restart, so the count is what bounds those retries.
+ */
+export function markBriefAttempt(store: ChatLinkStore, ticketId: string, link: ChatLink): ChatLink {
+  const tried: ChatLink = { ...link, briefAttempts: (link.briefAttempts ?? 0) + 1 }
+  store.set(KV.chat.link(ticketId), tried)
+  return tried
 }
 
 /** A Ticket restored at startup whose one brief still has to be delivered. */

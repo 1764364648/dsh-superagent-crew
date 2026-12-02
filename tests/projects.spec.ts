@@ -6,9 +6,12 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
 import { attachProjectPullRequest, backfillProjectApprovals, backfillRoleProfiles, backfillRoleSkills, bestRoleFor,
-  assuranceWaiversFrom, checkedStaffingRoles, classifyRequirement, classifyRisk, decideProjectGate, ensureProjectWorkforce, getProject, nextReadyItems, planProject,
-  projectItemThreadKey, reopenProjectItem, saveProject, setProjectExecutionOrder, syncProjectGates, syncProjectStatus, PROJECT_ROLE_IDS, ROLE_LIBRARY,
-  type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectType } from '../src/app/projects.ts'
+  assuranceWaiversFrom, checkedStaffingRoles, classifyRequirement, classifyRisk, decideProjectGate, ensureProjectWorkforce, gateSignatureReason,
+  gateUpstreamDigest,
+  getProject, nextReadyItems, planProject,
+  projectItemThreadKey, reopenProjectItem, saveProject, setProjectExecutionOrder, syncProjectGates, syncProjectStatus, PROJECT_ROLE_IDS, ROLE_LIBRARY, ROLE_SKILLS,
+  type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectType, type ProjectWorkItem,
+  type ProjectDelivery } from '../src/app/projects.ts'
 import { listWakers } from '../src/app/wakers.ts'
 import { workflowGateBlockers } from '../src/app/verification.ts'
 
@@ -93,6 +96,9 @@ const plan = (storeForPlan: Store, input: ProjectPlanInput, actor = 'Admin') => 
     : namedStaffing(fixtureRoles(input, storeForPlan), input.pinnedWakerIds)
   return planProject(storeForPlan, { ...input, staffing }, actor)
 }
+// Feature/UI projects carry a 反例套件 stage; only a host-observed red then green pair lets review and QA pass.
+const falsifyProof = { command: 'node --test limits.test.mjs', at: '2026-11-30T00:00:00Z', actor: 'QA',
+  red: { exit: 1, output: 'not ok 1', directory: '/w/red' }, green: { exit: 0, output: 'ok 3', directory: '/w/green' } }
 const signGate = (project: ReturnType<typeof planProject>, gateId: 'design' | 'security' | 'code-review' | 'qa' | 'release', evidence = '已核对产物') => {
   const gate = project.gates.find(candidate => candidate.id === gateId)!
   gate.decision = 'passed'
@@ -118,6 +124,19 @@ it('binds a non-empty skill pack to every role when the workforce is instantiate
     expect(seats).toHaveLength(PROJECT_ROLE_IDS.length)
     expect(listWakers(empty).every(seat => seat.skills.length > 0)).toBe(true)
     expect(listWakers(empty).find(seat => seat.role === ROLE_LIBRARY.frontend.name)?.skills).toEqual(ROLE_LIBRARY.frontend.skills)
+  } finally { empty.close() }
+})
+it('gives every seat a responsibility boundary that reads upstream artifacts instead of a persona', () => {
+  const empty = new Store(join(directory, 'instructions.sqlite'))
+  try {
+    const seats = ensureProjectWorkforce(empty, ['pm', 'implementer', 'reviewer'])
+    for (const seat of seats) {
+      expect(seat.instruction).toContain('只承担这个岗位的职责')
+      expect(seat.instruction).toContain('岗位是责任边界，不是人格设定')
+      expect(seat.instruction).toContain('读上游产物的原文')
+      expect(seat.instruction).toContain('还剩什么没做')
+      expect(seat.instruction).not.toContain('资深专家')
+    }
   } finally { empty.close() }
 })
 it('merges missing role skills while preserving a custom skill', () => {
@@ -163,9 +182,11 @@ it('classifies a feature, staffs the core plus specialist seats, and names the t
     'implementer', 'reviewer', 'qa', 'devops', 'release'])
   expect(project.dri).toBe('技术负责人')
   expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'delivery-plan', 'tech-design', 'implement',
-    'mobile-impl', 'compliance-check', 'review', 'qa', 'deploy', 'delivery-check', 'release'])
+    'falsify', 'mobile-impl', 'compliance-check', 'review', 'qa', 'deploy', 'delivery-check', 'release'])
   expect(project.workItems.find(item => item.id === 'tech-design')?.dependsOn).toEqual(['pm-brief', 'delivery-plan'])
-  expect(project.workItems.find(item => item.id === 'review')?.dependsOn).toEqual(['implement', 'mobile-impl', 'compliance-check'])
+  expect(project.workItems.find(item => item.id === 'review')?.dependsOn).toEqual(
+    ['falsify', 'implement', 'mobile-impl', 'compliance-check'])
+  expect(project.workItems.find(item => item.id === 'falsify')).toMatchObject({ role: 'qa', dependsOn: ['implement', 'mobile-impl', 'compliance-check'] })
   expect(project.workItems.find(item => item.id === 'review')).toMatchObject({ flowNode: 'review', flowSkill: 'flow-review' })
   expect(project.workItems.find(item => item.id === 'implement')).toMatchObject({ flowNode: 'work', flowSkill: 'flow-execute' })
   expect(project.workItems.find(item => item.id === 'delivery-check')).toMatchObject({ flowNode: 'done', flowSkill: 'flow-closeout' })
@@ -181,12 +202,12 @@ it('adds only the specialists named by the requirement and gives each a real tas
   expect(project.team.every(member => !member.missing)).toBe(true)
   expect(project.blockers).toHaveLength(0)
   expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'delivery-plan', 'tech-design', 'implement',
-    'backend-impl', 'frontend-impl', 'mobile-impl', 'data-work', 'compliance-check', 'perf-check', 'review', 'qa', 'ui-e2e',
-    'docs', 'deploy', 'delivery-check', 'release'])
+    'falsify', 'backend-impl', 'frontend-impl', 'mobile-impl', 'data-work', 'compliance-check', 'perf-check',
+    'review', 'qa', 'ui-e2e', 'docs', 'deploy', 'delivery-check', 'release'])
   expect(project.workItems.find(item => item.id === 'frontend-impl')?.dependsOn).not.toContain('backend-impl')
   expect(project.workItems.find(item => item.id === 'backend-impl')?.dependsOn).not.toContain('implement')
   expect(project.workItems.find(item => item.id === 'review')?.dependsOn).toEqual(
-    ['implement', 'frontend-impl', 'backend-impl', 'mobile-impl', 'data-work', 'compliance-check', 'perf-check'])
+    ['falsify', 'implement', 'frontend-impl', 'backend-impl', 'mobile-impl', 'data-work', 'compliance-check', 'perf-check'])
   expect(project.workItems.find(item => item.id === 'release')?.dependsOn).toEqual(['deploy', 'docs', 'delivery-check'])
   expect(plan(store, { requirement: '给导出功能加一个开关', type: 'feature' }, 'Admin').team).toHaveLength(8)
 })
@@ -238,19 +259,21 @@ it('adds a security role, a security-review task, and an independent security ga
 
 it('passes internal gates only after the matching item is done, and leaves high-risk release for the owner', () => {
   const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
+  project.falsify = { ...falsifyProof }
   for (const item of project.workItems) item.status = item.id === 'release' ? 'pending' : 'done'
   syncProjectGates(project)
   syncProjectStatus(project)
   expect(project.gates.find(gate => gate.id === 'design')?.status).toBe('awaiting-review')
   expect(project.gates.find(gate => gate.id === 'security')?.status).toBe('awaiting-review')
-  expect(project.gates.find(gate => gate.id === 'code-review')?.status).toBe('awaiting-review')
-  expect(project.gates.find(gate => gate.id === 'qa')?.status).toBe('awaiting-review')
+  // Review and QA are the gate owner's own verdict: their item done plus complete evidence passes the gate, and a
+  // person only signs the release. Design and security stay a person's call because no command decides them.
+  expect(project.gates.find(gate => gate.id === 'code-review')?.status).toBe('passed')
+  expect(project.gates.find(gate => gate.id === 'code-review')?.decidedBy).toBe('auto')
+  expect(project.gates.find(gate => gate.id === 'qa')?.status).toBe('passed')
   expect(project.gates.find(gate => gate.id === 'release')?.status).toBe('pending')
   expect(project.status).toBe('active')
   signGate(project, 'design')
   signGate(project, 'security')
-  signGate(project, 'code-review')
-  signGate(project, 'qa')
   syncProjectGates(project)
   syncProjectStatus(project)
   expect(project.gates.filter(gate => gate.id !== 'release').every(gate => gate.status === 'passed')).toBe(true)
@@ -268,6 +291,21 @@ it('passes internal gates only after the matching item is done, and leaves high-
   syncProjectStatus(approved)
   expect(approved.status).toBe('completed')
 })
+it('passes a bugfix design gate on the triage deliverable without a human signature', () => {
+  const project = saveProject(store, plan(store, { requirement: '修复发票金额边界', type: 'bugfix', risk: 'low' }, 'Admin'))
+  for (const item of project.workItems) item.status = item.id === 'release' ? 'pending' : 'done'
+  syncProjectGates(project)
+  syncProjectStatus(project)
+  // A bugfix has no design artifact: the triage report is the design step, so that gate is the owner's own verdict.
+  expect(project.gates.find(gate => gate.id === 'design')).toMatchObject({ status: 'passed', decidedBy: 'auto', itemIds: ['triage'] })
+  expect(project.events.some(event => event.action === 'gate-auto-passed' && event.detail.includes('设计'))).toBe(true)
+  // A feature's design gate still waits for a named person.
+  const feature = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'low' }, 'Admin'))
+  for (const item of feature.workItems) item.status = item.id === 'release' ? 'pending' : 'done'
+  syncProjectGates(feature)
+  expect(feature.gates.find(gate => gate.id === 'design')?.status).toBe('awaiting-review')
+})
+
 it('reopens a blocked review item, clears its old ticket, and returns the gate to pending', () => {
   const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
   const review = project.workItems.find(item => item.id === 'review')!
@@ -298,6 +336,7 @@ it('plans a UI project with both frontend and API implementation tasks, without 
 })
 it('does not make a low-risk project wait for the owner at the release gate', () => {
   const project = plan(store, { requirement: '给设置页加一个清空缓存按钮', type: 'ui', risk: 'low' }, 'Admin')
+  project.falsify = { ...falsifyProof }
   for (const item of project.workItems) item.status = 'done'
   signGate(project, 'design')
   signGate(project, 'code-review')
@@ -321,6 +360,7 @@ it('gives every project task its own thread, so the next dispatch cannot land in
 })
 it('gates a high-risk release on the real GitHub PR check rollup', () => {
   const project = saveProject(store, plan(store, { requirement: '接入真实 PR 门禁', type: 'feature', risk: 'high' }, 'Admin'))
+  project.falsify = { ...falsifyProof }
   for (const item of project.workItems) item.status = 'done'
   signGate(project, 'security')
   syncProjectGates(project)
@@ -354,15 +394,27 @@ it('gates a high-risk release on the real GitHub PR check rollup', () => {
   expect(approved.status).toBe('completed')
 })
 
-it('keeps ready DAG branches strictly serial and forks review and QA after implementation', () => {
+it('keeps ready DAG branches strictly serial and forks review and QA after the falsification seat', () => {
   const project = plan(store, { requirement: '给 示例项目 增加崩溃日志一键导出，导出前脱敏' }, 'Admin')
   expect(project.maxParallel).toBe(1)
   const review = project.workItems.find(item => item.id === 'review')!
   const qa = project.workItems.find(item => item.id === 'qa')!
   const deploy = project.workItems.find(item => item.id === 'deploy')!
   const release = project.workItems.find(item => item.id === 'release')!
-  expect(review.dependsOn).toEqual(['implement', 'compliance-check'])
-  expect(qa.dependsOn).toEqual(['implement', 'compliance-check'])
+  expect(review.dependsOn).toEqual(['falsify', 'implement', 'compliance-check'])
+  expect(review.acceptance).toContain('以找问题为目的审查')
+  expect(review.acceptance).toContain('通过必须列出你实际执行过的验证命令')
+  expect(review.acceptance).toContain('可复核证据')
+  expect(review.acceptance).toContain('作者不能自审')
+  expect(qa.dependsOn).toEqual(['falsify', 'implement', 'compliance-check'])
+  const falsify = project.workItems.find(item => item.id === 'falsify')!
+  expect(falsify).toMatchObject({ role: 'qa' })
+  expect(falsify.acceptance).toContain('运行命令与真实输出')
+  expect(falsify.acceptance).toContain('PASS / FAIL / INCONCLUSIVE')
+  expect(falsify.acceptance).toContain('skills/adversarial-verify')
+  expect(falsify.acceptance).toContain('交给下游只读复跑')
+  expect(falsify.objective).toContain('零依赖')
+  expect(ROLE_SKILLS.qa[0]).toBe('adversarial-verify')
   expect(deploy.dependsOn).toEqual(['review', 'qa'])
   expect(release.dependsOn).toEqual(['deploy', 'delivery-check'])
   project.workItems.find(item => item.id === 'pm-brief')!.status = 'done'
@@ -373,6 +425,8 @@ it('keeps ready DAG branches strictly serial and forks review and QA after imple
   project.workItems.find(item => item.id === 'implement')!.status = 'active'
   expect(nextReadyItems(project)).toEqual([])
   project.workItems.find(item => item.id === 'implement')!.status = 'done'
+  expect(nextReadyItems(project).map(item => item.id)).toEqual(['falsify'])
+  falsify.status = 'done'
   expect(nextReadyItems(project).map(item => item.id)).toEqual(['review'])
   expect(nextReadyItems(project, 1).map(item => item.id)).toEqual(['review'])
 })
@@ -421,6 +475,7 @@ it('normalizes a stored two-signer project release threshold to one signer', () 
 it('passes a high-risk release with one named approver and refuses a second signature', () => {
   const project = saveProject(store, plan(store, { requirement: '给登录加生物识别', type: 'security', risk: 'high', requiredApprovals: 2 }, 'Admin'))
   expect(project.requiredApprovals).toBe(1)
+  project.falsify = { ...falsifyProof }
   for (const item of project.workItems) item.status = 'done'
   syncProjectGates(project)
   signGate(project, 'design')
@@ -452,7 +507,7 @@ it('accepts a model-selected lean roster and removes tasks for seats the model d
   const project = plan(store, { requirement: '给导出功能加一个开关', staffing: { ...staffing, roles: [...staffing.roles] } }, 'Admin')
   expect(project.staffing).toMatchObject({ source: 'model', model: 'deepseek-official/deepseek-v4-pro' })
   expect(project.team.map(member => member.role)).toEqual(['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release'])
-  expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'tech-design', 'implement', 'review', 'qa', 'deploy', 'release'])
+  expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'tech-design', 'implement', 'falsify', 'review', 'qa', 'deploy', 'release'])
   expect(project.workItems.find(item => item.id === 'release')?.dependsOn).toEqual(['deploy'])
   expect(project.workItems.some(item => item.id === 'delivery-plan' || item.id === 'research' || item.id === 'ui-e2e')).toBe(false)
 })
@@ -470,10 +525,10 @@ it('does not put an orphan task into the DAG when a high-risk roster omits an op
   const project = plan(store, { requirement: '给登录加生物识别', type: 'security', risk: 'high', staffing: {
     source: 'model', roles: ['pm', 'tech-lead', 'security', 'implementer', 'reviewer', 'qa', 'devops', 'release'] } }, 'Admin')
   expect(project.team.map(member => member.role)).toEqual(['pm', 'tech-lead', 'security', 'implementer', 'reviewer', 'qa', 'devops', 'release'])
-  expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'sec-design', 'threat-model', 'implement', 'review', 'qa', 'deploy', 'release'])
+  expect(project.workItems.map(item => item.id)).toEqual(['pm-brief', 'sec-design', 'threat-model', 'implement', 'falsify', 'review', 'qa', 'deploy', 'release'])
   expect(project.workItems.find(item => item.id === 'threat-model')?.dependsOn).toEqual(['sec-design'])
   expect(project.workItems.find(item => item.id === 'threat-model')).toMatchObject({ flowNode: 'work', flowSkill: 'flow-security' })
-  expect(project.workItems.find(item => item.id === 'review')?.dependsOn).toEqual(['implement'])
+  expect(project.workItems.find(item => item.id === 'review')?.dependsOn).toEqual(['falsify', 'implement'])
 })
 
 it('keeps the project manager on the delivery profile, not the product profile', () => {
@@ -587,12 +642,88 @@ it('lets an explicitly waived project reach release without inventing review or 
   expect(workflowGateBlockers(approved, 'release')).toEqual([])
 })
 
-it('refuses to approve a release while independent review or QA is still open', () => {
+it('refuses to approve a release while the independent review gate is not passed', () => {
   const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature' }, 'Admin'))
   for (const item of project.workItems) item.status = 'done'
+  // A review that came back blocked keeps its gate closed even though every other item reported done.
+  project.workItems.find(item => item.id === 'review')!.status = 'blocked'
   syncProjectGates(project)
   syncProjectStatus(project)
   saveProject(store, project)
   expect(() => decideProjectGate(store, project.id, 'release', 'approved', 'Admin', '直接发布'))
     .toThrow(/独立代码评审尚未通过/)
+})
+
+it('takes a token ceiling from the user requirement, not from settings or a role default', () => {
+  const unbudgeted = plan(store, { requirement: '给导出功能加一个开关', type: 'feature' }, 'Admin')
+  expect(unbudgeted.tokenBudget).toBeUndefined()
+
+  const budgeted = plan(store, {
+    requirement: '给导出功能加一个开关。这个项目只能消耗 2000 万 token，超了就停。',
+    type: 'feature',
+  }, 'Admin')
+  expect(budgeted.tokenBudget).toMatchObject({ maxTokens: 20_000_000, source: 'user' })
+  expect(budgeted.tokenBudget?.statement).toContain('只能消耗 2000 万 token')
+  expect(budgeted.events.some(event => event.detail.includes('20,000,000 tokens'))).toBe(true)
+  expect(budgeted.rationale).toContain('20,000,000 tokens')
+})
+
+it('blocks the project once the user-set token ceiling is exhausted', () => {
+  const project = plan(store, { requirement: '这个项目最多消耗 5 万 token，做完就停', type: 'feature' }, 'Admin')
+  project.tokenBudget = { ...project.tokenBudget!, exhaustedAt: '2026-12-01T10:00:00Z', consumedTokens: 50_001 }
+  syncProjectStatus(project)
+  expect(project.status).toBe('blocked')
+  expect(project.blockers.join('\n')).toContain('项目 token 预算已用尽')
+  expect(project.blockers.join('\n')).toContain('50,000')
+})
+
+it('explains every gate that still waits for a human, and stays quiet on the gates the machine owns', () => {
+  const team = [{ role: 'tech-lead' as const, roleName: '技术负责人' }, { role: 'ux' as const, roleName: 'UI/UX 设计师' },
+    { role: 'security' as const, roleName: '安全工程师' }]
+  // feature / ui / security designs are a person's judgement, so the panel has to say who signs and what they sign.
+  const featureDesign = gateSignatureReason({ id: 'design', ownerRoles: ['tech-lead'] }, 'feature', 'medium', team)
+  expect(featureDesign).toContain('设计门人签')
+  expect(featureDesign).toContain('技术负责人')
+  expect(gateSignatureReason({ id: 'design', ownerRoles: ['ux', 'tech-lead'] }, 'ui', 'low', team)).toContain('界面方案')
+  expect(gateSignatureReason({ id: 'design', ownerRoles: ['security', 'tech-lead'] }, 'security', 'high', team)).toContain('安全方案与威胁模型')
+  // A bugfix has no design artifact, and code review / QA judge themselves: no button, no explanation.
+  expect(gateSignatureReason({ id: 'design', ownerRoles: ['tech-lead'] }, 'bugfix', 'low', team)).toBeNull()
+  expect(gateSignatureReason({ id: 'code-review', ownerRoles: ['reviewer'] }, 'feature', 'low', team)).toBeNull()
+  expect(gateSignatureReason({ id: 'qa', ownerRoles: ['qa'] }, 'feature', 'low', team)).toBeNull()
+  // The security gate never becomes automatic, whatever the project type.
+  for (const type of ['feature', 'bugfix', 'ui', 'architecture', 'security'] as const) {
+    expect(gateSignatureReason({ id: 'security', ownerRoles: ['security'] }, type, 'high', team)).toContain('安全门一律人签')
+  }
+  expect(gateSignatureReason({ id: 'release', ownerRoles: ['release'] }, 'feature', 'low', team)).toContain('项目负责人给一条具名结论')
+  expect(gateSignatureReason({ id: 'release', ownerRoles: ['release'] }, 'feature', 'high', team)).toContain('go/no-go')
+})
+
+it('shows what the earlier batons delivered before a person signs the release gate', () => {
+  const item = (id: string, title: string, roleName: string, status: ProjectWorkItem['status'], text?: string, commit?: string): ProjectWorkItem => ({
+    id, title, role: 'implementer', roleName, objective: title, acceptance: title, dependsOn: [], status,
+    ...(text ? { detail: text } : {}),
+    ...(commit ? { delivery: { summary: text ?? '', at: '2026-12-03T02:00:00.000Z', actor: roleName, commit, stat: '1 file changed', files: [{ path: 'src/invoice.mjs', status: 'M' }] } as ProjectDelivery } : {}),
+  })
+  const workItems = [
+    item('triage', '复现与根因定位', '故障诊断工程师', 'done', '状态：诊断完成。\n根因在 src/invoice.mjs:3'),
+    item('fix', '修复与自测', '实现工程师', 'done', '状态：ready（FIXED）。', 'abc1234'),
+    item('review', '独立代码审查', '代码审查员', 'active'),
+    item('deploy', '部署与监控检查', '运维工程师', 'pending'),
+    item('release', '发布检查', '发布与文档工程师', 'pending'),
+  ]
+  // The release gate is the human's: everything delivered before it must be visible at the signature.
+  const release = gateUpstreamDigest({ workItems }, { itemIds: ['release'] })
+  expect(release.before.map(entry => entry.itemId)).toEqual(['triage', 'fix'])
+  expect(release.before[0]?.title).toBe('复现与根因定位')
+  expect(release.before[0]?.summary).toBe('状态：诊断完成。')
+  expect(release.before[0]?.commit).toBeUndefined()
+  expect(release.before[1]?.commit).toBe('abc1234')
+  expect(release.before[1]?.files).toEqual(['src/invoice.mjs'])
+  // Only delivered batons: the running review and the untouched deploy stay out of the list.
+  expect(release.before.some(entry => entry.itemId === 'review' || entry.itemId === 'deploy')).toBe(false)
+  expect(release.own).toEqual([])
+  // Every human gate reads the same way, and a design gate only shows what came before the design baton.
+  const design = gateUpstreamDigest({ workItems }, { itemIds: ['fix'] })
+  expect(design.before.map(entry => entry.itemId)).toEqual(['triage'])
+  expect(design.own.map(entry => entry.itemId)).toEqual(['fix'])
 })

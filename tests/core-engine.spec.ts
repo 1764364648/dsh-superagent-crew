@@ -699,7 +699,7 @@ describe('follow-up owners', () => {
   })
 })
 describe('interrupted assignments', () => {
-  it('starts an Assignment interrupted mid-work again with a note, and hands one that waits what waits for it', () => {
+  it('resumes an Assignment interrupted mid-work in place with a note, and hands one that waits what waits for it', () => {
     const h = harness()
     const interrupted = accepted(h).ticketId!
     const first = h.repo.tickets.get(interrupted)!.assignments[0]!
@@ -711,16 +711,17 @@ describe('interrupted assignments', () => {
     for (const id of [interrupted, waiting]) h.engine.assignmentInterrupted(id, runningAssignment(h.repo.tickets.get(id)!)!.id)
     h.engine.assignmentInterrupted(interrupted, first.id)
     const ticket = h.repo.tickets.get(interrupted)!
-    expect(ticket.assignments).toEqual([expect.objectContaining({ id: first.id, state: 'ended', endedReason: 'hostRestarted' }),
-      expect.objectContaining({ state: 'pending' })])
+    // The same Assignment continues: it is not ended and no second Assignment starts the work over.
+    expect(ticket.assignments).toEqual([expect.objectContaining({ id: first.id, state: 'pending' })])
     expect(ticket.inputs).toEqual([expect.objectContaining({ kind: 'text', text: expect.stringContaining('The host restarted') })])
+    expect(ticket.inputs[0]).toEqual(expect.objectContaining({ text: expect.stringContaining('do not force-rerun') }))
     expect(ticket.undelivered).toEqual([ticket.inputs[0]!.id])
-    expect(h.executor.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: interrupted }), ticket.assignments[1])
+    expect(h.executor.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: interrupted }), ticket.assignments[0])
     // A worker that waits keeps its Session and gets what waits for it.
     expect(h.repo.tickets.get(waiting)!.assignments).toHaveLength(1)
     expect(h.executor.deliver).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: waiting }), expect.objectContaining({ state: 'running' }))
   })
-  it('starts again a worker that reported but then got a person\'s message, which it was working on', () => {
+  it('resumes a worker that reported but then got a person\'s message, which it was working on', () => {
     const h = harness()
     const other = accepted(h, '2', 't2').ticketId!
     h.engine.report(other, { state: 'waiting', summary: 'done for now' })
@@ -728,7 +729,9 @@ describe('interrupted assignments', () => {
     const running = runningAssignment(h.repo.tickets.get(other)!)!
     expect(running.deliveredAt! > running.report!.at).toBe(true)
     h.engine.assignmentInterrupted(other, running.id)
-    expect(h.repo.tickets.get(other)!.assignments.map(item => item.state)).toEqual(['ended', 'pending'])
+    const assignments = h.repo.tickets.get(other)!.assignments
+    expect(assignments.map(item => item.state)).toEqual(['pending'])
+    expect(assignments[0]!.id).toBe(running.id)
   })
 })
 describe('pause', () => {

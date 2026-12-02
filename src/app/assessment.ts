@@ -96,9 +96,27 @@ export class MasterAssessor implements Assessor {
     host.effects.handle('assessment', async ({ triggerId }, evalId) => {
       const candidate = this.host.engine.candidate(triggerId)
       if (candidate?.evalId !== evalId) return
+      // A timeout requeue carries the same Trigger back with a new evalId and a non-zero `expired` count on its Thread.
+      // Delivering again only replays the whole Session for a card it already read, so that retry is accounted as
+      // delivered without waking anything: the Eval still expires and, after its requeues, is recorded unavailable.
+      if ((candidate.thread.expired ?? 0) > 0 && this.woke.has(triggerId)) {
+        this.host.engine.candidateDelivered(evalId)
+        return
+      }
+      this.forgetOldWakes()
       await this.host.deliver(`candidate:${evalId}`, JSON.stringify({ kind: 'candidate', ...await this.host.candidateCard(candidate) }), triggerId)
+      // Only a delivery the Session actually took suppresses the retry: a failed hand-off must still be requeued and retried.
+      this.woke.set(triggerId, Date.now())
       this.host.engine.candidateDelivered(evalId)
     }, { limit: () => host.paused() ? 0 : 4 })
+  }
+  /** Triggers whose candidate card already reached the main Session, with when; a requeue must not wake it a second time. */
+  private readonly woke = new Map<string, number>()
+  /** Keeps the wake ledger bounded: a Trigger decided more than a day ago can wake the Session again if it ever returns. */
+  private forgetOldWakes(): void {
+    if (this.woke.size < 512) return
+    const now = Date.now()
+    for (const [triggerId, at] of this.woke) if (now - at > 24 * 60 * 60_000) this.woke.delete(triggerId)
   }
   /** Enqueues an `assessment` effect to deliver `candidate`'s card to the main Session. */
   request(candidate: Candidate): void { this.host.effects.enqueue('assessment', candidate.evalId, { triggerId: candidate.triggers[0]!.id }) }

@@ -1,0 +1,2 @@
+https://raw.githubusercontent.com/blader/humanizer/main/SKILL.md
+分支: main

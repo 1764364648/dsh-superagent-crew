@@ -50,9 +50,11 @@ it('齿轮钟：两道真缺陷被判不合格后，门禁拦死，返工把任�
   // 2) 盲审：两个 major 发现，正是那两道缺陷
   recordReview(project, { verdict: 'failed', summary: '布局与变速两处不合格', findings: [
     { id: 'f1', severity: 'major', file: 'index.html', issue: 'reduction3Wheel(50T) 与 hourReductionWheel(48T)/reduction1Wheel(36T) 轮缘相交',
-      evidence: '中心距 185.31 vs 193.24（-4.1%）、174.77 vs 169.58（+3.1%）；4× 截图见齿牙插入邻轮轮缘' },
+      evidence: '中心距 185.31 vs 193.24（-4.1%）、174.77 vs 169.58（+3.1%）；4× 截图见齿牙插入邻轮轮缘',
+      repro: 'node judge2.cjs --case=mesh' },
     { id: 'f2', severity: 'major', file: 'index.html', issue: '3600×→1× 切换首帧仍按旧速率结算',
-      evidence: '三次复现 +71/+119/+122 秒；反向 1×→3600× 少 60 秒' } ] }, 'Reviewer-1', 1)
+      evidence: '三次复现 +71/+119/+122 秒；反向 1×→3600× 少 60 秒',
+      repro: 'node judge2.cjs --case=speed-switch' } ] }, 'Reviewer-1', 1)
 
   const blockers = gateBlockers(project, 'qa')
   expect(blockers.some(item => item.includes('集成 / E2E未通过'))).toBe(true)

@@ -1,21 +1,28 @@
 /** Source status view (health, filtered Triggers, dropped replies) and Source settings cards. */
 import { useEffect, useState } from 'react'
-import type { FieldSpec } from '../sources/kind.ts'
+import type { FieldSpec, Localized } from '../sources/kind.ts'
 import { usePoll, type DroppedReply, type SourceStatusRow, type SourceView } from './api.ts'
-import { DisclosureRow, Dot, Icon, InfoTip, Switch, Tag } from './controls.tsx'
-import { SaveBar } from './draft.tsx'
+import { Button, DisclosureRow, Dot, Icon, InfoTip, Switch, Tag } from './controls.tsx'
+import { SaveBar, useAutoSave } from './draft.tsx'
 import { sourceMark } from './marks.ts'
-import { usePanel, usePanelData } from './provider.tsx'
+import { useAction, usePanel, usePanelData } from './provider.tsx'
 import { setupPage, settingsRoute, type Route } from './route.ts'
 import { ConfigHistory, Fields, SourceField, useBlockDraft, useSettings } from './settings-kit.tsx'
 import { actorName, healthText, localized, readableMarkers, reasonLabel, valueLabel, when } from './text.ts'
 import { CheckSetupButton, Hint, LabelValue, LoadState, SetupMessage, StatusHead, When } from './widgets.tsx'
+
+/** The chat Sources that carry a connection test: their credentials are exactly what the test asks the platform about. */
+const TESTABLE: readonly string[] = ['qq', 'telegram', 'dingtalk', 'wecom', 'feishu']
 
 function SourceCard({ source }: { source: SourceView }) {
   const { t, call } = usePanel()
   const { running } = usePanelData()
   const { reload } = useSettings()
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  // The answer of the connection test, shown under the button until the next test or a reload of the card.
+  const [probe, setProbe] = useState<{ ok: boolean; detail: Localized | string } | undefined>()
+  const test = async () => { setProbe(await call('POST sources/:id/test', { id: source.id })) }
+  const testAction = useAction(test)
   const refreshLabels = async () => { const { added } = await call('POST sources/:id/labels',
     { id: source.id }); await reload(); return added }
   const draft = useBlockDraft(`source:${source.id}`, source.value, source.revision)
@@ -24,6 +31,12 @@ function SourceCard({ source }: { source: SourceView }) {
   const changed = (key: string) => String(value.config[key] ?? '') !== String(saved.config[key] ?? '')
   // Saving a modified setup-sensitive field restarts dsh-superagent, interrupting running Assignments.
   const restarts = draft.dirty && source.restarts.some(changed)
+  // A Source without a setup-sensitive field saves as soon as a field is filled in, so it never needs a Save button.
+  // A Source with such a field (the lark-cli path or a GitHub repository, for one) always saves on the explicit Save,
+  // so its bar stays on screen and the Save button is findable before anything is edited.
+  const manual = source.restarts.length > 0
+  const auto = !manual
+  useAutoSave(() => draft.submit(), auto && draft.dirty && !draft.busy, value)
   const description = localized(t, source.description)
   // Hide derived facts for unsaved field edits until the new value is saved.
   const field = (spec: FieldSpec) => <SourceField key={spec.key} field={spec} value={value.config[spec.key]} saved={saved.config[spec.key]}
@@ -47,21 +60,37 @@ function SourceCard({ source }: { source: SourceView }) {
         <p className="dt-error" role="status"><SetupMessage problem={problem} lead /></p><CheckSetupButton />
       </div>}
       {!source.installed && <Hint>{t('sourceNotInstalledHint')}</Hint>}
+      {source.installed && source.guide.length > 0 && <div className="dt-guide">
+        <span className="dt-field-head">{t('howToConnect')}</span>
+        <ol>{source.guide.map((step, index) => <li key={`${index}:${step.text.zh}`}>
+          <span>{localized(t, step.text)}</span>
+          {step.url && <a className="dt-textlink" href={step.url} target="_blank" rel="noreferrer">
+            {step.url.replace(/^https:\/\//, '').replace(/\/$/, '')}</a>}
+        </li>)}</ol>
+      </div>}
       {source.installed && source.fields.filter(spec => !spec.advanced).map(field)}
       {source.installed && advanced.length > 0 && <DisclosureRow icon={<Icon name="settings" />} title={t('advanced')} open={advancedOpen}
         onToggle={() => setAdvancedOpen(!advancedOpen)}>
         <div className="dt-disclosure-body">{advanced.map(field)}</div>
       </DisclosureRow>}
+      {source.installed && TESTABLE.includes(source.kind) && <div className="dt-row-buttons">
+        <Button variant="outline" size="sm" icon={<Icon name="refresh" size={14} />} disabled={testAction.busy}
+          onClick={() => { void testAction.run() }}>{testAction.busy ? t('sourceTesting') : t('sourceTest')}</Button>
+        {probe && <p className={probe.ok ? 'dt-hint' : 'dt-error'} role="status">{localized(t, probe.detail)}</p>}
+      </div>}
     </Fields>
-    <SaveBar {...draft} status={restarts && running > 0 ? t('restartInterrupts', { count: running }) : undefined}
+    <SaveBar {...draft} always={manual} silent={auto} status={restarts && running > 0 ? t('restartInterrupts', { count: running })
+      : auto && draft.dirty && !draft.busy ? t('sourceAutoSaving') : undefined}
       onDiscard={draft.discard} />
   </form>
 }
 
 export function SourceSettings({ focus }: { focus?: string }) {
+  const { t } = usePanel()
   const { sources } = useSettings().settings
   useEffect(() => { if (focus) document.getElementById(`dt-source-${focus}`)?.scrollIntoView?.({ block: 'start' }) }, [focus])
   return <div className="dt-form">
+    <Hint>{t('sourcePickChannel')}</Hint>
     {sources.map(source => <SourceCard key={source.id} source={source} />)}
     <ConfigHistory blocks={['source:']} />
   </div>

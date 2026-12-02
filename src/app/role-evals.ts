@@ -228,7 +228,6 @@ export function evaluateRole(role: ProjectRoleId, definition: RoleDefinition, sk
   if (!definition.profile.memory.trim()) missingProfile.push('memory')
   if (!definition.profile.memoryScopes?.working || !definition.profile.memoryScopes?.episodic
     || !definition.profile.memoryScopes?.semantic) missingProfile.push('memoryScopes')
-  if (!definition.profile.budget?.maxTokens) missingProfile.push('budget')
   if (!definition.profile.permissions) missingProfile.push('permissions')
   if (!definition.profile.gateSkills.length) missingProfile.push('gateSkills')
   if (!definition.profile.evals.length) missingProfile.push('evals')

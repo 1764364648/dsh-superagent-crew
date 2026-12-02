@@ -30,10 +30,15 @@ beforeEach(() => {
 })
 afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
 
-const projectWith = (risk: 'low' | 'medium' | 'high' = 'high', type: 'feature' | 'security' = 'feature'): Project =>
-  planWithModel(store, { requirement: '给导出功能加权限校验并补安全回归', risk, type,
+const projectWith = (risk: 'low' | 'medium' | 'high' = 'high', type: 'feature' | 'security' = 'feature'): Project => {
+  const project = planWithModel(store, { requirement: '给导出功能加权限校验并补安全回归', risk, type,
     verification: { enforced: true, reviewPasses: risk === 'high' ? 2 : 1, required: ['typecheck', 'build', 'unit', 'sast',
       'secret', 'dependency', 'integration', 'mutation'], mutationThreshold: 60 } }, 'Admin')
+  // These cases are about the review and evidence rules, so the 反例套件 stage is taken as already host-verified.
+  project.falsify = { command: 'node --test limits.test.mjs', at: '2026-11-30T00:00:00Z', actor: 'QA',
+    red: { exit: 1, output: 'not ok 1', directory: '/w/red' }, green: { exit: 0, output: 'ok 3', directory: '/w/green' } }
+  return project
+}
 
 it('every project type and risk produces an executable DAG with no missing gate tickets', () => {
   const dir = mkdtempSync(join(tmpdir(), 'orchestrator-project-dag-'))
@@ -97,7 +102,7 @@ it('defaults high-risk projects to two blind passes and deterministic mutation e
   expect(policy.maxContextFiles).toBe(6)
   expect(policy.maxContextChars).toBe(48_000)
   expect(policy.maxReviewTokens).toBe(250_000)
-  expect(policy.maxReviewMinutes).toBe(30)
+  expect(policy.maxReviewMinutes).toBe(0)
   expect(policy.sastBaseline).toBe('.dsh/sast-baseline.json')
   expect(normalizeVerificationPolicy(undefined, 'medium', 'feature').required).toContain('integration')
 })
@@ -318,10 +323,10 @@ it('records disagreement and rescue metrics without turning them into gate block
   project.team.find(member => member.role === 'reviewer')!.model =
     { provider: 'deepseek', model: 'pro', family: 'deepseek', variant: 'pro' }
   recordReview(project, { verdict: 'passed', summary: 'correctness ok', findings: [
-    { id: 'a', severity: 'critical', file: 'src/a.ts', line: 10, issue: 'missing auth', evidence: 'role=guest' },
+    { id: 'a', severity: 'critical', file: 'src/a.ts', line: 10, issue: 'missing auth', evidence: 'role=guest', repro: 'curl -H role=guest /billing' },
   ], model: { provider: 'deepseek', model: 'flash', family: 'deepseek', variant: 'flash' } }, 'Reviewer-1', 1)
   recordReview(project, { verdict: 'passed', summary: 'spec ok', findings: [
-    { id: 'b', severity: 'major', file: 'src/b.ts', line: 20, issue: 'missing boundary', evidence: 'empty input' },
+    { id: 'b', severity: 'major', file: 'src/b.ts', line: 20, issue: 'missing boundary', evidence: 'empty input', repro: 'node repro.mjs --input=' },
   ], model: { provider: 'deepseek', model: 'pro', family: 'deepseek', variant: 'pro' } }, 'Reviewer-2', 2)
   const metrics = computeReviewMetrics(project)
   expect(metrics.completedPasses).toBe(2)
@@ -331,7 +336,7 @@ it('records disagreement and rescue metrics without turning them into gate block
   expect(metrics.disagreementRate).toBe(100)
   expect(metrics.rescueRate).toBe(0)
   recordReview(project, { verdict: 'passed', summary: 'fixed boundary', findings: [
-    { id: 'b', severity: 'major', file: 'src/b.ts', line: 20, issue: 'missing boundary', evidence: 'empty input', resolved: true },
+    { id: 'b', severity: 'major', file: 'src/b.ts', line: 20, issue: 'missing boundary', evidence: 'empty input', repro: 'node repro.mjs --input=', resolved: true },
   ], model: { provider: 'deepseek', model: 'pro', family: 'deepseek', variant: 'pro' } }, 'Reviewer-2', 2)
   expect(computeReviewMetrics(project).rescueRate).toBe(50)
 })
@@ -539,4 +544,30 @@ it('shuts the ticket merge gate when the owning project has red evidence or a de
   gate.evidence = '两遍盲审通过'
   project.verification!.checks = [check('typecheck', true)]
   expect(projectMergeBlockers(project).filter(item => item.includes(gate.label))).toEqual([])
+})
+it('high-risk work only lets critical/major findings block when they carry a runnable repro', () => {
+  const project = projectWith('high')
+  expect(project.verification!.policy.requireRepro).toBe(true)
+  recordReview(project, { verdict: 'failed', summary: '疑点', findings: [
+    { id: 'unproven', severity: 'critical', file: 'src/a.ts', line: 3, issue: 'missing auth', evidence: 'role=guest 能读账单' },
+  ] }, 'Reviewer', 1)
+  expect(project.verification!.reviews[0]!.findings[0]).toMatchObject({ ignored: true,
+    ignoreReason: expect.stringContaining('未提供可复跑的 repro') })
+  expect(reviewBlockers(project)).not.toContainEqual(expect.stringContaining('critical/major'))
+
+  recordReview(project, { verdict: 'failed', summary: '已复现', findings: [
+    { id: 'proven', severity: 'critical', file: 'src/a.ts', line: 3, issue: 'missing auth', evidence: 'role=guest 能读账单',
+      repro: 'node repro.mjs --role=guest' },
+  ] }, 'Reviewer', 1)
+  expect(project.verification!.reviews[0]!.findings[0]).toMatchObject({ severity: 'critical', repro: 'node repro.mjs --role=guest' })
+  expect(reviewBlockers(project)).toContainEqual(expect.stringContaining('1 个 critical/major'))
+})
+
+it('the blind review packet asks for a repro and keeps only high-signal findings', () => {
+  const project = projectWith('low')
+  const packet = buildReviewPacket({ project, itemTitle: '实现导出', acceptance: '导出不越权', diff: 'diff --git a/src/a.ts b/src/a.ts\n+const x = 1',
+    checks: [], pass: 1, checklist: 'correctness', maxDiffLines: 200 }).text
+  expect(packet).toContain('高信号门槛')
+  expect(packet).toContain('"repro"')
+  expect(packet).toContain('给不出 repro 就说明你并没有验证过')
 })

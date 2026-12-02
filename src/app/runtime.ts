@@ -15,7 +15,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { access, constants } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { lockSync } from 'proper-lockfile'
 import { Engine, key, reasonText, threadKey, type EngineForSettings, type ReceiveResult, type Ticket, type Trigger } from '../core/index.ts'
 import { allowedSender, settingsPolicy } from '../policy.ts'
@@ -24,7 +24,7 @@ import { Commands } from '../infra/commands.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, executionRoot, ticketEnvironment, type Variable } from './execution-environment.ts'
 import { MAX_SCREENSHOT_BYTES, androidWork, describesUiWork, isScreenshotPath, screenshotImageOk, screenshotRequirement } from './evidence.ts'
-import { KNOWN_WORKER_TOOLS, governanceView, type DoctorCheck, type DoctorReport, type GovernanceView, type MergeCheck } from './views/governance.ts'
+import { KNOWN_WORKER_TOOLS, governanceView, memoryPanelView, type DoctorCheck, type DoctorReport, type GovernanceView, type MergeCheck } from './views/governance.ts'
 import type { SkillCatalogView } from './views/skills.ts'
 import { installedSkills } from './installed-skills.ts'
 import { listGroups, listWakers, profileOf } from './wakers.ts'
@@ -34,19 +34,27 @@ import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjec
   acceptProjectRisk, deferProjectDefect, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
   triageProjectReviewFinding, updateProjectVerification, updateProjectBuild, type Project, type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
 import { proposeStaffing } from './staffing.ts'
-import { MemoryService } from './memory.ts'
+import { verifyShell } from '../executor/verification.ts'
+import { forbiddenCommand } from './command-guard.ts'
+import { MemoryService, type MemoryLayer } from './memory.ts'
 import { KnowledgeIndex } from './knowledge.ts'
 import { roleProfileByName } from './projects.ts'
+/** Whether two workspace paths name the same directory; Windows paths compare case-insensitively. */
+const samePath = (left: string, right: string): boolean => {
+  if (!left || !right) return false
+  const a = resolve(left), b = resolve(right)
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+}
 import { buildReviewPacket, checkBlockers, CHECK_LABELS, classifyCheckKind, effectiveVerificationMode, ensureReviewDirectory, initVerification, parseMutationScore,
   projectMergeBlockers,
-  parseReviewInput, readReviewFile, recordReviewFailure, reviewFilePath, VERIFICATION_CHECK_KINDS, workflowGateBlockers, type ReviewChecklist, type ReviewInput, type ReviewTriage,
+  parseReviewInput, readReviewFile, recordReviewFailure, reviewFilePath, falsifyBlocker, VERIFICATION_CHECK_KINDS, workflowGateBlockers, type ReviewChecklist, type ReviewInput, type ReviewTriage,
   type VerificationCheck, type VerificationCheckKind } from './verification.ts'
 import { collectReviewContext, worktreeReader } from './review-context.ts'
 import { postGitHubReviewComments } from './review-comments.ts'
 import { defaultGhRunner, ensureGitHubPullRequest, inspectGitHubIssue, inspectGitHubPullRequest, issueFingerprint, parseGitHubRemote } from './github-pr.ts'
 import { normalizeExternalIntake } from './external-intake.ts'
 import type { SetupProblem } from '../setup.ts'
-import { DshExecutor, sourceTrigger, triggerMessage, workerSessionId } from '../executor/dsh.ts'
+import { DshExecutor, sourceTrigger, triggerMessage, workerSessionId, workerTitle } from '../executor/dsh.ts'
 import { Verification } from '../executor/verification.ts'
 import { Build } from '../executor/build.ts'
 import { runAsWorker } from '../infra/environment.ts'
@@ -61,10 +69,14 @@ import { Prompts } from './prompts.ts'
 import { StallWatch } from './stall-watch.ts'
 import { ChatProgress } from './chat-progress.ts'
 import { ProjectNarrator } from './project-narrator.ts'
-import { chatLinkOf, markBriefSent, rememberChatLink, restoreChatLinks } from './chat-links.ts'
+import { chatLinkOf, markBriefAttempt, markBriefSent, rememberChatLink, restoreChatLinks, type ChatLink } from './chat-links.ts'
+/** Failed brief deliveries a link survives before it counts as undeliverable, so a dead chat cannot retry forever. */
+const BRIEF_ATTEMPTS = 3
 import { findingSummary, scanContent } from './guardrails.ts'
 import { Governance, type Approval, type AttemptEvidence, type EvalResult, type MergeRecord } from './governance.ts'
+import { approvalChannel, approvalMessage } from './approval-card.ts'
 import { roleBudgetBreach } from './role-budget.ts'
+import { formatTokenBudget } from './token-budget.ts'
 import { captureChatReview } from './chat-review.ts'
 import { shardSessionIds, triggerSessionId } from './shards.ts'
 import { chatKind } from '../sources/chat.ts'
@@ -165,6 +177,14 @@ export class Runtime extends Service implements SourceHost {
               : `${approval.id}: ${String(error).slice(0, 240)}` })
         })
       })
+      // A new approval goes into the ticket's chat as a card, so a person can decide it where the work was asked for.
+      governance.onOpened(approval => {
+        const ticket = store.tickets.get(approval.ticket)
+        const channel = approvalChannel(ticket)
+        // A ticket without a chat (a run from the panel alone) has nowhere to send the card; the panel still lists it.
+        if (!channel) return
+        this.outbox.send(approvalMessage(approval, ticket, channel))
+      })
       const memory = new MemoryService(store, event => { governance.audit(event) })
       const repoRoot = process.env.DSH_SUPERAGENT_ROOT ? join(process.env.DSH_SUPERAGENT_ROOT, 'repo') : process.cwd()
       const knowledge = new KnowledgeIndex(repoRoot, event => { governance.audit(event) })
@@ -236,6 +256,39 @@ export class Runtime extends Service implements SourceHost {
               const label = breach.metric === 'tokens' ? 'token' : breach.metric === 'minutes' ? '耗时' : '人民币成本'
               sessions.notify(`budget:role:${ticket}`, { ticket, metric: breach.metric, limit: breach.limit, used: breach.used },
                 `工单 ${ticket} 已达到岗位 ${owner?.name ?? owner?.role ?? ''} 的 ${label}上限 ${breach.limit}，已自动停止；调整岗位预算或拆分任务后重试。`)
+            }
+          }
+          // A project ceiling comes from the user's requirement text, not from settings. It is cumulative across every
+          // ticket in the project, so a single chatty ticket cannot spend the whole project's allowance and pretend the
+          // next item still has budget.
+          const project = listProjects(store).find(candidate => candidate.workItems.some(item => item.ticketId === ticket))
+          const projectBudget = project?.tokenBudget
+          if (project && projectBudget && !projectBudget.exhaustedAt && !this.budgetStopped.has(`proj-budget:${project.id}`)) {
+            // Ended tickets are already folded into consumedTokens. Only a live ticket's current total is added here;
+            // counting every work item's latest ticket would lose rework tickets and counting all tickets twice would
+            // stop the project early.
+            const live = project.workItems.reduce((sum, item) => {
+              if (!item.ticketId) return sum
+              const record = store.tickets.get(item.ticketId)
+              return sum + (record && !record.ended ? governance.usage(item.ticketId)?.totalTokens ?? 0 : 0)
+            }, 0)
+            const used = (projectBudget.consumedTokens ?? 0) + live
+            if (used >= projectBudget.maxTokens) {
+              this.budgetStopped.add(`proj-budget:${project.id}`)
+              projectBudget.exhaustedAt = new Date().toISOString()
+              projectBudget.consumedTokens = used
+              // The running ticket is part of `used`; mark it settled so its end cannot add the same tokens again.
+              projectBudget.settledTickets = [...new Set([...(projectBudget.settledTickets ?? []), ticket])]
+              project.events.push({ at: projectBudget.exhaustedAt, actor: 'executor', action: 'budget',
+                detail: `项目 token 预算已用尽：${used} / ${projectBudget.maxTokens}（用户原文“${projectBudget.statement}”）` })
+              syncProjectStatus(project)
+              saveProject(store, project)
+              governance.audit({ kind: 'budget', actor: 'executor', action: 'project-token-limit', ticket,
+                detail: `项目 ${project.id} reached ${used} tokens (limit ${projectBudget.maxTokens}); stopping the ticket and blocking the project` })
+              this.engine?.stopTicket(ticket)
+              sessions.notify(`budget:proj:${project.id}`, { project: project.id, ticket, limit: projectBudget.maxTokens, used },
+                `项目「${project.title}」已达到你在需求里设置的 token 上限 ${formatTokenBudget(projectBudget.maxTokens)}`
+                + `（已用 ${formatTokenBudget(used)}），工单和项目都已停止；提高预算或拆分项目后重试。`)
             }
           }
           if (config.ticketTokenLimit > 0 && billable >= config.ticketTokenLimit && !this.budgetStopped.has(`ticket:${ticket}`)) {
@@ -385,7 +438,29 @@ export class Runtime extends Service implements SourceHost {
         health: this.runtimeHealth, lifetime: this.lifetime, configured: () => setup.configured(), closing: () => this.closing() })
       this.sourceDeps = { store, engine, outbox, commands, sources, get ready() { return runtime.ready },
         get deployment() { return setup.deployment }, configured: () => setup.configured(),
-        get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem }, receive: trigger => passes.receive(trigger) }
+        get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem }, receive: trigger => passes.receive(trigger),
+        decide: (id, decision, actor, note) => {
+          const approval = this.governance.decideApproval(id, decision, actor, note)
+          return { state: approval.state, by: approval.decidedBy ?? actor }
+        },
+        pendingApprovals: () => this.governance.approvals()
+          .filter(item => item.state === 'pending' && !item.expired)
+          .map(item => ({ id: item.id, ticket: item.ticket, subject: item.subject ?? item.category,
+            detail: item.detail ?? item.command, at: item.at })),
+        approvalDetail: (id) => {
+          const item = this.governance.approvals().find(approval => approval.id === id)
+          if (!item) return undefined
+          return { id: item.id, ticket: item.ticket, subject: item.subject ?? item.category, state: item.state,
+            ...(item.command ? { command: item.command } : {}), ...(item.detail ? { detail: item.detail } : {}),
+            ...(item.evidence ? { evidence: item.evidence } : {}), ...(item.paths ? { paths: item.paths } : {}),
+            ...(item.diff ? { diff: item.diff } : {}), ...(item.diffTruncated ? { diffTruncated: true } : {}),
+            ...(item.screenshots?.length ? { screenshots: item.screenshots.map(screen => ({ path: screen.path, ...(screen.caption ? { caption: screen.caption } : {}) })) } : {}),
+            ...(item.expiresAt ? { expiresAt: item.expiresAt } : {}) }
+        },
+        canApprove: (source, actor) => {
+          const allowed = store.settings().policy.sources[source]?.allowed ?? []
+          return allowed.length === 0 || allowed.some(item => item.id === actor)
+        } }
       this.toolHost = { context: ctx, engine, store, prompts, sessions, settings: this.settings, assessor, resources,
         memory, knowledge,
         profileFor: ticketId => roleProfileByName(store.tickets.get(ticketId)?.execution?.waker?.role),
@@ -396,6 +471,8 @@ export class Runtime extends Service implements SourceHost {
           required: ticketId => this.requiredScreenshot(ticketId) },
         review: { submit: (ticketId, input) => this.submitProjectReview(ticketId, input) },
         isReviewTicket: ticketId => this.isReviewTicket(ticketId),
+        falsify: { enabled: ticketId => this.isFalsifyTicket(ticketId),
+          run: (ticketId, input) => this.runFalsifyCheck(ticketId, input.command) },
         requestPass: () => { passes.request() }, sendReplies: () => outbox.sent(),
         quietly: run => { this.quiet++; try { return run() } finally { this.quiet-- } } }
       this.ready = this.initialize()
@@ -453,6 +530,24 @@ export class Runtime extends Service implements SourceHost {
   }
   /** Hold evaluation, dispatch, and outbound delivery while paused or awaiting setup; sources still record incoming triggers. */
   private paused(): boolean { return !this.setup.configured() || this.store.settings().paused }
+  /**
+   * Re-applies the derived title to the Sessions of a project that has not finished, so a running project reads
+   * `项目 · [3/7] 岗位 · 标题` in the DSH session list even when its nodes were dispatched before the title format changed.
+   * A Session that no longer exists is left to be titled when it is created; finished and cancelled projects keep theirs.
+   */
+  private async retitleRunningNodes(): Promise<void> {
+    for (const ticket of this.store.tickets.list()) {
+      const meta = sourceTrigger({ store: this.store }, ticket)?.meta as { projectId?: unknown } | undefined
+      const projectId = meta?.projectId
+      if (typeof projectId !== 'string') continue
+      const project = this.store.get<Project>(KV.projects.project(projectId))
+      if (!project || project.status === 'completed' || project.status === 'cancelled') continue
+      const sessionId = workerSessionId(ticket.id)
+      await this.sessions.retitle(sessionId, workerTitle({ store: this.store }, ticket)).catch((error: unknown) => {
+        this.ctx.logger.warn('dsh-superagent could not retitle worker Session %s: %s', sessionId, String(error))
+      })
+    }
+  }
   private async initialize(): Promise<void> {
     // Register management HTTP routes before setup completes so operators can fix setup problems in the UI.
     this.disposers.push(registerHttp(this.ctx, this.httpHost()))
@@ -470,9 +565,9 @@ export class Runtime extends Service implements SourceHost {
       if (index === 0) continue
       await this.sessions.ensure(id, this.machine.stateDir, `dsh-superagent orchestrator shard ${index}`, 'orchestrator')
     }
-    for (const id of this.settings.syncable()) await this.settings.sync(id).catch(() => { /* sync() records its failure in health. */ })
-    // If stop() was called while awaiting setup, session creation, or policy sync, do not start background loops.
+    for (const id of this.settings.syncable()) await this.settings.sync(id).catch(() => { /* sync() records its failure in health. */ })    // If stop() was called while awaiting setup, session creation, or policy sync, do not start background loops.
     if (this.closing()) return
+    await this.retitleRunningNodes()
     this.hydrateChatLinks()
     this.executor.resume()
     await this.reconcileProjects().catch(error => {
@@ -499,7 +594,7 @@ export class Runtime extends Service implements SourceHost {
         const ticket = item.ticketId ? this.store.tickets.get(item.ticketId) : undefined
         if (ticket && !ticket.ended) continue
         if (ticket?.ended) {
-          project = finishProjectItem(this.store, ticket, 'System') ?? project
+          project = this.settleProjectTokenUsage(finishProjectItem(this.store, ticket, 'System') ?? project, ticket)
           const settled = project.workItems.find(candidate => candidate.id === item.id)
           if (settled) this.collectProjectReview(project, settled, ticket)
           if (settled?.status === 'done') await this.publishProjectItem(project, item.id, 'System').catch(() => { /* recorded on integration.error */ })
@@ -953,8 +1048,7 @@ export class Runtime extends Service implements SourceHost {
         binding,
         ...(last?.id ? { attemptId: last.id } : {}),
         ...(shots.length ? { screenshots: shots.map(image => ({ path: image.path,
-          ...(image.caption ? { caption: image.caption } : {}) })) } : {}),
-        minutes: 120 })
+          ...(image.caption ? { caption: image.caption } : {}) })) } : {}) })
     }
     const repository = this.store.settings().executor.repository
     // A ticket that came from a project inherits that project's hard verification gate. Without this, a failed blind
@@ -1009,17 +1103,22 @@ export class Runtime extends Service implements SourceHost {
     if (!reviewed || !currentTree || currentTree !== reviewed) {
       throw new Error('Workspace changed after the reviewed tree; submit a new screenshot and ready again before merging')
     }
-    const repoStatus = await this.git(repository, ['status', '--porcelain'])
-    if (repoStatus) throw new Error('Target repository has uncommitted changes; clean it before merging')
+    // A project node runs inside the project's own checkout, so committing its edits is the whole merge; a ticket in
+    // its own worktree still merges that branch into the repository.
+    const inPlace = samePath(directory, repository)
+    if (!inPlace) {
+      const repoStatus = await this.git(repository, ['status', '--porcelain'])
+      if (repoStatus) throw new Error('Target repository has uncommitted changes; clean it before merging')
+    }
     // A worker commonly leaves edits uncommitted; commit them so the merge carries all of the reviewed diff.
     if (await this.git(directory, ['status', '--porcelain'])) {
       await this.git(directory, ['add', '-A'])
       await this.git(directory, ['commit', '-m', `dsh: ${ticket.title.slice(0, 100)}`])
     }
     const commit = await this.git(directory, ['rev-parse', 'HEAD'])
-    const branch = await this.git(repository, ['rev-parse', '--abbrev-ref', 'HEAD'])
-    await this.git(repository, ['merge', '--no-ff', '--no-edit', commit])
-    const mergeCommit = await this.git(repository, ['rev-parse', 'HEAD'])
+    const branch = await this.git(directory, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    if (!inPlace) await this.git(repository, ['merge', '--no-ff', '--no-edit', commit])
+    const mergeCommit = inPlace ? commit : await this.git(repository, ['rev-parse', 'HEAD'])
     const record: MergeRecord = { ticket: ticketId, at: new Date().toISOString(), actor, repository, branch, commit, mergeCommit }
     this.store.set(KV.governance.merge(ticketId), record)
     this.governance.consumeCheckpoint(ticketId, 'merge')
@@ -1247,49 +1346,122 @@ export class Runtime extends Service implements SourceHost {
    * review/QA commits are merged into it so one PR carries the whole project, not one phase.
    * A push/PR failure is recorded on the project and never turns a done task into a failed one.
    */
+  /**
+   * Record what this stage changed, from git itself: the commit the integration branch took and the files it touched.
+   * `git show` reads a commit without touching the index, and a huge refactor is capped so the panel stays readable.
+   */
+  private async recordProjectDelivery(directory: string, item: ProjectWorkItem, commit: string): Promise<void> {
+    const nameStatus = await this.git(directory, ['show', '--name-status', '--format=', commit]).catch(() => '')
+    const files = nameStatus.split('\n')
+      .map(line => line.replace(/\r$/, ''))
+      .filter(Boolean)
+      .slice(0, 60)
+      .map(line => {
+        const [status, ...rest] = line.split('\t')
+        return { status: (status ?? '').trim().slice(0, 1) || 'M', path: rest.join(' ').trim() }
+      })
+      .filter(file => file.path)
+    const stat = await this.git(directory, ['show', '--shortstat', '--format=', commit]).catch(() => '')
+    item.delivery = { ...item.delivery, summary: item.delivery?.summary ?? item.detail ?? '',
+      at: item.delivery?.at ?? now(), commit: commit.slice(0, 8), files, stat: stat.trim() }
+  }
+  /**
+   * Fold a finished item into the local integration branch and, once the independent review gate has passed, push it
+   * and open or refresh its PR. A done implementation item alone is not enough: an unreviewed diff must not reach the
+   * remote just because the author reported done.
+   */
   private async publishProjectItem(project: Project, itemId: string, actor: string): Promise<void> {
+    const item = project.workItems.find(candidate => candidate.id === itemId)
+    try {
+      const integrated = await this.integrateProjectItem(project, itemId, actor)
+      await this.publishProjectIntegration(integrated.id, actor)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      if (project.integration) project.integration.error = detail.slice(0, 500)
+      project.events.push({ at: now(), actor, action: 'push-failed', detail: `${item?.title ?? itemId}: ${detail.slice(0, 300)}` })
+      this.governance.audit({ kind: 'system', actor, action: 'project-push-failed', detail: `${project.id}: ${detail}` })
+      saveProject(this.store, project)
+    }
+  }
+  /** Whether the independent review gate no longer holds the change: waived, absent, or passed. */
+  private reviewSettled(project: Project): boolean {
+    const gate = project.gates.find(candidate => candidate.id === 'code-review')
+    return !gate || !gate.required || gate.status === 'passed' || gate.status === 'waived'
+  }
+  /**
+   * Record a finished item in the local integration branch: commit its worktree and merge it. Nothing leaves the machine
+   * here, so the review packet can be built from a real branch without the remote seeing an unreviewed change.
+   */
+  private async integrateProjectItem(project: Project, itemId: string, actor: string): Promise<Project> {
     const item = project.workItems.find(candidate => candidate.id === itemId)
     const ticket = item?.ticketId ? this.store.tickets.get(item.ticketId) : undefined
     const directory = ticket?.execution?.directory
-    if (!item || item.status !== 'done' || !directory) return
-    // A replay must not merge and push a finished item twice, but a failed push/PR still needs a retry path.
-    if (project.integration?.mergedItems?.includes(item.id) && project.integration.pushedAt && project.pullRequest) return
-    try {
-      if (!project.integration) {
-        if (!IMPLEMENT_ROLES.includes(item.role)) return
-        const repositoryPath = project.repository.trim() || this.store.settings().executor.repository
-        if (!repositoryPath) throw new Error('项目没有配置仓库，无法 push')
-        const commit = await this.commitProjectWorktree(directory, `dsh project: ${project.title} / ${item.title}`)
-        let branch = await this.git(directory, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => '')
-        if (!branch || branch === 'HEAD') {
-          branch = `dsh/project-${project.id.slice(5)}`
-          await this.git(directory, ['switch', '-c', branch])
-        }
-        const remoteUrl = await this.git(directory, ['remote', 'get-url', 'origin'])
-        const repository = parseGitHubRemote(remoteUrl)
-        if (!repository) throw new Error(`origin 不是 GitHub 仓库：${remoteUrl || '没有 origin'}`)
-        const base = await defaultGhRunner(['repo', 'view', repository, '--json', 'defaultBranchRef'])
-          .then(output => (JSON.parse(output) as { defaultBranchRef?: { name?: string } }).defaultBranchRef?.name ?? 'main')
-          .catch(() => 'main')
-        project.integration = { directory, branch, base, repository, remote: remoteUrl, commit }
-      } else {
-        const integration = project.integration
-        if (integration.directory !== directory) {
-          const head = await this.commitProjectWorktree(directory, `dsh project: ${project.title} / ${item.title}`)
-          try {
-            await this.git(integration.directory, ['merge', '--no-ff', '--no-edit', '-m',
-              `dsh project: merge ${item.title} (${head.slice(0, 8)})`, head])
-          } catch (error) {
-            await this.git(integration.directory, ['merge', '--abort']).catch(() => '')
-            throw error
-          }
-        }
-        integration.commit = await this.commitProjectWorktree(integration.directory, `dsh project: ${project.title}`)
+    if (!item || item.status !== 'done' || !directory) return project
+    // Only implementation work carries the change. A reviewer's or QA's worktree starts from the base branch, so merging
+    // it adds nothing and could undo the very change it was asked to check.
+    if (!IMPLEMENT_ROLES.includes(item.role)) return project
+    if (project.integration?.mergedItems?.includes(item.id)) return project
+    if (!project.integration) {
+      const repositoryPath = project.repository.trim() || this.store.settings().executor.repository
+      if (!repositoryPath) throw new Error('项目没有配置仓库，无法 push')
+      const commit = await this.commitProjectWorktree(directory, `dsh project: ${project.title} / ${item.title}`)
+      let branch = await this.git(directory, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => '')
+      if (!branch || branch === 'HEAD') {
+        branch = `dsh/project-${project.id.slice(5)}`
+        await this.git(directory, ['switch', '-c', branch])
       }
+      const remoteUrl = await this.git(directory, ['remote', 'get-url', 'origin'])
+      const repository = parseGitHubRemote(remoteUrl)
+      if (!repository) throw new Error(`origin 不是 GitHub 仓库：${remoteUrl || '没有 origin'}`)
+      const base = await defaultGhRunner(['repo', 'view', repository, '--json', 'defaultBranchRef'])
+        .then(output => (JSON.parse(output) as { defaultBranchRef?: { name?: string } }).defaultBranchRef?.name ?? 'main')
+        .catch(() => 'main')
+      project.integration = { directory, branch, base, repository, remote: remoteUrl, commit, mergedItems: [item.id] }
+      await this.recordProjectDelivery(directory, item, commit)
+    } else {
       const integration = project.integration
+      let head: string | undefined
+      if (integration.directory !== directory) {
+        head = await this.commitProjectWorktree(directory, `dsh project: ${project.title} / ${item.title}`)
+        try {
+          await this.git(integration.directory, ['merge', '--no-ff', '--no-edit', '-m',
+            `dsh project: merge ${item.title} (${head.slice(0, 8)})`, head])
+        } catch (error) {
+          await this.git(integration.directory, ['merge', '--abort']).catch(() => '')
+          throw error
+        }
+      }
+      integration.commit = await this.commitProjectWorktree(integration.directory, `dsh project: ${project.title}`)
       integration.mergedItems = [...(integration.mergedItems ?? []), item.id]
+      // The stage's own commit is the honest diff; only when the item worked in the integration tree itself is there
+      // nothing separate to show.
+      await this.recordProjectDelivery(head ? directory : integration.directory, item, head ?? integration.commit)
+    }
+    project.integration.error = undefined
+    this.governance.audit({ kind: 'system', actor, action: 'project-integrate',
+      detail: `${project.id} ${item.id}: 本地集成分支 ${project.integration.branch}` })
+    return saveProject(this.store, project)
+  }
+  /**
+   * Push the reviewed integration branch and open or refresh its PR. Runs only after the independent review gate passed,
+   * so what reaches the remote has been reviewed; a retry after a failed push still works the same way.
+   */
+  private async publishProjectIntegration(projectId: string, actor: string): Promise<Project | undefined> {
+    let project = getProject(this.store, projectId)
+    if (!project?.integration) return project
+    const integration = project.integration
+    if (integration.pushedAt && project.pullRequest) return project
+    if (!this.reviewSettled(project)) {
+      this.governance.audit({ kind: 'system', actor, action: 'project-push-held',
+        detail: `${project.id}: 独立代码评审门未通过，集成分支留在本地（${integration.branch}）` })
+      return project
+    }
+    try {
       await this.git(integration.directory, ['push', '-u', 'origin', 'HEAD'])
       integration.pushedAt = now()
+      // Persist the push before opening the PR: a PR failure must not lose the fact that the branch is already remote,
+      // or the next retry would look like an unpublished change.
+      saveProject(this.store, project)
       const pullRequest = await ensureGitHubPullRequest({ repository: integration.repository, head: integration.branch,
         base: integration.base, title: `[${project.title}] ${project.requirement.slice(0, 120)}`,
         body: [`项目：${project.title}`, `类型/风险：${project.type}/${project.risk}`, '', '已完成任务：',
@@ -1299,13 +1471,24 @@ export class Runtime extends Service implements SourceHost {
       const next = attachProjectPullRequestModel(this.store, project.id, pullRequest, actor)
       this.governance.audit({ kind: 'system', actor, action: 'project-push',
         detail: `${project.id} ${integration.repository} ${integration.branch} → PR #${pullRequest.number}` })
-      saveProject(this.store, next)
+      return next
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
+      project = getProject(this.store, projectId) ?? project
       if (project.integration) project.integration.error = detail.slice(0, 500)
-      project.events.push({ at: now(), actor, action: 'push-failed', detail: `${item.title}: ${detail.slice(0, 300)}` })
+      project.events.push({ at: now(), actor, action: 'push-failed', detail: detail.slice(0, 300) })
       this.governance.audit({ kind: 'system', actor, action: 'project-push-failed', detail: `${project.id}: ${detail}` })
-      saveProject(this.store, project)
+      return saveProject(this.store, project)
+    }
+  }
+  /** Every minute: push and open the PR for a project whose review gate has passed since the last tick. */
+  private async publishReviewedIntegrations(): Promise<void> {
+    for (const project of listProjects(this.store)) {
+      if (project.status === 'completed' || project.status === 'cancelled') continue
+      if (!project.integration || (project.integration.pushedAt && project.pullRequest)) continue
+      if (!this.reviewSettled(project)) continue
+      await this.publishProjectIntegration(project.id, 'System')
+        .catch(error => { this.ctx.logger.warn('dsh-superagent could not publish %s: %s', project.id, String(error)) })
     }
   }
   /**
@@ -1421,12 +1604,13 @@ export class Runtime extends Service implements SourceHost {
       const reason = ticket.ended?.reason ? `评审工单结束但没有可读的 .dsh-review.json：${ticket.ended.reason}` : '评审工单结束但没有可读的 .dsh-review.json'
       const failed = recordProjectReviewFailure(this.store, project.id, pass, reason, 'System')
       this.governance.audit({ kind: 'system', actor: 'System', action: 'review-missing', detail: `${project.id} ${item.id}: ${reason}` })
-      return failed
+      return this.requeueReviewFailure(project.id, pass, reason, failed)
     }
     if (result.checklist && result.checklist !== expected) {
-      const failed = recordProjectReviewFailure(this.store, project.id, pass, `第 ${pass} 遍盲审必须使用 ${expected} 清单，收到 ${result.checklist}`, 'System')
+      const reason = `第 ${pass} 遍盲审必须使用 ${expected} 清单，收到 ${result.checklist}`
+      const failed = recordProjectReviewFailure(this.store, project.id, pass, reason, 'System')
       this.governance.audit({ kind: 'system', actor: 'System', action: 'review-checklist-mismatch', detail: `${project.id} ${item.id}` })
-      return failed
+      return this.requeueReviewFailure(project.id, pass, reason, failed)
     }
     const staffing = item.owner ? profileOf(this.store, item.owner.profileKind, item.owner.profileId) : undefined
     // In multi-model mode the global executor default is never accepted as the reviewer fingerprint; otherwise an
@@ -1460,6 +1644,22 @@ export class Runtime extends Service implements SourceHost {
           evidence: finding.evidence ?? finding.issue })))
     }
     return recorded
+  }
+  /**
+   * A blind review that produced no usable result is a failed pass, but a failed pass that only sits on the gate lets the
+   * relay start QA against code nobody reviewed. Send the work back the same way a `failed` verdict does, and keep the
+   * recorded failure when the project can no longer be reworked.
+   */
+  private requeueReviewFailure(projectId: string, pass: number, reason: string, failed: Project): Project {
+    try {
+      const requeued = requeueAfterFailedQuality(this.store, projectId, reason, 'System', 3,
+        [{ title: `盲审第 ${pass} 遍没有产出可用结论`, severity: 'major', evidence: reason }])
+      this.governance.audit({ kind: 'system', actor: 'System', action: 'project-rework',
+        detail: `${projectId}: ${reason.slice(0, 200)}` })
+      return requeued
+    } catch {
+      return failed
+    }
   }
 
   /** Dispatch exactly one project item and attach its ticket. */
@@ -1561,6 +1761,12 @@ export class Runtime extends Service implements SourceHost {
     const project = decideProjectGateModel(this.store, id, gateId, state, actor, evidence)
     this.governance.audit({ kind: 'approval', actor, action: `project-gate-${state}`,
       detail: `${id} ${project.title} ${gateId}: ${evidence.slice(0, 240)}` })
+    // Approval of the independent review gate is what releases the local integration branch; push it right away
+    // instead of making the operator wait for the next polling tick.
+    if (state === 'approved' && gateId === 'code-review' && project.integration && !project.integration.pushedAt) {
+      void this.publishProjectIntegration(project.id, actor)
+        .catch(error => { this.ctx.logger.warn('dsh-superagent could not publish %s: %s', project.id, String(error)) })
+    }
     return project
   }
 
@@ -1573,6 +1779,79 @@ export class Runtime extends Service implements SourceHost {
     const project = recordProjectReviewModel(this.store, id, input, pass, actor)
     this.governance.audit({ kind: 'approval', actor, action: 'project-review', detail: `${id} pass ${pass}: ${input.verdict}` })
     return project
+  }
+  /**
+   * Run the falsify suite twice on the host and record both exit codes. The unrepaired worktree must fail and the
+   * integrated tree must pass; only the new test files are copied across, because falsify may not touch product code.
+   * A worker's own "I ran it" is never evidence.
+   */
+  private async runFalsifyCheck(ticketId: string, command: string): Promise<{ ok: boolean; reason?: string
+    red: { exit: number; output: string; directory: string }; green: { exit: number; output: string; directory: string } }> {
+    const ticket = this.store.tickets.get(ticketId)
+    if (!ticket) throw new Error('Ticket not found')
+    const triggerId = ticket.origin.triggerId
+    const meta = triggerId ? this.store.triggers.get(triggerId)?.meta : undefined
+    const projectId = typeof meta?.projectId === 'string' ? meta.projectId : undefined
+    const project = projectId ? getProject(this.store, projectId) : undefined
+    if (!project) throw new Error('这个工单不属于项目，不能做证伪复核')
+    const item = project.workItems.find(candidate => candidate.id === 'falsify')
+    if (!item) throw new Error('这个项目没有证伪工序')
+    const redDirectory = ticket.execution?.directory
+    const greenDirectory = project.integration?.directory
+    if (!redDirectory || !existsSync(redDirectory)) throw new Error('证伪工单没有可用的工作目录')
+    if (!greenDirectory || !existsSync(greenDirectory)) throw new Error('项目还没有集成分支：实现项完成并合入之后宿主才有可跑的修复树')
+    const base = project.integration?.base || 'main'
+    const lines = async (args: string[]) => (await this.git(redDirectory, args)).split('\n').map(line => line.trim()).filter(Boolean)
+    const changed = new Set([...(await lines(['diff', '--name-only', base])), ...(await lines(['ls-files', '--others', '--exclude-standard']))])
+    if (!changed.size) throw new Error('工作树里没有新增或改过的文件：先把反例套件写出来再提交复核')
+    if (changed.size > 200) throw new Error('新增/改动文件超过 200 个，证伪套件只应新增少量测试文件')
+    const collides = [...changed].filter(path => existsSync(join(greenDirectory, path)))
+    if (collides.length) throw new Error(`证伪工序只能新增测试文件，不能改产品代码：${collides.slice(0, 5).join('、')}`)
+    const shell = verifyShell()
+    const refused = forbiddenCommand(shell.name, { command })
+    if (refused) throw new Error(refused)
+    const execute = async (directory: string) => {
+      try {
+        const output = await runAsWorker(this.ctx.subprocess, [...shell.argv, command], directory,
+          AbortSignal.any([this.lifetime, AbortSignal.timeout(10 * 60_000)]))
+        return { exit: 0, output: output.slice(-4000), directory }
+      } catch (error) {
+        const exit = typeof (error as { exitCode?: number }).exitCode === 'number' ? (error as { exitCode: number }).exitCode! : 1
+        return { exit, output: (error instanceof Error ? error.message : String(error)).slice(-4000), directory }
+      }
+    }
+    const red = await execute(redDirectory)
+    const created: string[] = []
+    let green: { exit: number; output: string; directory: string }
+    try {
+      for (const path of changed) {
+        const target = join(greenDirectory, path)
+        mkdirSync(dirname(target), { recursive: true })
+        copyFileSync(join(redDirectory, path), target)
+        created.push(target)
+      }
+      green = await execute(greenDirectory)
+    } finally {
+      for (const file of created) rmSync(file, { force: true })
+    }
+    const actor = ticket.execution?.waker?.name ?? 'QA'
+    const fresh = getProject(this.store, project.id) ?? project
+    fresh.falsify = { command, at: now(), actor, red, green }
+    const reason = falsifyBlocker(fresh)
+    fresh.events.push({ at: now(), actor, action: reason ? 'falsify-rejected' : 'falsify-verified',
+      detail: `${project.id}: ${reason ?? `${command}（未修复 exit ${red.exit} → 修复后 exit ${green.exit}）`}` })
+    saveProject(this.store, fresh)
+    this.governance.audit({ kind: 'system', actor, action: reason ? 'project-falsify-rejected' : 'project-falsify-verified',
+      detail: `${project.id}: ${command.slice(0, 200)} red=${red.exit} green=${green.exit}${reason ? ` ${reason}` : ''}` })
+    return { ok: !reason, ...(reason ? { reason } : {}), red, green }
+  }
+  /** True only for the project's falsify stage; no other worker may claim a red/green result. */
+  private isFalsifyTicket(ticketId: string): boolean {
+    const ticket = this.store.tickets.get(ticketId)
+    const triggerId = ticket?.origin.triggerId
+    const meta = triggerId ? this.store.triggers.get(triggerId)?.meta : undefined
+    const projectId = typeof meta?.projectId === 'string' ? meta.projectId : undefined
+    return !!projectId && meta?.projectItem === 'falsify' && !!getProject(this.store, projectId)?.workItems.some(item => item.id === 'falsify')
   }
   /** True only for a project item launched into the reviewer seat; the submit tool is not offered to other workers. */
   private isReviewTicket(ticketId: string): boolean {
@@ -1788,9 +2067,9 @@ export class Runtime extends Service implements SourceHost {
     if (!gate || gate.status !== 'passed') throw new Error('发布门尚未通过，不能执行发布')
     // The gate object alone is not enough: a direct HTTP call must not skip the upstream review/QA gates, and the
     // project must have reached the one status that means every required gate has actually passed.
+    if (project.status !== 'awaiting-release') throw new Error('项目还没有进入待发布状态，不能执行发布')
     const blockers = workflowGateBlockers(project, 'release')
     if (blockers.length) throw new Error(`发布前置检查未完成：${blockers.join('；')}`)
-    if (project.status !== 'awaiting-release') throw new Error('项目还没有进入待发布状态，不能执行发布')
     const evidence = input.evidence.trim()
     if (!evidence) throw new Error('执行发布必须写发布说明或审批依据')
     const directory = project.integration?.directory || project.repositoryPath || this.store.settings().executor.repository
@@ -1883,13 +2162,29 @@ export class Runtime extends Service implements SourceHost {
     return getProject(this.store, id) ?? project
   }
   /**
+  * Fold an ended ticket's usage into its project's user-declared token budget. The ticket id is recorded first, so a
+  * restart recovery that settles the same ticket again cannot double-count it.
+  */
+  private settleProjectTokenUsage(project: Project, ticket: Ticket): Project {
+    const budget = project.tokenBudget
+    if (!budget || (budget.settledTickets ?? []).includes(ticket.id)) return project
+    const used = this.governance.usage(ticket.id)?.totalTokens ?? 0
+    budget.consumedTokens = (budget.consumedTokens ?? 0) + used
+    budget.settledTickets = [...(budget.settledTickets ?? []), ticket.id]
+    project.events.push({ at: new Date().toISOString(), actor: 'executor', action: 'budget',
+      detail: `工单 ${ticket.id} 结束，项目累计消耗 ${budget.consumedTokens} / ${budget.maxTokens} tokens` })
+    syncProjectStatus(project)
+    return saveProject(this.store, project)
+  }
+  /**
    * A project item's ticket ended: settle it, then fill every free parallel slot with ready work. Independent
    * branches (for example review and QA after the same implementation) now run together; dependent stages still wait.
    */
   private async onProjectTicketEnded(ticket: Ticket): Promise<void> {
     try {
-      const project = finishProjectItem(this.store, ticket, 'System')
-      if (!project) return
+      const settledProject = finishProjectItem(this.store, ticket, 'System')
+      if (!settledProject) return
+      const project = this.settleProjectTokenUsage(settledProject, ticket)
       this.governance.audit({ kind: 'system', actor: 'project', action: 'project-settle', ticket: ticket.id,
         detail: `${project.id} ${project.title}: ${project.status}` })
       const item = project.workItems.find(work => work.ticketId === ticket.id && work.status === 'done')
@@ -1940,8 +2235,12 @@ export class Runtime extends Service implements SourceHost {
     if (!link.briefSent) jobs.push(this.sendChatBrief(ticket, { ...link, chatId }))
     await Promise.allSettled(jobs)
   }
-  /** Sends the brief in `brief` mode, then records that it was sent; a failure leaves the flag false for the next restart to retry. */
-  private async sendChatBrief(ticket: Ticket, link: { chatId: string; briefSent: boolean }): Promise<void> {
+  /**
+   * Sends the brief in `brief` mode, then records that it was sent. A failure leaves the flag false for the next start to
+   * retry, but only up to `BRIEF_ATTEMPTS`: a chat whose Session no longer exists fails identically every time, and an
+   * unbounded retry would re-open that chat on every start for a brief nobody can receive.
+   */
+  private async sendChatBrief(ticket: Ticket, link: ChatLink): Promise<void> {
     // Quiet events are the main Session's own work; it already has the report, and a later restart must not re-send it.
     if (!this.quiet && this.store.settings().chatRouter.reply.mode === 'brief' && ticket.ended) {
       const raw = ticket.assignments.at(-1)?.report?.summary ?? ticket.ended.reason ?? ''
@@ -1956,7 +2255,13 @@ export class Runtime extends Service implements SourceHost {
         await this.sessions.prompt(link.chatId, `chat-brief:${ticket.id}`,
           `工单「${ticket.title}」已结束（${outcome}）。\n${briefOf(summary)}`, 'queue')
       } catch (error) {
-        this.ctx.logger.warn('dsh-superagent could not send a chat brief; it will retry on the next start: %s', String(error))
+        const tried = markBriefAttempt(this.store, ticket.id, link)
+        if ((tried.briefAttempts ?? 0) >= BRIEF_ATTEMPTS) {
+          markBriefSent(this.store, ticket.id, tried)
+          this.ctx.logger.warn('dsh-superagent gave up a chat brief after %d attempts (%s): %s', BRIEF_ATTEMPTS, link.chatId, String(error))
+        } else {
+          this.ctx.logger.warn('dsh-superagent could not send a chat brief; it will retry on the next start: %s', String(error))
+        }
         return
       }
     }
@@ -2156,8 +2461,42 @@ export class Runtime extends Service implements SourceHost {
 
   private startProjectPullRequestPolling(): void {
     if (this.prPoll) return
-    this.prPoll = setInterval(() => { void this.pollProjectPullRequests() }, 60_000)
+    this.prPoll = setInterval(() => {
+      void this.pollProjectPullRequests()
+      this.settleStalledProjectTickets()
+      void this.publishReviewedIntegrations()
+    }, 60_000)
     this.prPoll.unref?.()
+  }
+  /**
+   * A project stage runs unattended: its worker cannot ask a person mid-stage, so a worker that reports `blocked` or
+   * `failed` and then goes quiet would hold the baton forever and keep a live session open. Settle that ticket as
+   * stopped: the item and the project turn `blocked` with the worker's own reason, and the panel's retry is the single
+   * action that starts the stage again. A report that keeps changing (the worker is still trying) is left alone.
+   */
+  private settleStalledProjectTickets(at = Date.now()): void {
+    const graceMs = 10 * 60_000
+    for (const project of listProjects(this.store)) {
+      if (project.status !== 'active') continue
+      for (const item of project.workItems) {
+        if (item.status !== 'active' || !item.ticketId) continue
+        const ticket = this.store.tickets.get(item.ticketId)
+        if (!ticket || ticket.ended) continue
+        const report = ticket.assignments.at(-1)?.report
+        if (!report || (report.state !== 'blocked' && report.state !== 'failed')) continue
+        // A person answering or a fresh instruction reaching the worker means the stage is not abandoned.
+        if (ticket.attention) continue
+        const delivered = ticket.assignments.at(-1)?.deliveredAt
+        if (delivered && Date.parse(delivered) > Date.parse(report.at)) continue
+        const reportedAt = Date.parse(report.at)
+        if (!Number.isFinite(reportedAt) || at - reportedAt < graceMs) continue
+        const wait = Math.round((at - reportedAt) / 60_000)
+        this.governance.audit({ kind: 'system', actor: 'System', action: 'project-stage-settled',
+          ticket: ticket.id, detail: `${project.id} ${item.id}: 报告${report.state} ${wait} 分钟无进展，按受阻结束` })
+        this.engine.settleTicket(ticket.id,
+          `${item.title}：岗位报告${report.state}（${wait} 分钟无进展，宿主按受阻结束；重试会带上这条原因重新派工）：${report.summary.slice(0, 300)}`)
+      }
+    }
   }
 
   async skillCatalog(): Promise<SkillCatalogView> {
@@ -2214,8 +2553,14 @@ export class Runtime extends Service implements SourceHost {
       approvals, merge, audit: this.governance.auditLog(80), auditIntegrity: this.governance.verifyAudit(),
       knowledge: this.governance.knowledge(), usage: this.governance.monthUsage(), ticketLimit: config.ticketTokenLimit,
       monthLimit: config.monthTokenLimit, inputPrice: config.inputPricePerMillion, outputPrice: config.outputPricePerMillion,
-      policy: this.governance.policyConfig() })
+      policy: this.governance.policyConfig(), layeredMemory: this.toolHost.memory.inventory() })
   }
+  /** The layered-memory inventory, filtered; the panel and its delete/prune actions share one source of truth. */
+  memoryPanel(filter: { role?: string; scope?: MemoryLayer; q?: string } = {}): GovernanceView['memory'] {
+    return memoryPanelView(this.toolHost.memory.inventory({ role: filter.role, scope: filter.scope, query: filter.q }))
+  }
+  deleteMemory(id: string, actor: string): boolean { return this.toolHost.memory.remove(id, actor) }
+  pruneMemory(_actor: string): number { return this.toolHost.memory.prune() }
   private httpHost(): HttpHost {
     const runtime = this
     const { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, setup, passes } = this
@@ -2229,6 +2574,8 @@ export class Runtime extends Service implements SourceHost {
       skillCatalog: () => this.skillCatalog(),
       teamAvailable: () => !!this.ctx.get('agentTeams'),
       governance: this.governance, governanceView: (actor?: string) => this.governancePage(actor),
+      memoryPanel: filter => this.memoryPanel(filter), deleteMemory: (id, actor) => this.deleteMemory(id, actor),
+      pruneMemory: actor => this.pruneMemory(actor),
       createProject: (input, actor) => this.createProject(input, actor),
       proposeStaffing: input => this.proposeStaffing(input),
       createProgram: (input, actor) => this.createProgram(input, actor),

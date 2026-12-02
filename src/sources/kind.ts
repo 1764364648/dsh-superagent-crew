@@ -22,6 +22,8 @@ export type FieldSpec =
   | FieldBase & { type: 'rows'; columns: ({ key: string; label: Localized; type: 'text'; pattern?: string; optional?: boolean; choose?: Localized; refresh?: Localized } | { key: string; label: Localized; type: 'select'; options: { value: string; label: Localized }[] })[] }
 
 export interface VariableSpec { key: string; description: Localized }
+/** One step of how to connect a Source, listed inside its settings card; `url` opens the console page the value comes from. */
+export interface GuideStep { text: Localized; url?: string }
 export interface EnvironmentInput<C> { deployment: Deployment; config: C; trigger?: Trigger }
 export interface AdmissionRowView { id: string; label: Localized | string; note: Localized; cells: { listedUnaddressed: boolean; unlistedAddressed: boolean; unlistedUnaddressed: boolean } }
 /** Policy extension for a source kind, defining allowed senders, admission table rows, and optional external roster sync. */
@@ -29,8 +31,7 @@ export interface SourcePolicyPart<P extends Record<string, unknown>> {
   /** Validates the Source's part of the Policy, including `allowed` (senders who may originate work). */
   schema: z.ZodType<P>
   /** Form fields of the policy part; the first is `allowed`. */
-  fields: FieldSpec[]
-  /** Describes what the Source marks as addressed to the agent, which an allowed sender's explicit request requires. */
+  fields: FieldSpec[]  /** Describes what the Source marks as addressed to the agent, which an allowed sender's explicit request requires. */
   explicit: Localized
   /** Fallback display labels for unlisted human or bot senders when raw sender IDs are not human-readable. */
   unnamed?: { person: Localized; bot: Localized }
@@ -48,9 +49,10 @@ export interface SourceChannel<C> {
   allowed?(address: Record<string, string>, config: C): boolean
   /**
    * Sends a message idempotently by ID; returns `'gone'` when the target conversation no longer accepts replies.
+   * The kind's configuration is passed along so a Source that talks to the platform over REST can pick its transport.
    * @throws when delivery failed but may succeed on a later retry.
    */
-  send(host: Pick<SourceContext, 'commands'>, message: OutboundMessage): Promise<'sent' | 'gone'>
+  send(host: Pick<SourceContext, 'commands'>, message: OutboundMessage, config?: C): Promise<'sent' | 'gone'>
   /** Returns the URL and label for `address`; `url` is empty when `links` lack the required deployment info. */
   link(address: Record<string, string>, links: ChannelLinks): ChannelLink
 }
@@ -71,7 +73,7 @@ export interface ThreadContext<C> {
   images?(text: string): string[]
   /** Reads one image of a message in the Trigger's Thread as an attachment for `agent`. */
   image?(agent: Agent, commands: Commands, trigger: Trigger, message: { id: string; text: string }, key: string, stateDir: string,
-    signal: AbortSignal): Promise<unknown>
+    signal: AbortSignal, config?: C): Promise<unknown>
 }
 export interface TriggerContext {
   readonly messageId: string
@@ -92,6 +94,8 @@ export interface SourceKind<C extends Record<string, unknown> = Record<string, u
   /** Validates stored and submitted configuration and fills defaults. */
   schema: z.ZodType<C>
   fields: FieldSpec[]
+  /** How to connect this Source, shown as numbered steps inside its settings card, above the fields. */
+  guide?: readonly GuideStep[]
   /** Health entry names owned by this kind under `health[...]`; no other kind or core loop may report them. */
   health: string[]
   /** Listening rule for a trigger (or recorded Mandate basis) of this kind; kinds without `scope` listen to everything they produce and observe none of it. */
@@ -108,6 +112,11 @@ export interface SourceKind<C extends Record<string, unknown> = Record<string, u
   policy?: SourcePolicyPart<Record<string, unknown> & { allowed: { id: string; name?: string }[] }>
   /** Rereads display names for row keys (such as chat names), stores the resolved names in `KV.sources.labels(kind)`, and returns them. */
   refreshLabels?(host: SourceHost, signal?: AbortSignal): Promise<Record<string, string>>
+  /**
+   * Checks the saved credentials against the platform for the card's 测试连接 button: resolves with what the platform answered,
+   * and throws with the platform's reason when it refused them. Kinds without it show no test button.
+   */
+  probe?(host: SourceHost, signal?: AbortSignal): Promise<Localized | string>
   /** Variables the kind registers with the execution environment and how their values are computed. */
   environment?: { variables: readonly VariableSpec[]; values(input: EnvironmentInput<C>): Record<string, string> }
 }

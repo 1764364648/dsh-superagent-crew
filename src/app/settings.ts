@@ -6,6 +6,7 @@ import { ChatRouterSettingsSchema } from '../chat-router/config.ts'
 import { EvalConfigSchema, ExecutorConfigSchema, PolicyConfigSchema, SettingsSchema, policyEffects, policyVersion } from '../policy.ts'
 import type { Settings as SettingsValue, SettingsBlock, SettingsOrigin, SettingsSave } from '../policy.ts'
 import type { SourceHost } from '../sources/host.ts'
+import type { Localized } from '../sources/kind.ts'
 import type { HealthBoard, HealthEntry } from '../infra/health.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import { resolveRoleModel } from './role-models.ts'
@@ -21,6 +22,8 @@ import { KV } from '../kv.ts'
  */
 export class SettingsConflict extends Error {}
 const now = (): string => new Date().toISOString()
+/** How long the card's connection test waits for the platform before reporting a timeout. */
+const PROBE_TIMEOUT_MS = 15_000
 /** Executor settings that control shell execution paths, prepare commands, and command shims. */
 const environment = ({ executor }: SettingsValue) => JSON.stringify([executor.directory, executor.prepare, executor.blockedCommands])
 
@@ -269,5 +272,23 @@ export class Settings {
     const before = store.get(KV.sources.labels(id)) ?? {}
     const after = await kind.refreshLabels(this.host.sourceHost)
     return { added: Object.entries(after).filter(([key]) => !(key in before)).map(([, name]) => name).sort((a, b) => a.localeCompare(b)) }
+  }
+  /**
+   * Runs a Source's connection test against the platform with the credentials already saved, for the card's 测试连接 button.
+   * @returns `{ ok, detail }`: the platform's own answer on success, or its refusal (or the timeout) as the detail.
+   * Sources without a test answer `{ ok: false }` instead of throwing, so the button never reports a server error.
+   */
+  async probeSource(id: string): Promise<{ ok: boolean; detail: Localized | string }> {
+    const { sources } = this.host
+    const instance = sources.instance(id)
+    const kind = instance && sources.kind(instance.kind)
+    if (!kind?.probe) return { ok: false, detail: { zh: '这个来源没有连接测试。', en: 'This Source has no connection test.' } }
+    const signal = AbortSignal.timeout(PROBE_TIMEOUT_MS)
+    try {
+      return { ok: true, detail: await kind.probe(this.host.sourceHost, signal) }
+    } catch (error) {
+      if (signal.aborted) return { ok: false, detail: { zh: `超过 ${PROBE_TIMEOUT_MS / 1000} 秒没有应答，可能是网络或凭据不对。`, en: `No answer within ${PROBE_TIMEOUT_MS / 1000}s; check the network and the credentials.` } }
+      return { ok: false, detail: String((error as Error)?.message ?? error) }
+    }
   }
 }

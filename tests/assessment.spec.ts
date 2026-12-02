@@ -181,3 +181,31 @@ it('lets the main Session read on from the cursor its loaded window ends with, a
   const other = await s2.assessor.context('issue-3', signal) as { batch: Record<string, unknown>[] }
   expect(other.batch).toEqual([expect.objectContaining({ trigger_id: 'long', chars: long.text.length, read: 'trigger/long' })])
 })
+
+it('delivers a Trigger\'s card once while a timeout requeues the same card, and again after a policy restart', async () => {
+  const delivered: string[] = []
+  const declared: string[] = []
+  let activeEval = '', expired = 0
+  let handler: ((arg: { triggerId: string }, evalId: string) => Promise<void>) | undefined
+  const host = {
+    engine: {
+      candidate: (triggerId: string) => ({ evalId: activeEval, triggers: [{ id: triggerId }], thread: { expired } }),
+      candidateDelivered: (evalId: string) => { declared.push(evalId) },
+      decide: () => undefined,
+    },
+    commands: {} as Commands, deployment: testDeployment(), settings: () => SettingsSchema.parse({}),
+    paused: () => false, threadContext: () => undefined,
+    effects: { enqueue: () => {}, handle: (_kind: string, fn: never) => { handler = fn } },
+    deliver: async (requestId: string) => { delivered.push(requestId) },
+    candidateCard: async () => ({}),
+  } as unknown as AssessorHost
+  new MasterAssessor(host)
+  const tick = async (evalId: string, requeues: number) => { activeEval = evalId; expired = requeues; await handler!({ triggerId: 'issue-7' }, evalId) }
+  // The card reaches the Session once; the two timeout requeues of it do not wake it again.
+  await tick('e1', 0); await tick('e2', 1); await tick('e3', 2)
+  expect(delivered).toEqual(['candidate:e1'])
+  expect(declared).toEqual(['e1', 'e2', 'e3'])
+  // A policy restart is not a timeout requeue: the Session is asked again under the new rules.
+  await tick('e4', 0)
+  expect(delivered).toEqual(['candidate:e1', 'candidate:e4'])
+})

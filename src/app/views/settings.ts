@@ -17,6 +17,16 @@ function policyOf(sources: SourceRegistry, id: string, health: HealthMap) {
     ? { sync } : {} } }
 }
 /**
+ * The order the Source cards are listed in: the chat channels people connect first, then Feishu and DingTalk, then the
+ * task Sources; anything else keeps alphabetical order after them.
+ */
+const SOURCE_ORDER = ['chat', 'qq', 'telegram', 'wecom', 'feishu', 'dingtalk', 'github', 'local']
+const sourceRank = (id: string): number => {
+  const index = SOURCE_ORDER.indexOf(id)
+  return index < 0 ? SOURCE_ORDER.length : index
+}
+
+/**
  * Builds the settings view by block (`{ value, revision }`), per-Source configuration and restart-sensitive fields,
  * and execution environment details (`stateDir` provides the default ticket working directory root).
  */
@@ -27,13 +37,13 @@ export function settingsView(store: Store, sources: SourceRegistry, health: Heal
     policyVersion: policyVersion(settings),
     blocks: { policy: block('policy', settings.policy), eval: block('eval', settings.eval), executor: block('executor', settings.executor),
       chatRouter: block('chatRouter', settings.chatRouter) },
-    sources: sources.instances(settings).map(instance => {
+    sources: [...sources.instances(settings)].sort((left, right) => sourceRank(left.id) - sourceRank(right.id)).map(instance => {
       const kind = sources.kind(instance.kind)
       const problem = problemOf(instance.id, setup)
       const { id, title } = sourceHealth(sources, instance, health)
       return { id, kind: instance.kind, title, description: kind?.description ?? { zh: '', en: '' }, installed: instance.installed,
         value: { enabled: instance.enabled, config: instance.config }, revision: store.blockRevision(`source:${instance.id}`),
-        restarts: SETUP_FIELDS[instance.id] ?? [], fields: kind?.fields ?? [], facts: kind?.facts?.(setup.deployment) ?? {},
+        restarts: SETUP_FIELDS[instance.id] ?? [], fields: kind?.fields ?? [], guide: kind?.guide ?? [], facts: kind?.facts?.(setup.deployment) ?? {},
         labels: store.get(KV.sources.labels(instance.id)) ?? {}, ...problem ? { problem } : {}, ...policyOf(sources, instance.id, health) }
     }),
     environment: { root: executionRoot(settings, stateDir), variables: declaredVariables(sources, settings) },

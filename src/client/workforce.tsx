@@ -10,11 +10,11 @@ import { errorText } from './text.ts'
 import type { DshSuperagentKey } from './locales.ts'
 import { ConfirmButton, LoadState } from './widgets.tsx'
 
-type WakerForm = { name: string; role: string; brief: string; instruction: string; directory: string; skills: string
+type WakerForm = { name: string; role: string; handle: string; brief: string; instruction: string; directory: string; skills: string
   tools: string; memory: string; model: string; match: string; enabled: boolean }
 type GroupForm = { name: string; brief: string; leaderId: string; memberIds: string[]; instruction: string; directory: string
   match: string; enabled: boolean }
-const blankWaker = (): WakerForm => ({ name: '', role: '', brief: '', instruction: '', directory: '', skills: '', tools: '',
+const blankWaker = (): WakerForm => ({ name: '', role: '', handle: '', brief: '', instruction: '', directory: '', skills: '', tools: '',
   memory: '', model: '', match: '', enabled: true })
 const blankGroup = (): GroupForm => ({ name: '', brief: '', leaderId: '', memberIds: [], instruction: '', directory: '',
   match: '', enabled: true })
@@ -558,7 +558,8 @@ function WakerFormModal({ open, initial, editing, locked, presets, onPresetsChan
     setBusy(true)
     try {
       const value = await call('POST workforce/wakers', { body: { ...editing ? { id: editing } : {},
-        draft: { name: form.name, role: form.role, brief: form.brief, instruction: form.instruction, directory: form.directory,
+        draft: { name: form.name, role: form.role, ...(form.handle.trim() ? { handle: form.handle.trim() } : {}),
+          brief: form.brief, instruction: form.instruction, directory: form.directory,
           skills: list(form.skills), ...(form.skills !== initial.skills ? { skillsCustom: true } : {}),
           tools: list(form.tools), memory: form.memory, match: list(form.match), enabled: form.enabled,
           ...(modelOf(form.model) ? { model: modelOf(form.model)! } : {}) } } })
@@ -584,6 +585,9 @@ function WakerFormModal({ open, initial, editing, locked, presets, onPresetsChan
           <label className="ct-label"><span>{t('workforceRole')}<small>{t('workforceRoleHint')}</small></span>
             <Input value={form.role} maxLength={40} placeholder={t('workforceRolePlaceholder')}
               onChange={event => edit({ role: event.target.value })} /></label>
+          <label className="ct-label ct-span2"><span>{t('workforceHandle')}<small>{t('workforceHandleHint')}</small></span>
+            <Input value={form.handle} maxLength={40} placeholder={t('workforceHandlePlaceholder')}
+              spellCheck={false} onChange={event => edit({ handle: event.target.value })} /></label>
           <label className="ct-label ct-span2"><span>{t('workforceBrief')}<small>{t('workforceBriefHint')}</small></span>
             <Input value={form.brief} maxLength={160} placeholder={t('workforceBriefPlaceholder')}
               onChange={event => edit({ brief: event.target.value })} /></label>
@@ -689,7 +693,7 @@ function WakerCard({ waker, onEdit, onDelete, onDefault }: {
       <Avatar name={waker.name} size="md" />
       <div className="ct-card-id">
         <div className="ct-card-name">{waker.name}{waker.fallback && <Tag lead>{t('workforceDefault')}</Tag>}</div>
-        <div className="ct-card-role">{waker.role}</div>
+        <div className="ct-card-role">{waker.role}{waker.handle && waker.handle !== waker.name && <span className="ct-muted"> · {t('workforceHandle')}: {waker.handle}</span>}</div>
       </div>
       <Chip tone={waker.enabled ? 'ok' : 'quiet'} label={waker.enabled ? '已启用' : '已停用'} plain />
     </header>
@@ -811,7 +815,7 @@ export function WorkforcePage({ kind }: { kind: Exclude<ExecutionView, 'board'> 
       hint={`每个${noun}一张卡：能派什么活、正在跑几张、绑了什么技能。`}>
       <p className="ct-muted" style={{ margin: 0 }}>{t('workforcePermissionHint')}</p>
       {kind === 'wakers' ? (data.wakers.length ? <div className="ct-cards">{data.wakers.map(item => <WakerCard key={item.id} waker={item}
-        onEdit={() => setWaker({ open: true, editing: item.id, form: { name: item.name, role: item.role, brief: item.brief,
+        onEdit={() => setWaker({ open: true, editing: item.id, form: { name: item.name, role: item.role, handle: item.handle, brief: item.brief,
           instruction: item.instruction, directory: item.directory, skills: item.skills.join(', '), tools: item.tools.join(', '), memory: item.memory,
           model: item.model ? `${item.model.provider}/${item.model.model}` : '', match: item.match.join(', '), enabled: item.enabled } })}
         onDelete={() => remove('wakers', item.id)} onDefault={() => { void setDefault('waker', item.id) }} />)}</div>

@@ -11,6 +11,8 @@ let h: Host | undefined
 afterEach(async () => { await h?.stop(); h = undefined })
 
 const RESOURCES = ['Android 真机 Pixel 7，USB 连接，无线调试已开', 'Android 模拟器 API 34']
+/** A ready report now needs a typed handoff before any other gate is judged. */
+const READY = { to: 'person', artifacts: ['src/app/settings.ts'], evidence: ['tests passed'], open: [], risks: [] }
 
 /** Accept a trigger with declared test resources and return its ticket and worker session. */
 async function dispatched(host: Host, resources: string[] = RESOURCES) {
@@ -118,11 +120,11 @@ it('serves the stored screenshot over the read-only evidence route, and 404s for
 it('refuses a ready report from a ticket with a declared device until a screenshot is recorded', async () => {
   h = await startRuntime()
   const { ticket, sessionId } = await dispatched(h)
-  await expect(h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+  await expect(h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY }))
     .rejects.toThrow(/Ready needs a screenshot/)
   const shot = screenshot(h, ticket.id, 'settings.png')
   await h.runTool(sessionId, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页' }] })
-  expect(await h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done' })).toMatchObject({ reported: true })
+  expect(await h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY })).toMatchObject({ reported: true })
   expect(h.runtime.store.tickets.get(ticket.id)!.ended).toBeDefined()
 })
 
@@ -143,7 +145,7 @@ it('demands a screenshot for a UI-only ticket even when the requester declared n
       '+++ b/src/client/settings.tsx', '@@ -1 +1 @@', '<button />', '<button className="rounded" />'].join('\n'),
     files: [{ path: 'src/client/settings.tsx', additions: 1, deletions: 1 }], truncated: false })
   // The ready report must already demand the screenshot, not defer the check until merge.
-  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY }))
     .rejects.toThrow(/Ready needs a screenshot/)
   const check = h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!
   expect(check.ok).toBe(false)
@@ -277,7 +279,7 @@ it('refuses an old screenshot when an untracked file appeared after submission',
   // A new untracked UI file changes the tree that merge's git add -A would commit, but not HEAD or the tracked patch.
   writeFileSync(join(directory, 'src/client/evil.tsx'), 'export const evil = true\n')
   tree = 'def9999'
-  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY }))
     .rejects.toThrow(/Ready needs a screenshot/)
   expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!.ok).toBe(false)
 })
@@ -318,7 +320,7 @@ it('uses the ticket review fallback when the attempt itself captured no files', 
     return baseSpawn(spec)
   })
   expect(h.runtime.store.get(KV.chat.review(ticket.id))).toBeUndefined()
-  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY }))
     .rejects.toThrow(/Ready needs a screenshot/)
   // The fallback review is the record the merge gate will read, and it carries the UI file.
   expect(h.runtime.store.get(KV.chat.review(ticket.id))?.files).toEqual([{ path: 'src/client/governance.tsx', additions: 2, deletions: 0 }])
@@ -361,7 +363,7 @@ it('accepts a screenshot submitted before ready, with no edit in between', async
   const shot = screenshot(h, ticket.id, 'settings-early.png')
   await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页' }] })
   // No edit after submit; ready and merge must accept it. Removing the submit freeze makes this fail.
-  expect(await h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' })).toMatchObject({ reported: true })
+  expect(await h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY })).toMatchObject({ reported: true })
   await h.runtime.idle()
   expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!.ok).toBe(true)
 })
@@ -402,19 +404,19 @@ it('keeps a screenshot valid through the real submit→ready→merge sequence fo
     return baseSpawn(spec)
   })
   // No pre-written review: ready must capture the real UI file itself and demand a screenshot.
-  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY }))
     .rejects.toThrow(/Ready needs a screenshot/)
   const shot = screenshot(h, ticket.id, 'settings-real.png')
   await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '设置页' }] })
   // Editing after the screenshot changes the tree; ready must refuse the now-stale screen before the ticket ends.
   writeFileSync(join(directory, 'src/client/governance.tsx'), 'export const rounded = true\n// extra edit after the screen\n')
   tree = 'def9999'
-  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY }))
     .rejects.toThrow(/Ready needs a screenshot/)
   // Submitting a fresh screen for the final tree lets the report through.
   const shot2 = screenshot(h, ticket.id, 'settings-real-2.png')
   await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot2, caption: '设置页最终版' }] })
-  expect(await h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' })).toMatchObject({ reported: true })
+  expect(await h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY })).toMatchObject({ reported: true })
   await h.runtime.idle()
   // The screenshot was submitted before the report; the report/finalize recapture must not change the tree binding.
   const check = h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'screenshots')!
@@ -433,12 +435,12 @@ it('refuses a UI ready report when no diff could be captured, instead of deferri
   const ticket = h.runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
   expect(h.runtime.store.get(KV.chat.review(ticket.id))).toBeUndefined()
   // No UI file and no captured diff: the ticket's own words still make the screen mandatory.
-  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY }))
     .rejects.toThrow(/Ready needs a screenshot/)
   // A screenshot alone must not turn the same empty diff into a ready report: there is still nothing to merge.
   const shot = screenshot(h, ticket.id, 'no-diff.png')
   await h.runTool(`worker-${ticket.id}`, 'orchestrator_evidence', { screenshots: [{ path: shot, caption: '按钮' }] })
-  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done' }))
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY }))
     .rejects.toThrow(/还没有可审的代码改动/)
   expect(h.runtime.mergeCheck(ticket.id, { raise: false }).checks.find(item => item.key === 'diff')!.ok).toBe(false)
 })
@@ -509,7 +511,8 @@ it('lets an Android-only UI ticket report ready without a diff when no device wa
   // No captured diff and no declared device: Android cannot be rendered here, so ready must not be blocked by the
   // desktop UI-only guard. The same wording with desktop work is rejected in the earlier test.
   await expect(h.runtime.requiredScreenshot(ticket.id)).resolves.toBeUndefined()
-  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report', { state: 'ready', summary: '图标已换' })).resolves.toBeTruthy()
+  await expect(h.runTool(`worker-${ticket.id}`, 'orchestrator_report',
+    { state: 'ready', summary: '图标已换', handoff: READY })).resolves.toBeTruthy()
 })
 
 it('asks no interface screenshot of an Android app nobody declared a device for, but still asks it of desktop work', () => {

@@ -12,6 +12,7 @@ export const HEALTH_TEXT = {
   setupPending: 'Waiting for the deployment check',
   sourceOff: 'Off',
   feishuCliUnset: 'The Source is on, and its bot lark-cli is not set',
+  feishuCredentialsUnset: 'The Source is on, and neither an App ID/Secret nor a bot lark-cli is set',
   feishuBotMissing: 'Waiting for the Feishu bot',
   pollFailures: '{count} consecutive failed polls; last: {error}',
 } as const
@@ -27,6 +28,21 @@ export interface SourceHost {
 }
 /** Display label, URL, and facts (`null` removes a fact) that a Source publishes on a Thread. */
 export interface ThreadDescription { label?: string; url?: string; facts?: Record<string, ThreadFact | null> }
+/** One approval's own content, so a channel can redraw the card when a person asks for it again. */
+export interface ApprovalDetail {
+  id: string
+  ticket: string
+  subject: string
+  state: string
+  command?: string
+  detail?: string
+  evidence?: string
+  paths?: readonly string[]
+  diff?: string
+  diffTruncated?: boolean
+  screenshots?: readonly { path: string; caption?: string }[]
+  expiresAt?: string
+}
 /** Application capabilities exposed to a Source kind for reading state, ingesting triggers, managing threads/tickets, and reporting health. */
 export interface SourceContext {
   readonly deployment: Deployment
@@ -61,6 +77,18 @@ export interface SourceContext {
   }
   triggers: { get(id: string): Trigger | undefined; /** The newest Trigger on a Thread. */ latest(thread: string): Trigger | undefined }
   notify(message: OutboundMessage): void
+  /**
+   * Decides a pending approval on a person's behalf from inside the chat: a card button in QQ or Telegram, or a
+   * `/批准 ap-xxx` text command anywhere. The actor is the chat's own id, so the audit says who approved from where.
+   */
+  approvals: {
+    decide(id: string, decision: 'approved' | 'denied', actor: string, note?: string):
+      { ok: true; state: 'approved' | 'denied' | 'pending'; by: string } | { ok: false; reason: string }
+    /** The pending approvals a person can act on, newest first, for a `/待审批` command. */
+    pending(): { id: string; ticket: string; subject: string; detail: string; at: string }[]
+    /** One approval's own content, for a `/详情 ap-xxx` command: a card that was sent in another chat can be redrawn. */
+    detail(id: string): ApprovalDetail | undefined
+  }
   /** Reports the state of one of this kind's declared health entries; throws for undeclared entry names. */
   report(entry: string, health: Health): void
 }

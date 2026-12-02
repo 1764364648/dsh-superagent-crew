@@ -172,14 +172,28 @@ export function useDraft<V, M = undefined>({ key, saved, revision, save, reload 
     edit: (value: V, meta?: M) => dispatch({ type: 'edit', value, meta, saved, revision }), discard: () => dispatch({ type: 'discard' }) }
 }
 
+/** Saves shortly after the last edit, so a Source that does not restart dsh-superagent needs no Save button: filling a field in is enough. */
+export function useAutoSave(submit: () => Promise<void>, when: boolean, value: unknown, delayMs = 1000) {
+  const run = useRef(submit)
+  run.current = submit
+  useEffect(() => {
+    if (!when) return
+    const timer = setTimeout(() => { void run.current() }, delayMs)
+    return () => clearTimeout(timer)
+  }, [when, value, delayMs])
+}
+
 /** Sticky save/discard bar for a settings block; transfers focus back to its parent block when hidden so keyboard navigation does not reset. */
-export function SaveBar({ state, dirty, busy, words, status, onDiscard, onSave }: {
+export function SaveBar({ state, dirty, busy, words, status, onDiscard, onSave, always, silent }: {
   state: DraftState<unknown, unknown>; dirty: boolean; busy: boolean; words?: DraftWords; status?: string | undefined
-  onDiscard: () => void; onSave?: () => void
+  onDiscard: () => void; onSave?: () => void; /** Keeps the bar on screen when nothing changed, so the Save button is always findable. */
+  always?: boolean
+  /** A block that saves itself: the bar only reports progress and errors, since there is no Save button to press. */
+  silent?: boolean
 }) {
   const { t } = usePanel()
   const line = saveBarText(t, state, words)
-  const shown = dirty || busy || !!line.error
+  const shown = !!always || dirty || busy || !!line.error
   const bar = useRef<HTMLDivElement>(null)
   const block = useRef<HTMLElement | null>(null)
   const focused = useRef(false)
@@ -195,9 +209,11 @@ export function SaveBar({ state, dirty, busy, words, status, onDiscard, onSave }
     onBlur={event => leave(event.relatedTarget as Element | null)}>
     {line.error ? <p className="dt-error dt-clamp" role="alert">{line.error}</p>
       : <p className="dt-hint" aria-live="polite">{status ?? line.status}</p>}
-    <Button variant="ghost" size="sm" disabled={!dirty || busy} onClick={onDiscard}>{t('discard')}</Button>
-    <Button variant="primary" size="sm" disabled={!dirty || busy} {...onSave ? { onClick: onSave } : { type: 'submit' as const }}>
+    {silent ? null : line.error || dirty || busy
+      ? <Button variant="ghost" size="sm" disabled={!dirty || busy} onClick={onDiscard}>{t('discard')}</Button>
+      : null}
+    {silent ? null : <Button variant="primary" size="sm" disabled={!dirty || busy} {...onSave ? { onClick: onSave } : { type: 'submit' as const }}>
       {t('save')}
-    </Button>
+    </Button>}
   </div>
 }

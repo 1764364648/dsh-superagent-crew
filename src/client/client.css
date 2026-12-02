@@ -21,6 +21,11 @@
 .dt-section-name { white-space: nowrap; }
 .dt-count { font-size: 14px; color: var(--dsw-alias-label-caption); font-variant-numeric: tabular-nums; font-weight: 400; }
 .dt-hint { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-tertiary); }
+/* How-to-connect steps inside a Source card: numbered, always visible (unlike a field's InfoTip). */
+.dt-guide { margin: 2px 0 10px; display: grid; gap: 4px; }
+.dt-guide ol { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 12.5px; line-height: 1.55; color: var(--dsw-alias-label-tertiary); }
+.dt-guide li { list-style: decimal; }
+.dt-guide a { margin-left: 6px; word-break: break-all; }
 .dt-error { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-state-error-primary); }
 .dt-banner { margin: 0; padding: 8px 12px; border-radius: 10px; font-size: 13px; line-height: 20px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent); overflow-wrap: anywhere; }
 .dt-banner.dt-danger { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }

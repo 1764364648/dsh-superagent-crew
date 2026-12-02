@@ -139,7 +139,7 @@ function sourceSettings(): SourceView[] {
     return { id: kind.kind, kind: kind.kind, title: kind.title, description: kind.description, installed: true,
       value: { enabled: server.settings.sources[kind.kind]?.enabled ?? true, config },
         revision: server.revisions[`source:${kind.kind}`] ?? 0,
-      restarts: SETUP_FIELDS[kind.kind] ?? [], fields: kind.fields, facts: kind.facts?.(resolved()) ?? {},
+      restarts: SETUP_FIELDS[kind.kind] ?? [], fields: kind.fields, guide: kind.guide ?? [], facts: kind.facts?.(resolved()) ?? {},
       labels: kind.kind === 'feishu' ? { oc_team: '团队群', oc_other: '另一个群', ...server.joined } : {}, ...problem ? { problem } : {},
       ...policy ? { policy } : {} }
   })
@@ -318,6 +318,7 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
     const added = Object.values(server.joining ?? {}); server.joined = { ...server.joined, ...server.joining }; server.joining = undefined
     return { added }
   } },
+  'POST sources/:id/test': { answer: () => ({ ok: true, detail: 'The fixture accepted the credentials' }) },
   'GET threads': { query: ['filter', 'offset', 'limit'], answer: () => page(server.threads) },
   'GET threads/:key': { query: ['limit', 'before', 'around'], answer: ({ params, query }) => {
     const found = server.threadPages(params.key, query)
@@ -416,6 +417,12 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET governance/audit': { query: ['limit'], answer: () => ({ schema: 'dsh.audit.v1',
     exportedAt: '2026-09-22T00:00:00Z', verification: { ok: true, checked: 0 }, events: [] }) },
   'POST governance/audit/reseal': { answer: () => ({ sealed: 0 }) },
+  'GET governance/memory': { query: ['role', 'scope', 'q'], answer: () => ({ at: '2026-09-22T00:00:00Z',
+    entries: [{ id: 'mem-1', scope: 'working', role: 'frontend', ticket: 't-1', text: 'Half the migration is done.',
+      tags: ['migration'], createdAt: '2026-09-22T00:00:00Z', expiresAt: '2026-09-23T00:00:00Z' }],
+    layers: { working: 1, episodic: 0, semantic: 0 } }) },
+  'DELETE governance/memory/:id': { answer: () => ({ removed: true }) },
+  'POST governance/memory/prune': { answer: () => ({ removed: 0 }) },
   'POST governance/agents/sweep': { answer: () => ({ swept: 0 }) },
   'PUT governance/policy': { body: true, answer: () => ({ version: 'test', updatedAt: '2026-09-22T00:00:00Z', actor: 'Admin', rules: [] }) },
   'POST governance/kill-switch': { body: true, answer: () => ({ active: false, reason: '', actor: 'Admin', at: '2026-09-22T00:00:00Z' }) },

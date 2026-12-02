@@ -85,6 +85,8 @@ export interface VerificationPolicy {
   knownNonIssues: ReviewIgnoreRule[]
   /** Findings below this confidence are marked ignored; 0 disables the filter. */
   confidenceThreshold: number
+  /** High-risk work must show a runnable repro for critical/major findings; unproven ones stay visible but stop blocking. */
+  requireRepro?: boolean
   /** Optional per-pass reviewer token ceiling; 0 disables it. */
   maxReviewTokens: number
   /** Optional per-pass wall-clock ceiling in minutes; 0 disables it. */
@@ -115,6 +117,8 @@ export interface ReviewFinding {
   line?: number
   issue: string
   evidence: string
+  /** One command, or a minimal input/sequence, that reproduces the finding; critical/major are expected to carry one. */
+  repro?: string
   suggestion?: string
   /** Model's own 0-100 confidence; recorded for triage and optional filtering, never treated as proof. */
   confidence?: number
@@ -241,8 +245,9 @@ export function defaultVerificationPolicy(risk: ProjectRisk, type: ProjectType, 
     rules: [],
     knownNonIssues: [],
     confidenceThreshold: 0,
+    requireRepro: risk === 'high' || type === 'security',
     maxReviewTokens: 250_000,
-    maxReviewMinutes: 30,
+    maxReviewMinutes: 0,
     blindReview: true,
     reviewPasses: risk === 'high' || type === 'security' ? 2 : 1,
     maxDiffLines: 200,
@@ -270,6 +275,7 @@ export function normalizeVerificationPolicy(input: Partial<VerificationPolicy> |
     rules: normalizeRules(input.rules),
     knownNonIssues: normalizeIgnoreRules(input.knownNonIssues),
     confidenceThreshold: bounded(input.confidenceThreshold, base.confidenceThreshold, 0, 100),
+    requireRepro: input.requireRepro ?? base.requireRepro === true,
     maxReviewTokens: bounded(input.maxReviewTokens, base.maxReviewTokens, 0, 10_000_000),
     maxReviewMinutes: bounded(input.maxReviewMinutes, base.maxReviewMinutes, 0, 240),
     blindReview: input.blindReview ?? base.blindReview,
@@ -419,6 +425,7 @@ export function dedupeFindings(findings: ReviewFinding[]): ReviewFinding[] {
       ...stronger,
       id: existing.id,
       evidence: stronger.evidence || existing.evidence,
+      repro: stronger.repro ?? existing.repro,
       suggestion: stronger.suggestion ?? existing.suggestion,
       ...(confidence ? { confidence } : {}),
       resolved: existing.resolved || finding.resolved ? true : stronger.resolved,
@@ -428,11 +435,14 @@ export function dedupeFindings(findings: ReviewFinding[]): ReviewFinding[] {
 }
 
 /** Explain why a finding is non-blocking under the policy, without dropping it from the audit trail. */
-function policyIgnoreReason(finding: ReviewFinding, rules: ReviewIgnoreRule[], threshold: number): string | undefined {
+function policyIgnoreReason(finding: ReviewFinding, rules: ReviewIgnoreRule[], threshold: number, requireRepro = false): string | undefined {
   const match = matchingIgnoreRule(rules, finding.file, finding.issue)
   if (match) return `known non-issue: ${match.reason ?? match.path}`
   if (threshold > 0 && finding.confidence !== undefined && finding.confidence < threshold) {
     return `confidence ${finding.confidence} below threshold ${threshold}`
+  }
+  if (requireRepro && (finding.severity === 'critical' || finding.severity === 'major') && !finding.repro) {
+    return '未提供可复跑的 repro：高风险项按策略只记录、不阻塞，等复现后再升级'
   }
   return undefined
 }
@@ -448,7 +458,7 @@ export function applyPolicyIgnores(project: Project): void {
   for (const run of project.verification?.reviews ?? []) {
     for (const finding of run.findings) {
       if (finding.triage) continue
-      const reason = policyIgnoreReason(finding, policy.knownNonIssues ?? [], policy.confidenceThreshold ?? 0)
+      const reason = policyIgnoreReason(finding, policy.knownNonIssues ?? [], policy.confidenceThreshold ?? 0, policy.requireRepro === true)
       if (reason) {
         finding.ignored = true
         finding.ignoreReason = reason
@@ -487,10 +497,17 @@ export function buildReviewPacket(input: ReviewPacketInput): { text: string; pen
   const severity = '严重度定义：critical = 数据丢失、越权/鉴权绕过、金额算错、不可逆迁移、正常路径崩溃或契约破坏；'
     + 'major = 现实边界条件下会失败、吞错、竞态、重试重复、兼容性破坏；minor = 当前不产生运行时后果但脆弱。'
     + '不要报纯格式、命名、import 顺序、注释风格或“可以再抽个函数”。'
+  // 取自 Anthropic 官方 code-review 插件的取舍：只留高信号问题，其余一律不报，宁缺毋滥。
+  const signal = '高信号门槛：只报三类——(1) 会编译/解析失败（语法、类型、缺 import、未解析引用）；'
+    + '(2) 不管输入如何都会稳定产生错误结果（明确的逻辑错误）；(3) 明确违反验收标准或团队规则，且能引用规则原文。'
+    + '以下一律不报：本次改动之前就存在的问题（除非这次改动让它变可达）、看起来像 bug 其实是对的、'
+    + '资深工程师不会提的吹毛求疵、linter 能抓的问题（不要为此去跑 linter）、验收标准没要求的泛泛质量建议、'
+    + '以及代码里已用 ignore 注释显式静音的规则违规。同一个问题只写一条，重复的合并进 evidence。'
   const checks = input.checks.length
     ? input.checks.map(check => `- ${check.ok ? '通过' : '失败'} · ${CHECK_LABELS[check.kind]} · ${check.command}`
       + `${check.mutationScore !== undefined ? ` · 变异分数 ${check.mutationScore}%` : ''}`).join('\n')
-    : '- 还没有工具证据；缺少证据本身就是阻塞项。'
+    : '- 本遍还没有工具证据：执行类证据（测试、构建、SAST、覆盖率）由 QA/构建门单独核对，不由这一遍代替，'
+      + '也不要因此把这一遍判成失败或 coverage=partial。但 summary 里不得声称“已跑通/已验证”，跳过的验证写进“未能验证”。'
   const rules = applicableRules(input.rules ?? [], packed.files)
   const ruleText = rules.length
     ? `团队规则（与本 diff 有关；违反时在 finding 的 rule 字段写明规则）：\n${rules.map(rule => `- ${rule.path ? `[${rule.path}] ` : ''}${rule.text}`).join('\n')}`
@@ -510,6 +527,7 @@ export function buildReviewPacket(input: ReviewPacketInput): { text: string; pen
       + '没有具体触发条件、输入或调用序列的，不要写成 finding；可以省略或放进 summary 的“未能验证”部分。'
       + '没有发现问题就返回空 findings，不要凑数。行号不确定就省略 line，不要猜。',
     severity,
+    signal,
     '先为每个改动文件写一句审查计划（看什么、依赖什么），再给结论；不要跳过文件。',
     `项目：${input.project.title}（风险 ${input.project.risk}）`,
     `需求：${input.project.requirement}`,
@@ -523,7 +541,10 @@ export function buildReviewPacket(input: ReviewPacketInput): { text: string; pen
       + packed.chunks.map((chunk, index) => `--- chunk ${index + 1}/${packed.chunks.length} ---\n${chunk}`).join('\n'),
     '输出 JSON：{"checklist":"correctness|spec","verdict":"passed|failed","coverage":"complete|partial",'
       + '"summary":"...","findings":[{"severity":"critical|major|minor","file":"path","line":12,"issue":"...",'
-      + '"evidence":"具体输入/状态/调用序列与失败结果","confidence":0-100,"rule":"命中的团队规则（可选）","suggestion":"..."}]}。'
+      + '"evidence":"具体输入/状态/调用序列与失败结果","repro":"可复跑的命令或最小触发输入",'
+      + '"confidence":0-100,"rule":"命中的团队规则（可选）","suggestion":"..."}]}。'
+      + 'critical 和 major 必须给出 repro：一条别人能直接跑出同样结果的命令，或一组最小输入/调用序列；'
+      + '给不出 repro 就说明你并没有验证过，直接降为 minor，不要硬写高严重度。'
       + 'confidence 必须是你对“这是真实缺陷”的判断，不是严重度；没有证据就不要给高分。'
       + '没有发现就写空 findings；覆盖不完整、diff 被截断或你看不到足够上下文时，必须写 partial，不要猜。',
   ].join('\n\n')
@@ -753,6 +774,7 @@ export function parseReviewInput(raw: unknown): ReviewInput {
     const evidence = clean(item.evidence, 600)
     if (!severity || !file || !issue) throw new Error(`findings[${index}] 需要 severity、file、issue`)
     return [{ id: clean(item.id, 80) || `finding-${index + 1}`, severity, file, issue, evidence: evidence || '未附证据',
+      ...(clean(item.repro, 400) ? { repro: clean(item.repro, 400) } : {}),
       ...(typeof item.line === 'number' && Number.isFinite(item.line) ? { line: Math.max(1, Math.round(item.line)) } : {}),
       ...(clean(item.suggestion, 600) ? { suggestion: clean(item.suggestion, 600) } : {}),
       ...(typeof item.confidence === 'number' && Number.isFinite(item.confidence)
@@ -773,7 +795,7 @@ export function recordReview(project: Project, input: ReviewInput, actor: string
   const coverage = pending?.truncated ? 'partial' : input.coverage ?? 'complete'
   const policy = state.policy
   const findings = dedupeFindings(input.findings ?? []).map(finding => {
-    const reason = policyIgnoreReason(finding, policy.knownNonIssues ?? [], policy.confidenceThreshold ?? 0)
+    const reason = policyIgnoreReason(finding, policy.knownNonIssues ?? [], policy.confidenceThreshold ?? 0, policy.requireRepro === true)
     return reason ? { ...finding, ignored: true, ignoreReason: reason } : finding
   })
   const run: ReviewRun = { pass, checklist, coverage, at: new Date().toISOString(), actor,
@@ -901,8 +923,13 @@ function defectBlockers(project: Project): string[] {
  * turning policy evidence off must never turn the review/QA checkpoints off.
  */
 export function workflowGateBlockers(project: Project, gateId: ProjectGate['id']): string[] {
-  if (gateId !== 'release') return []
   const blockers = new Set<string>()
+  // A falsify stage is machine-judged: the review and QA gates stay shut until the host saw the suite red then green.
+  if (gateId === 'code-review' || gateId === 'qa' || gateId === 'release') {
+    const falsify = falsifyBlocker(project)
+    if (falsify) blockers.add(falsify)
+  }
+  if (gateId !== 'release') return [...blockers]
   const gates = project.gates ?? []
   const waived = new Set(project.assuranceWaivers ?? [])
   for (const id of ['code-review', 'qa'] as const) {
@@ -921,6 +948,20 @@ export function workflowGateBlockers(project: Project, gateId: ProjectGate['id']
     else if (security.status !== 'passed') blockers.add('高风险项目的安全门尚未通过')
   }
   return [...blockers]
+}
+
+/** A falsify suite counts as evidence only when the host itself saw it red before the fix and green after it. */
+export function falsifyVerified(project: Pick<Project, 'falsify'>): boolean {
+  return !!project.falsify && project.falsify.red.exit !== 0 && project.falsify.green.exit === 0
+}
+
+/** Why the falsify stage has no machine evidence yet; `undefined` when the project has no such stage or it is proven. */
+export function falsifyBlocker(project: Pick<Project, 'workItems' | 'falsify'>): string | undefined {
+  if (!project.workItems.some(item => item.id === 'falsify')) return undefined
+  if (!project.falsify) return '反例套件还没有宿主复核：证伪工序要调用 orchestrator_falsify，未修复的树必须红、修复后必须绿'
+  if (project.falsify.red.exit === 0) return '同一条命令在未修复的树上也通过（exit 0），它证明不了缺陷：换一条真能红的反例'
+  if (project.falsify.green.exit !== 0) return `同一条命令在修复后的树上仍然失败（exit ${project.falsify.green.exit}）：修复没有生效`
+  return undefined
 }
 
 export function gateBlockers(project: Project, gateId: ProjectGate['id']): string[] {

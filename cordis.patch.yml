@@ -6,9 +6,21 @@
       name: dsh-superagent
     - id: dsh-superagent-github
       name: dsh-superagent/github-watch
-    # Optional Feishu Source; requires configuring a bot CLI after enabling.
+    # Optional Feishu Source, off by default; fill the app's App ID and App Secret on its Source card to enable.
     - id: dsh-superagent-feishu
       name: dsh-superagent/feishu-watch
+      disabled: true
+    # Optional DingTalk Source; a Stream long connection, so only the app's Client ID and Client Secret are needed.
+    - id: dsh-superagent-dingtalk
+      name: dsh-superagent/dingtalk-watch
+      disabled: true
+    # Optional Telegram Source; Bot API long polling with a token from @BotFather.
+    - id: dsh-superagent-telegram
+      name: dsh-superagent/telegram-watch
+      disabled: true
+    # Optional QQ Source; the official bot gateway of the QQ Open Platform.
+    - id: dsh-superagent-qq
+      name: dsh-superagent/qq-watch
       disabled: true
     # The agent preset of every Executor Session (WORKER_PRESET in src/app/sessions.ts); the main Session has its own, below.
     # It is DSH's `standard` preset with only what a worker needs, and a shell whose foreground command moves to a background job

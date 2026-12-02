@@ -69,8 +69,34 @@ export interface Executor {
   stop(ticket: Ticket, assignment: Assignment, reason: string): void
 }
 
+/** One button of a card; `data` is what a click reports back, and `url` opens a page on channels that only take links. */
+export interface OutboundCardAction { label: string; data?: string; url?: string; style?: 'primary' | 'danger' }
+/**
+ * A card message: the same content every channel can draw as its own card, so an approval looks the same in QQ, Telegram,
+ * Feishu, DingTalk and WeCom instead of arriving as one plain paragraph.
+ */
+export interface OutboundCard {
+  title: string
+  /** Card body in markdown; channels that cannot draw markdown get it as plain text. */
+  markdown: string
+  actions?: readonly OutboundCardAction[]
+  /** Local image files the channel may attach right after the card as its own image messages; a channel that cannot ignores them. */
+  images?: readonly string[]
+  /** One last line, such as the text command that works when a channel cannot send buttons. */
+  footer?: string
+  /** Keeps a short follow-up card to the buttons it already has; QQ would otherwise add its own 「📄 完整改动」 button. */
+  hideDetail?: boolean
+}
 /** A message for a Channel; `ticketId` names the Ticket it is for, when there is one. */
-export interface OutboundMessage { id: string; channel: ChannelRef; text: string; kind: 'acknowledgement' | 'reply' | 'notice'; ticketId?: string }
+export interface OutboundMessage {
+  id: string
+  channel: ChannelRef
+  text: string
+  kind: 'acknowledgement' | 'reply' | 'notice'
+  ticketId?: string
+  /** Drawn as a card where the channel supports one; `text` stays the plain-text fallback. */
+  card?: OutboundCard
+}
 /** A queued message waits (`pending`), went out (`sent`), or was dropped because its conversation can never receive it (`dropped`). */
 export type ReplyStatus = 'pending' | 'sent' | 'dropped'
 /** The messages queued for Channels; the Engine queues them inside its commands, and a sender delivers them later. */

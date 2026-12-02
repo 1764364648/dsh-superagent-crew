@@ -5,6 +5,11 @@ import { BoardStatus } from './board.tsx'
 import { Button, DisclosureRow, Icon, InfoTip, Input, SegmentedControl } from './controls.tsx'
 import { SaveBar } from './draft.tsx'
 import { LIMITS } from '../limits.ts'
+import { ROLE_LIBRARY } from '../app/projects.ts'
+import { rolesInTier, type RoleTier } from '../app/role-routing.ts'
+
+/** Every tier in display order; a seat belongs to exactly one, and each may carry its own route. */
+const TIERS: RoleTier[] = ['lead', 'deep', 'build', 'fast']
 import { usePanel } from './provider.tsx'
 import { EXECUTION_VIEWS, settingsRoute, type ExecutionView } from './route.ts'
 import { ConfigHistory, Field, Fields, ModelField, numberOf, useBlockDraft, useSettings } from './settings-kit.tsx'
@@ -80,6 +85,14 @@ export function ExecutionSettings() {
             onChange={model => edit({ model })} /></Section>
           <Section title={t('governance.fallback')} hint={t('governance.tokensEstimate')}>
             <ModelField id="dt-worker-fallback" value={value.fallbackModel} onChange={fallbackModel => edit({ fallbackModel })} /></Section>
+          <Section title={t('roleRoutes')} hint={t('roleRoutesHint')}>
+            {TIERS.map(tier => <div key={tier} className="dt-tier-row">
+              <div className="dt-field-head">{t(`tier.${tier}`)}<span className="dt-hint"> · {rolesInTier(tier)
+                .map(role => ROLE_LIBRARY[role].name).join(' / ')}</span></div>
+              <ModelField id={`dt-tier-${tier}`} value={value.roleTiers[tier]}
+                onChange={route => edit({ roleTiers: { ...value.roleTiers, [tier]: route } })} />
+            </div>)}
+          </Section>
           <Field label={t('maxWorkers')} hint={t('maxWorkersHint')}>
             <Input type="number" min={LIMITS.maxWorkers.min} max={LIMITS.maxWorkers.max} required value={value.maxWorkers}
               onChange={event => edit({ maxWorkers: event.target.value })} />

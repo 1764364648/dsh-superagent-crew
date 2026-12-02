@@ -45,7 +45,8 @@ export class Build {
     const refused = forbiddenCommand('pwsh', { command })
     if (refused) throw new Error(refused)
     const cwd = ticket.execution.directory
-    const bounded = AbortSignal.any([signal, AbortSignal.timeout(Math.min(Math.max(spec.timeoutMinutes ?? 20, 1), 120) * 60_000)])
+    const minutes = Math.min(Math.max(spec.timeoutMinutes ?? 0, 0), 120)
+    const bounded = minutes > 0 ? AbortSignal.any([signal, AbortSignal.timeout(minutes * 60_000)]) : signal
     const git = (...args: string[]) => this.host.run(['git', ...args], cwd, bounded)
     const head = (await git('rev-parse', 'HEAD')).trim()
     let output = ''

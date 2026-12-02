@@ -76,6 +76,17 @@ export const RoleModelSchema = z.object({
   variant: z.string().trim().min(1).max(80).optional(),
 }).strict()
 export type RoleModel = z.infer<typeof RoleModelSchema>
+/**
+ * A default route per role tier: leadership, deep specialist work, hands-on building, and light execution. A tier left
+ * null inherits `executor.model`, so an unconfigured deployment routes exactly as it did before tiers existed.
+ */
+export const RoleTierRoutesSchema = z.object({
+  lead: RoleModelSchema.nullable().default(null),
+  deep: RoleModelSchema.nullable().default(null),
+  build: RoleModelSchema.nullable().default(null),
+  fast: RoleModelSchema.nullable().default(null),
+}).strict()
+export type RoleTierRoutes = z.infer<typeof RoleTierRoutesSchema>
 
 export const AllowedSchema = z.object({ id: z.string().trim().min(1).max(200), name: z.string().trim().max(100).optional() }).strict()
 const Weak = z.enum(['inferred', 'ignore'])
@@ -112,8 +123,10 @@ export const ExecutorConfigSchema = z.object({
   routerShards: z.number().int().min(LIMITS.routerShards.min).max(LIMITS.routerShards.max).default(1),
   blockedCommands: z.array(CommandNameSchema).default([]),
   /** Per-ticket and per-calendar-month token ceilings; 0 disables the ceiling. A ticket stops at 5M raw tokens. */
-  ticketTokenLimit: z.number().int().min(0).max(1_000_000_000).default(5_000_000),
+  ticketTokenLimit: z.number().int().min(0).max(1_000_000_000).default(0),
   monthTokenLimit: z.number().int().min(0).max(1_000_000_000).default(0),
+  /** Per-tier default routes: a seat whose employee carries no model of its own starts on its tier's route; unset inherits `model`. */
+  roleTiers: RoleTierRoutesSchema.default(() => ({ lead: null, deep: null, build: null, fast: null })),
   /** Optional price per million tokens used only by the cost scorecard; 0 leaves cost at zero. */
   inputPricePerMillion: z.number().min(0).max(10_000).default(0),
   outputPricePerMillion: z.number().min(0).max(10_000).default(0),

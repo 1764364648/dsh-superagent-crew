@@ -3,7 +3,7 @@ import type { EngineForSources, ReceiveResult, Trigger } from '../core/index.ts'
 import type { Deployment } from '../deployment.ts'
 import type { Commands } from '../infra/commands.ts'
 import type { SetupProblem } from '../setup.ts'
-import type { SourceContext } from '../sources/host.ts'
+import type { ApprovalDetail, SourceContext } from '../sources/host.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import type { Outbox } from './outbox.ts'
 import type { Store } from './store.ts'
@@ -24,6 +24,14 @@ export interface SourceContextDeps {
   readonly feishuProblem?: SetupProblem | undefined
   /** Hands a Trigger to the Engine and schedules the pass that assesses it. */
   receive(trigger: Trigger): ReceiveResult | Promise<ReceiveResult>
+  /** Decides a pending approval from a chat, throwing for an unknown or already decided one. */
+  decide(id: string, decision: 'approved' | 'denied', actor: string, note?: string): { state: 'approved' | 'denied' | 'pending'; by: string }
+  /** Pending approvals, newest first, as a chat lists them. */
+  pendingApprovals(): { id: string; ticket: string; subject: string; detail: string; at: string }[]
+  /** One approval's own content, for a channel that redraws the card on a `/详情 ap-xxx` command; absent without governance. */
+  approvalDetail?(id: string): ApprovalDetail | undefined
+  /** Whether this chat's person may decide approvals for the Source: an empty allowed list lets anyone in the chat decide. */
+  canApprove(source: string, actor: string): boolean
 }
 
 /**
@@ -64,6 +72,20 @@ export function sourceContextOf(deps: SourceContextDeps, kind: { kind: string; h
     },
     triggers: { get: id => store.triggers.get(id), latest: thread => store.read.threadTriggers(thread, 1)[0] },
     notify: message => { deps.outbox.send(message) },
+    approvals: {
+      decide: (id, decision, actor, note) => {
+        // Approving from a chat is only for people the Source already admits; an empty list admits everyone in that chat.
+        if (!deps.canApprove(kind.kind, actor)) {
+          return { ok: false as const, reason: '你不在这个渠道的名单里，不能在这里批准；到面板的治理页批准，或让名单里的人来点。' }
+        }
+        let decided
+        try { decided = deps.decide(id, decision, actor, note) }
+        catch (error) { return { ok: false as const, reason: String((error as Error)?.message ?? error) } }
+        return { ok: true as const, state: decided.state, by: decided.by }
+      },
+      pending: () => deps.pendingApprovals(),
+      detail: id => deps.approvalDetail?.(id),
+    },
     report: (entry, value) => {
       if (!kind.health.includes(entry)) throw new Error(`The ${kind.kind} Source has no health entry ${entry}`)
       health.get(entry)?.set(value)

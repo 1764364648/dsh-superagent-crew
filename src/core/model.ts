@@ -214,6 +214,22 @@ export type AssignmentState = 'pending' | 'running' | 'ended'
  * ready (`ready`), a person must act to unblock or recover it (`blocked` or `failed`), or nothing is left to do (`dropped`).
  */
 export type ReportState = 'progress' | 'waiting' | 'ready' | 'blocked' | 'failed' | 'dropped'
+/**
+ * A typed handoff: who takes the work over, what it receives, what proves it, what stays open, and what could still go
+ * wrong. A `ready` report must carry one, so a stage never hands over prose a later stage has to interpret.
+ */
+export interface Handoff {
+  /** The role id, person, or confirmation gate that receives the work. */
+  to: string
+  /** Paths of the artifacts the receiver gets, each a real path in the worktree. */
+  artifacts: string[]
+  /** What was actually run or observed, such as the test command and its result. */
+  evidence: string[]
+  /** What the receiver must still decide or finish. */
+  open: string[]
+  /** What could still fail, and what it would take to recover. */
+  risks: string[]
+}
 /** Binding between a ticket and one executor instance. */
 export interface Assignment {
   id: string
@@ -222,7 +238,7 @@ export interface Assignment {
   startedAt?: string
   endedAt?: string
   endedReason?: string
-  report?: { state: ReportState; summary: string; at: string }
+  report?: { state: ReportState; summary: string; at: string; handoff?: Handoff }
   /** When Inputs last reached the worker; one at or after `report.at` means the worker has been busy with Inputs since that report. */
   deliveredAt?: string
   /**
@@ -230,6 +246,8 @@ export interface Assignment {
    * into a step before, the worker read.
    */
   idleAt?: string
+  /** When a host restart resumed this Assignment in place; its live state then outlives a Thread close it predates. */
+  recoveredAt?: string
 }
 
 export type TicketInput =

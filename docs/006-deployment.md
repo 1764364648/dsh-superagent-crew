@@ -316,3 +316,4 @@ worker 和 router 预设 5 秒后把 shell 命令转后台。Session 缺预设�
 - **飞书按上游默认。** 卡片填 `lark-cli`，不是 App ID / App Secret，和官方一致。
 - **审批要出网。** 批复走消息渠道，机器人要能连平台网关；本机走代理时设 `HTTPS_PROXY`，代码在 `src/infra/netproxy.ts`。
 - **Windows 服务。** `scripts/windows-service.ps1` 管注册和重启，本机实测面板在 `http://127.0.0.1:3808`。
+- **成员名支持中文。** 官方 Agent Teams 只接受 lower-kebab-case 的成员名，中文员工名会被拒。本仓用 `node scripts/patch-agent-team-names.mjs` 把安装副本里的名字规则放宽成字母（含中文）、数字、短横线、下划线，最长 64 字符、仍不能用 `lead`；补丁是幂等的，改的是 `home/profiles/*/node_modules`，升级 dsh 覆盖该文件后要重跑一次（本机 `scripts/windows-service.ps1` 已在 start 前加了这一步），否则中文成员名会重新被拒。

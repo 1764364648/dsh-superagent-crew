@@ -1,4 +1,4 @@
-/** Per-role approval thresholds: one approver for every role, with a tier-specific deadline. */
+/** Per-role approval thresholds: one approver for every role, with no default deadline. */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,21 +35,17 @@ describe('role approval thresholds', () => {
     expect(refusal).toContain('1 approver(s)')
     const pending = governance.approvals().find(item => item.ticket === 'rel' && item.state === 'pending')!
     expect(pending).toMatchObject({ category: 'tag', requiredApprovals: 1 })
-    expect(pending.expiresAt).toBeTruthy()
-    const minutes = (Date.parse(pending.expiresAt!) - Date.now()) / 60_000
-    expect(minutes).toBeGreaterThan(25)
-    expect(minutes).toBeLessThan(35)
+    expect(pending.expiresAt).toBeUndefined()
     governance.decideApproval(pending.id, 'approved', 'alice')
     expect(governance.commandGate('rel', 'pwsh', { command: 'git tag v1.0' })).toBeUndefined()
   })
 
-  it('lets a standard role tag with one signer and a two-hour window', () => {
+  it('lets a standard role tag with one signer and no time limit', () => {
     store.tickets.save(ticket('doc', '文档工程师'))
     governance.commandGate('doc', 'pwsh', { command: 'git tag v1.0' })
-    const pending = governance.approvals().find(item => item.ticket === 'doc' && item.state === 'pending')!
+    const pending = governance.approvals().find(item => item.ticket === 'doc')!
     expect(pending.requiredApprovals).toBe(1)
-    const minutes = (Date.parse(pending.expiresAt!) - Date.now()) / 60_000
-    expect(minutes).toBeGreaterThan(115)
+    expect(pending.expiresAt).toBeUndefined()
     governance.decideApproval(pending.id, 'approved', 'alice')
     expect(governance.commandGate('doc', 'pwsh', { command: 'git tag v1.0' })).toBeUndefined()
   })
@@ -59,50 +55,42 @@ describe('role approval thresholds', () => {
     governance.commandGate('be', 'pwsh', { command: 'rm -rf build' })
     const pending = governance.approvals().find(item => item.ticket === 'be')!
     expect(pending.requiredApprovals).toBe(1)
-    const minutes = (Date.parse(pending.expiresAt!) - Date.now()) / 60_000
-    expect(minutes).toBeGreaterThan(55)
-    expect(minutes).toBeLessThan(65)
+    expect(pending.expiresAt).toBeUndefined()
   })
 
-  it('treats an unknown role on a real ticket as critical and keeps the short window', () => {
+  it('treats an unknown role on a real ticket as critical with no default window', () => {
     store.tickets.save(ticket('unknown', '临时工'))
     governance.commandGate('unknown', 'pwsh', { command: 'git tag v1.0' })
     const pending = governance.approvals().find(item => item.ticket === 'unknown')!
     expect(pending).toMatchObject({ requiredApprovals: 1 })
-    const minutes = (Date.parse(pending.expiresAt!) - Date.now()) / 60_000
-    expect(minutes).toBeGreaterThan(25)
-    expect(minutes).toBeLessThan(35)
+    expect(pending.expiresAt).toBeUndefined()
   })
 
   it('still refuses a duplicate signer when a checkpoint genuinely asks for two', () => {
     const checkpoint = governance.requestCheckpoint({ ticket: 'dup', subject: 'merge', detail: 'two-person merge gate',
       requiredApprovals: 2, minutes: 30 })
     governance.decideApproval(checkpoint.id, 'approved', 'alice')
-    expect(() => governance.decideApproval(checkpoint.id, 'approved', 'ALICE')).toThrow(/distinct approvers/)
+    expect(() => governance.decideApproval(checkpoint.id, 'approved', 'ALICE')).toThrow(/换一个人来签/)
     expect(governance.approvedCheckpoint('dup', 'merge')).toBeUndefined()
   })
 
-  it('applies the one-approver rule and the critical window to a policy-held publish', () => {
+  it('applies the one-approver rule and no default window to a policy-held publish', () => {
     store.tickets.save(ticket('pub', '发布工程师'))
     const refusal = governance.commandGate('pub', 'pwsh', { command: 'npm publish' })
     expect(refusal).toContain('1 approver(s)')
     const pending = governance.approvals().find(item => item.ticket === 'pub')!
     expect(pending).toMatchObject({ category: 'publish', requiredApprovals: 1 })
-    const minutes = (Date.parse(pending.expiresAt!) - Date.now()) / 60_000
-    expect(minutes).toBeGreaterThan(25)
-    expect(minutes).toBeLessThan(35)
+    expect(pending.expiresAt).toBeUndefined()
   })
 
-  it('expires a legacy command hold that was stored without a deadline', () => {
+  it('leaves a legacy command hold without a deadline open', () => {
     store.tickets.save(ticket('legacy', '文档工程师'))
     governance.commandGate('legacy', 'pwsh', { command: 'git tag v1.0' })
     const pending = governance.approvals().find(item => item.ticket === 'legacy')!
     const { expiresAt: _expiresAt, kind: _kind, ...legacy } = pending
     store.set(KV.governance.approval(pending.id), { ...legacy, at: '2026-11-28T00:00:00Z' })
-    expect(governance.expireApprovals()).toBeGreaterThan(0)
-    expect(store.get(KV.governance.approval(pending.id))).toMatchObject({
-      state: 'denied', expired: true, decidedBy: 'system', expiresAt: expect.any(String),
-    })
+    expect(governance.expireApprovals()).toBe(0)
+    expect(store.get(KV.governance.approval(pending.id))).toMatchObject({ state: 'pending' })
   })
 
   it('refuses a signature after the role deadline', () => {
@@ -110,6 +98,6 @@ describe('role approval thresholds', () => {
     governance.commandGate('late', 'pwsh', { command: 'git tag v1.0' })
     const pending = governance.approvals().find(item => item.ticket === 'late')!
     store.set(KV.governance.approval(pending.id), { ...pending, expiresAt: new Date(Date.now() - 60_000).toISOString() })
-    expect(() => governance.decideApproval(pending.id, 'approved', 'alice')).toThrow(/expired/)
+    expect(() => governance.decideApproval(pending.id, 'approved', 'alice')).toThrow(/已经过期/)
   })
 })

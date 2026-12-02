@@ -4,6 +4,8 @@ import { CHAT, feishu, startRuntime, type Host } from './fixtures/host.ts'
 import { repliedTo } from '../src/app/links.ts'
 import { inputMessage } from '../src/executor/dsh.ts'
 
+/** A ready report needs a typed handoff before anything else is judged. */
+const READY = { to: 'person', artifacts: ['src/app/worker-observation.ts'], evidence: ['vitest run passed'], open: [], risks: [] }
 let h: Host | undefined
 afterEach(async () => { await h?.stop(); h = undefined })
 const THREAD = `feishu:${CHAT}:om_1`
@@ -190,7 +192,7 @@ it('takes the message a follow-up answers from its Source kind, whichever kind i
 it('tells the main Session of a follow-up to an ended ticket once the ticket resumes, and not when it cannot', async () => {
   h = await startRuntime()
   const { ticket, sessionId } = await h.acceptedTicket(feishu('1', '@bot 修一下回归'))
-  await h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done' })
+  await h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY })
   expect(h.runtime.store.tickets.get(ticket.id)!.ended).toBeDefined()
   // While processing is paused the message waits for the ticket, which has not resumed: the main Session hears nothing yet.
   await h.runtime.settings.pause(true, 'panel')

@@ -152,13 +152,13 @@ export async function startRuntime(seed?: (store: Store) => void) {
     ['git config -z --show-origin --get-all credential.https://github.com.helper']: `file:${workerGitConfig(directory)}\0${credentialHelper(AGENT)}\0`,
     [scoped]: `global\0credential.helper\n\0global\0credential.https://github.com.helper\n${credentialHelper(AGENT)}\0`,
   }
-  /** A prepare command (`sh -c`) waits for this while it is set. */
-  const hooks: { prepare?: Promise<void> } = {}
-  const subprocess = { spawn: vi.fn((spec: { argv: readonly string[] }) => {
+  /** A prepare command (`sh -c`) waits for this while it is set; `exitCode` lets a test make one command fail. */
+  const hooks: { prepare?: Promise<void>; exitCode?: (spec: { argv: readonly string[]; cwd?: string }) => number | undefined } = {}
+  const subprocess = { spawn: vi.fn((spec: { argv: readonly string[]; cwd?: string }) => {
     const argv = [...spec.argv]
     while (argv[0] === 'env' || /^[A-Z_]+=/.test(argv[0] ?? '')) argv.shift()
     const reader = (text: string) => ({ readFrom: () => ({ text, nextOffset: text.length, lossy: false }) })
-    const exited = { exitCode: 0, signal: null }
+    const exited = { exitCode: hooks.exitCode?.(spec) ?? 0, signal: null }
     const done = argv[0] === 'sh' && hooks.prepare ? hooks.prepare.then(() => exited) : Promise.resolve(exited)
     return { done, collected: { stdout: reader(answers[argv.join(' ')] ?? ''), stderr: reader('') } }
   }) }

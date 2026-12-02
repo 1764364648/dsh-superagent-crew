@@ -149,3 +149,70 @@
 - **worker 观察。** 从真实轨迹里取 shell 调用、被读隔离拦掉的动作、有没有交证据（`src/app/worker-observation.ts`）。
 - **Attempt 对比。** 同一工单多次尝试并排看，证据链挂在 Attempt 上（治理页）。
 - **证据规则。** 界面类工单必须交截图（`src/app/evidence.ts`），文件清单不算。
+
+## 单模型审查能到哪、到不了哪
+
+外部证据（2026-12 复核）：
+
+- 同一模型审自己的草稿，准确率 +0.0pp；换另一个模型审，+18.1pp（LiveCodeBench 116 题基准，dev.to 转引 arXiv 2607.21656）。
+- Cross-Context Review（arXiv 2603.12123）：全新上下文审查 F1 28.6%，同会话自审 24.6%，同会话重跑 21.7%。作者更新版说明多次运行平均后，相对同会话自审的显著性消失（p=0.26）：换上下文有增益，多跑一遍没有。
+- 自偏好与自归因（NeurIPS 2024 Panickssery；arXiv 2603.04582、2402.11436、2512.05379）：模型能认出自己的输出，在错误代码上自偏好最强；self-refine 放大偏差；作者隐匿只能部分降低。
+
+结论：单模型的上限不是“审得像跨模型一样准”，那 18 个百分点拿不到。能做的是把已知减偏手段用满，并把残余风险说清楚。
+
+本仓在单模型模式下已生效的规则：
+
+1. 每次审查开新上下文，评审包只给 diff、需求、验收标准、检查清单，不读实现历史。
+2. 盲审不署作者，不给模型指纹。
+3. 审查工单按“找问题”写：通过必须列出实际执行过的验证命令或复现步骤；每条阻塞发现带文件、行号、可复核证据；无证据的猜测标低置信（`baseWorkItemsFor` 六个 review 模板统一）。
+4. 机器门禁是最终权威：lint / test / build / SAST / 变异分数；模型的话不能替 exit code。
+5. 两遍必须换检查清单（correctness / spec），同清单重跑不加分。
+6. 同家族、同模型的审查在面板上标出来，但**不拦门**：高风险项目想“同模型审完就放行”，目前只能靠人看见提示后自己决定。要改成“必须加第二个评审模型，否则先记风险接受才能过 review 门”，需要再动 review 门逻辑（`reviewBlockers`），改动未做。
+
+## 只有一个模型时的最佳方案（三席，同一模型）
+
+外部证据先说清楚：只靠同一模型、同一上下文再审一遍没有用——同一会话重跑相对单遍 p=0.11（arXiv 2603.12123），同模型审自己 +0.0pp（LiveCodeBench 基准）。
+
+真正有效的是把“写”和“验”拆成两个独立上下文，并让验证方产出**可执行的反证**，而不是评论：
+
+1. **Maker**：按需求和验收标准实现。
+2. **Critic（同一模型，全新上下文，只读）**：只拿需求、验收标准、边界不变量和 diff，任务是写一套证伪测试（纯标准库、零依赖、可直接跑），每条测试对应一个边界不变量；不给实现理由、不给作者名。实测：同一模型自审的套件 0/6 变异杀伤，全新上下文的对抗 Critic 6/6，成本 +0.5 美分、+7 秒（dev.to《Why Self-Review Fails in AI Coding Agents》）。
+3. **Finalizer**：测试套件被 harness 锁定为只读，Maker 在锁定套件下改到全绿才交付。
+
+三条硬约束：
+
+- Critic 必须是新会话，不能继承实现会话；同会话重跑无增益。
+- 判据是执行结果（套件绿 + 变异杀伤率），不是“审查意见数”；没有执行证据的 finding 标低置信、不阻塞。
+- 没有可执行规格时，同模型审查会退化成正向自证：有实验里同族审查对领域盲区 bug 全部漏报，而 BDD 场景全部抓到（arXiv 2603.25773）。所以需求必须先落成验收标准/契约测试，否则同族和跨族都只是在拿代码对照代码。
+
+这套是单模型条件下能达到的上限，仍不等于跨模型（跨模型有 +18.1pp 实测增益）。高风险项目用它只能算“最佳努力”，不能算独立审查。
+
+**本仓已接上第三席**：`baseWorkItemsFor` 在 feature / architecture / ui / security 四类项目里插入 `falsify`（反例测试）工单，挂在 QA 席位，依赖全部实现分支（implement / backend-impl / frontend-impl / mobile-impl / data-work / compliance-check / perf-check），`review` 与 `qa` 两个门都依赖它。工单要求写零依赖、可直接运行的证伪测试，每条对应验收标准的一个边界不变量，给出运行命令与真实输出，失败的用例转成缺陷交实现岗，套件锁只读交下游复跑。
+
+仍未做的：门禁只看工单是否完成，没有解析“套件红/绿”这一层；要把驳回做成机器判定，需要在 `verification.ts` 增加测试执行类 check 并接进 `reviewBlockers`。
+## 第三席用的是外部现成 Skill（adversarial-verify）
+
+不是自己另起一套。第三席直接装开源 Skill：Gabriel Zavelinski 的 `adversarial-verify`（MIT，单技能仓库 `github.com/Zavelinski/claude-code-adversarial-verify`，合集 `github.com/Zavelinski/claude-code-skills`）。它的定位与本仓 `falsify` 工单同构：重新推导改动该有的行为 → 写能失败的测试 → 真实运行 → 给 PASS / FAIL / INCONCLUSIVE 三态结论，并附执行输出；明确写着 “No run, no verdict”，不许只读代码就给结论。
+
+装的位置：`repo/skills/adversarial-verify/`（源码，含上游 LICENSE 与 NOTICE）与 `home/skills/adversarial-verify/`（运行时目录），两份内容一致。质量与构建工程师席位（`waker:w-36190345-be3`）的 `skills` 已把 `adversarial-verify` 放到第一位，`ROLE_SKILLS.qa` 同步；`falsify` 工单的验收文本直接引用该 Skill 的三态裁决口径。
+
+只改了三处，其余保留上游原文：
+
+1. **PASS 的第二个条件落到本仓**：上游要求“至少一条测试在改动前会失败”。流水线里 `falsify` 跑在实现之后，没有改动前的工作树，所以改成：至少一条用例钉住本次改动的入口或契约，并写明“改动前为什么会失败”的依据（旧实现路径、缺陷单、基线行为）；写不出依据就判 INCONCLUSIVE，不硬凑 PASS。
+2. **补了一节本仓接线**：这一席在 `falsify` 工单里执行，输入只有需求、验收标准、边界不变量和实现工作树；只写测试不改产品代码；失败用例带复现转实现岗；套件锁只读，下游 review / qa 只复跑。
+3. **三态结论进了工单验收**：`FALSIFY_ACCEPTANCE` 明确要求 PASS / FAIL / INCONCLUSIVE 与“改动前为什么会失败”的依据。
+
+没采用的候选：`laurigates/claude-plugins` 的 `adversarial-review`（第二遍残余风险审查，偏评论且写死 opus）、`mhylle/claude-skills-collection` 的 `adversarial-reviewer`（三个隔离人格并行审 diff，只出评论不写可执行测试）、CodeRabbit `code-review` / OpenAI Codex `adversarial`（依赖各自 CLI）、`agent-sh/orchestrate-review`（多 pass 并行评论）、obra/superpowers 的 `requesting-code-review` / `receiving-code-review`（流程方法论，本仓已内置同名 Skill）。这些都不产出“跑过的证伪测试”，与本仓要的工序不同构。
+## 抄了 Anthropic 官方 code-review 的取舍
+
+官方插件（`anthropics/claude-plugins-official/plugins/code-review`，43.8 万安装）真正值钱的不是“五个并行评审员”，是它的取舍顺序：**先只留高信号问题，再让每个问题过一次独立验证，验证不过的直接丢掉，同一问题只留一条**。我们原来只有“严重度定义 + 要求 evidence”，没有第一道和第三道。
+
+抄过来并改装的三处：
+
+1. **高信号门槛写进盲审包**（`buildReviewPacket` 的 `signal` 段）：只报三类——会编译/解析失败、不管输入都稳定出错、明确违反验收标准或团队规则且能引用原文。明确不报：改动前就存在、看起来像 bug 其实是对的、吹毛求疵、linter 能抓的、验收没要求的泛泛质量建议、已用 ignore 注释静音的规则违规。同一问题只写一条。
+2. **`repro` 字段替掉官方的“验证子代理”**：官方再用一个 Opus 子代理读代码确认“这真是 bug”，本质仍是另一遍读文本；我们要求 `repro` 是能直接跑出同样结果的命令或最小输入序列，比再读一遍强。字段进了 `ReviewFinding`、`parseReviewInput`、`dedupeFindings`（合并时保留更强那条的 repro），盲审包同步要求“给不出 repro 就降为 minor”。
+3. **高风险项目硬门禁**：新策略字段 `policy.requireRepro`，`defaultVerificationPolicy` 对 `risk=high` 或 `type=security` 默认开启。开启后，critical/major 没有 repro 的 finding 仍进审计记录、但标 `ignored` 不阻塞（理由写明“未提供可复跑的 repro”）；带 repro 的照旧阻塞。
+
+边界说清楚：这条只覆盖“高风险/安全类”，中低风险仍然按严重度阻塞，因为存量项目的 policy 里 `confidenceThreshold` 全是 0、也没有 repro 历史，一刀切改默认会把老项目里真实的缺陷一起放过。官方那个 80 分阈值我们本来就有（`confidenceThreshold`，默认 0 关闭），没抄它的 80，因为它是配合“验证子代理”用的，单靠模型自评置信度并不可信。
+
+面板只加了一行只读说明（`governance.tsx` 门禁详情），没有做开关：`requireRepro` 目前由风险等级自动决定，要手动关只能走配置接口。

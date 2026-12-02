@@ -10,6 +10,11 @@ import { runningAssignment, type Ticket } from '../core/index.ts'
 
 /** A running Ticket with no change for this long counts as stalled. */
 export const STALL_MINUTES = 45
+/**
+ * Past this silence a Ticket is no longer merely stalled but abandoned, and one report has already made that clear: repeating
+ * it every silence episode only piles copies of the same warning into a Session that replays them on every later turn.
+ */
+export const MAX_REPORT_MINUTES = 720
 /** How often the watch looks; an interval that is a divisor of the summary keeps the check cheap. */
 export const SWEEP_MINUTES = 15
 
@@ -20,12 +25,12 @@ export function quietMinutes(at: string | undefined, now: number): number {
 }
 
 /** Open Tickets with a running Assignment that have not changed for at least `stallMinutes`, quietest last. */
-export function stalledTickets(tickets: readonly Ticket[], now: number, stallMinutes = STALL_MINUTES):
+export function stalledTickets(tickets: readonly Ticket[], now: number, stallMinutes = STALL_MINUTES, maxMinutes = MAX_REPORT_MINUTES):
 { id: string; title: string; quiet: number; at: string }[] {
   return tickets
     .filter(ticket => runningAssignment(ticket) !== undefined)
     .map(ticket => ({ id: ticket.id, title: ticket.title, quiet: quietMinutes(ticket.updatedAt, now), at: ticket.updatedAt }))
-    .filter(ticket => ticket.quiet >= stallMinutes)
+    .filter(ticket => ticket.quiet >= stallMinutes && ticket.quiet <= maxMinutes)
     .sort((a, b) => b.quiet - a.quiet)
 }
 

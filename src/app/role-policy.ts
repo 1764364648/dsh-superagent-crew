@@ -30,11 +30,11 @@ export interface RoleApprovalPolicy {
 }
 
 const STANDARD: RoleApprovalPolicy = { tier: 'standard', escalated: ['destructive', 'system', 'rewrite-history'],
-  quorum: 1, expiresMinutes: 120, reason: 'standard role: one approver, two-hour window' }
+  quorum: 1, expiresMinutes: 0, reason: 'standard role: one approver, no time limit' }
 const ELEVATED: RoleApprovalPolicy = { tier: 'elevated', escalated: ['destructive', 'system', 'rewrite-history', 'publish', 'release'],
-  quorum: 1, expiresMinutes: 60, reason: 'elevated role: one approver, one-hour window' }
+  quorum: 1, expiresMinutes: 0, reason: 'elevated role: one approver, no time limit' }
 const CRITICAL: RoleApprovalPolicy = { tier: 'critical', escalated: ['tag', 'release', 'publish', 'destructive', 'system', 'rewrite-history'],
-  quorum: 1, expiresMinutes: 30, reason: 'critical role: one approver, thirty-minute window' }
+  quorum: 1, expiresMinutes: 0, reason: 'critical role: one approver, no time limit' }
 
 /** Every role in the 21-seat library maps to one tier; unknown roles on a real ticket get the critical default. */
 const ROLE_TIERS: Record<string, RoleApprovalPolicy> = {

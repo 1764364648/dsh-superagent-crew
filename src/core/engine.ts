@@ -159,6 +159,14 @@ export class Engine {
    */
   stopTicket(ticketId: string, reason?: string): Ticket { return this.repo.atomic(() => this.tickets.stop(ticketId, reason)) }
   /**
+   * The host ends a ticket on its own initiative, with the reason the item and the panel read. Used for an unattended
+   * project stage whose worker reported blocked/failed and then stopped making progress.
+   * @throws UserError when the ticket is unknown.
+   */
+  settleTicket(ticketId: string, reason: string): void {
+    this.repo.atomic(() => { this.tickets.end(ticketId, 'executor', 'stopped', undefined, reason) })
+  }
+  /**
    * A person retries a ticket whose worker reported failed or blocked (or whose input delivery failed): the stalled
    * Assignment ends and a new one starts under the same Mandate.
    * @throws UserError when the ticket is unknown, has ended, or is not retryable.

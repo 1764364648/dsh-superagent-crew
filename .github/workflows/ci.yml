@@ -29,7 +29,46 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+      - name: Role live replay (no key needed)
+        run: pnpm role:live:replay
+      - name: Worker trace observation
+        run: pnpm role:observe -- tests/fixtures/worker-trace.jsonl
       - run: pnpm build
+
+  live-eval:
+    name: live eval (runs only with a key)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.19.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Real live eval against the configured endpoint
+        env:
+          ROLE_LIVE_API_KEY: ${{ secrets.ROLE_LIVE_API_KEY }}
+          ROLE_LIVE_BASE_URL: ${{ vars.ROLE_LIVE_BASE_URL }}
+          ROLE_LIVE_MODEL: ${{ vars.ROLE_LIVE_MODEL }}
+          ROLE_LIVE_OUT: ${{ runner.temp }}
+        run: |
+          if [ -z "$ROLE_LIVE_API_KEY" ]; then
+            echo "::notice::Role live eval skipped: ROLE_LIVE_API_KEY is not configured"
+            exit 0
+          fi
+          pnpm role:live
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: role-live-baseline
+          path: |
+            ${{ runner.temp }}/role-live-baseline.json
+            ${{ runner.temp }}/role-live-baseline.md
+          if-no-files-found: warn
 
   supply-chain:
     name: SBOM, licenses, secrets

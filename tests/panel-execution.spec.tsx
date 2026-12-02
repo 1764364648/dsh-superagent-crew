@@ -157,6 +157,29 @@ it('keeps what a person types in the Execution settings, converting it once on s
   expect(server.settings.executor).toMatchObject({ blockedCommands: ['gh-personal', 'gh-other'], directory: '/srv/my work', maxWorkers: 2 })
 })
 
+it('edits the four role tiers, each naming the seats it covers, and saves them with the Executor settings', async () => {
+  await mount()
+  await click(tab(zh['tab.settings']))
+  await click(find(zh['settingsGroup.execution'], '.dt-settings-link'))
+  expect(text()).toContain(zh.roleRoutes)
+  const rows = () => [...document.querySelectorAll<HTMLElement>('.dt-tier-row')]
+  // One row per tier, in order, and each row names the seats a model set there starts from.
+  expect(rows().map(row => row.querySelector('.dt-field-head')?.firstChild?.textContent))
+    .toEqual([zh['tier.lead'], zh['tier.deep'], zh['tier.build'], zh['tier.fast']])
+  expect(rows().map(row => row.querySelector('.dt-field-head .dt-hint')?.textContent ?? ''))
+    .toEqual([' · 产品经理 / 交付经理 / 项目经理 / 技术负责人 / 架构师',
+      ' · 调研员 / 安全工程师 / 合规与隐私工程师 / 性能工程师 / 代码审查员 / QA / 构建工程师',
+      ' · 前端工程师 / 后端工程师 / 移动端工程师 / 数据分析师 / 数据库工程师 / 实现工程师 / 故障诊断工程师 / UI/UX 设计师 / 运维工程师 / 发布工程师',
+      ' · 文档工程师 / UI 操作者'])
+  // Typing a provider and a model into one tier reaches the saved settings under that tier only.
+  const build = rows()[2]!.querySelectorAll<HTMLInputElement>('input')
+  await type(build[0]!, 'tier-provider')
+  await type(build[1]!, 'tier-model')
+  await click(zh.save)
+  expect(server.settings.executor).toMatchObject({ roleTiers: { lead: null, deep: null,
+    build: { provider: 'tier-provider', model: 'tier-model' }, fast: null } })
+})
+
 it('says why an Input was not delivered on its Ticket\'s page, in either language', async () => {
   const t1 = server.ticketDetails.t1!
   server.ticketDetails.t1 = { ...t1, stage: 'person', action: 'delivery', deliveryError: 'feishu: message recalled' }

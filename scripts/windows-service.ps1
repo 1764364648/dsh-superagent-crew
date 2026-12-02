@@ -187,15 +187,31 @@ function Invoke-Merge {
 function Invoke-Start {
   # 每轮 start（含计划任务）先把已完成工单的分支合回主干，再判断服务是否需要拉起
   Invoke-Merge
-  $existing = Get-ApiState -TimeoutSec 5
+  # 中文成员名依赖安装包里的名字规则补丁；dsh 升级会覆盖该文件，所以每次拉起前幂等重打一次，失败不阻断启动
+  $namePatch = Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts\patch-agent-team-names.mjs'
+  if (Test-Path -LiteralPath $namePatch) {
+    & $NodeExe $namePatch (Join-Path $Root 'home\profiles') 2>&1 | ForEach-Object { Write-Host "dsh-superagent: $_" }
+    if ($LASTEXITCODE -ne 0) { Write-Host "dsh-superagent: 成员名补丁未应用成功，继续启动" -ForegroundColor Yellow }
+  }
+  $existing = Get-ApiState -TimeoutSec 15
   if ($existing) {
     Write-Host "dsh-superagent: 已经在跑（$BaseUrl），不重复启动" -ForegroundColor Yellow
+    Remove-ExtraQQHosts -Keep ([int](Get-ListenerPid))
     return 0
   }
 
+  # 端口已有人监听但探活没通过：多半是服务正忙、探活超时。此时绝不能再起第二个实例——第二个实例
+  # 会在初始化阶段再种一遍主会话、再投一遍老简报，白白烧掉一整轮上下文。等两秒补探一次再说。
   $listenPid = Get-ListenerPid
   if ($listenPid) {
-    Write-Host "dsh-superagent: 端口 $Port 已被 PID $listenPid 占用，先停掉它或用别的端口" -ForegroundColor Red
+    Start-Sleep -Seconds 2
+    $existing = Get-ApiState -TimeoutSec 15
+    if ($existing) {
+      Write-Host "dsh-superagent: 已经在跑（$BaseUrl，补探成功），不重复启动" -ForegroundColor Yellow
+      Remove-ExtraQQHosts -Keep ([int]$listenPid)
+      return 0
+    }
+    Write-Host "dsh-superagent: 端口 $Port 已被 PID $listenPid 占用且 API 不应答，先停掉它或用别的端口" -ForegroundColor Red
     return 1
   }
 
@@ -224,6 +240,7 @@ function Invoke-Start {
       Write-Host "dsh-superagent: 就绪" -ForegroundColor Green
       if ($token) { Write-Host "  面板 $BaseUrl/?token=$token" }
       else        { Write-Host "  面板 $BaseUrl" }
+      Remove-ExtraQQHosts -Keep ([int](Get-ListenerPid))
       if ($Supervise) {
         $servicePid = Get-ListenerPid
         if ($servicePid) { Wait-Process -Id $servicePid } else { Wait-Process -Id $p.Id }
@@ -237,6 +254,24 @@ function Invoke-Start {
     Get-Content -LiteralPath $ErrLog -Tail 30 | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkYellow }
   }
   return 1
+}
+
+# 端口之外的残留：一个丢掉端口的旧宿主仍会连着 QQ 机器人网关，同一次按钮点击就会被两个实例
+# 各回一条，其中旧实例的回执看着像"审批找不到"。启动和停止之后都把当前实例之外的这类连接收掉。
+function Remove-ExtraQQHosts {
+  param([int]$Keep = 0)
+  $ips = @(Resolve-DnsName -Name 'api.sgroup.qq.com' -Type A -ErrorAction SilentlyContinue |
+    Where-Object { $_.IPAddress } | ForEach-Object { $_.IPAddress })
+  if (-not $ips.Count) { return }
+  $owners = @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue |
+    Where-Object { $_.RemotePort -eq 443 -and $ips -contains $_.RemoteAddress -and $_.OwningProcess -ne 0 -and $_.OwningProcess -ne $Keep } |
+    Select-Object -ExpandProperty OwningProcess | Sort-Object -Unique)
+  foreach ($owner in $owners) {
+    $proc = Get-Process -Id $owner -ErrorAction SilentlyContinue
+    if (-not $proc -or $proc.ProcessName -ne 'node') { continue }
+    & $TaskKill /PID $owner /T /F 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { Write-Host "  收掉重复的机器人在线实例 PID $owner" -ForegroundColor Yellow }
+  }
 }
 
 function Invoke-Stop {
@@ -304,7 +339,8 @@ function Invoke-Stop {
     }
   }
 
-  if ($stopped) { Write-Host 'dsh-superagent: 已停止' -ForegroundColor Green; return 0 }
+  if ($stopped) { Remove-ExtraQQHosts; Write-Host 'dsh-superagent: 已停止' -ForegroundColor Green; return 0 }
+  Remove-ExtraQQHosts
   Write-Host 'dsh-superagent: 没在跑' -ForegroundColor Yellow
   return 1
 }
@@ -317,7 +353,7 @@ function Test-Admin {
 function Wait-DshGone {
   for ($i = 0; $i -lt 25; $i++) {
     $live = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
-      Where-Object { $_.CommandLine -and $_.CommandLine -match 'dsh-superagent' })
+      Where-Object { $_.CommandLine -and $_.CommandLine -match '--profile[ =]''?superagent\b' })
     if ($live.Count -eq 0) { return $true }
     if ($i -eq 20) {
       foreach ($p in $live) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -336,7 +372,7 @@ function Remove-StaleLock {
   $quiet = 0
   for ($i = 0; $i -lt 50; $i++) {
     $live = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
-      Where-Object { $_.CommandLine -and $_.CommandLine -match 'dsh-superagent' })
+      Where-Object { $_.CommandLine -and $_.CommandLine -match '--profile[ =]''?superagent\b' })
     if ($live.Count -gt 0) { $quiet = 0; Start-Sleep -Seconds 1; continue }
     if (Test-Path -LiteralPath $lock) {
       try { Remove-Item -LiteralPath $lock -Recurse -Force -ErrorAction Stop } catch { }

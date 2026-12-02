@@ -163,8 +163,29 @@ export class MemoryService {
     return record
   }
 
-  /** Per-layer counts and permissions, used by the tool and the governance panel without exposing memory text. */
-  status(input: { role: string; ticket: string; profile?: RoleProfile }): MemoryStatus {
+  /** Every live row of every layer, across roles: the operator's inventory, which grants no role a read it lacks. */
+  inventory(filter: { role?: string; scope?: MemoryLayer; query?: string; limit?: number } = {}): MemoryRecord[] {
+    const now = Date.now()
+    const query = normalize(filter.query ?? '').toLowerCase()
+    return this.store.keys(KV.memory.record).flatMap(key => this.store.get<MemoryRecord>(key) ?? [])
+      .filter(item => Date.parse(item.expiresAt) > now)
+      .filter(item => (!filter.role || item.role === filter.role) && (!filter.scope || item.scope === filter.scope))
+      .filter(item => !query || normalize(`${item.text} ${item.tags.join(' ')} ${item.role} ${item.ticket}`).toLowerCase().includes(query))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, Math.max(1, Math.min(400, filter.limit ?? 200)))
+  }
+
+  /** Delete one row by id, whoever wrote it; the audit records the operator's deletion, never the executor's. */
+  remove(id: string, actor = 'panel'): boolean {
+    const key = this.keyOf(id)
+    const item = this.store.get<MemoryRecord>(key)
+    if (!item) return false
+    this.store.delete(key)
+    this.note('delete', item.role, item.ticket, `${item.scope} ${id} removed by the operator`, actor)
+    return true
+  }
+
+  /** Per-layer counts and permissions, used by the tool and the governance panel without exposing memory text. */  status(input: { role: string; ticket: string; profile?: RoleProfile }): MemoryStatus {
     if (!input.profile) throw new Error(`Role ${input.role} has no versioned profile; memory is closed until it is re-certified`)
     this.prune()
     const layers = Object.fromEntries(MEMORY_LAYERS.map(scope => {

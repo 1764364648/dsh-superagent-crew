@@ -326,6 +326,21 @@ export class Tickets extends EnginePart {
     this.options.executor.start(ticket, assignment)
   }
   /**
+   * Resume the Assignment a host restart interrupted in place, under the same id and worker Session, with `note` first in
+   * line: a restarted worker continues what it had not finished instead of starting a new Assignment from scratch. Inputs
+   * its worker was handed but no step took are put back ahead of the note, so the resumed launch delivers them again.
+   */
+  recover(ticket: Ticket, assignment: Assignment, note: string): void {
+    this.requeueUntaken(ticket, assignment)
+    const at = this.now()
+    const input: TicketInput = { id: key('input', ticket.id, 'recovery', assignment.id, String(ticket.inputs.length)), kind: 'text', text: note, at }
+    ticket.inputs.push(input); ticket.undelivered.push(input.id); ticket.updatedAt = at
+    // A pending state lets the launch queue pick this same Assignment up again; `assignmentStarted` marks it running.
+    assignment.state = 'pending'; assignment.recoveredAt = at
+    this.repo.tickets.save(ticket)
+    this.options.executor.start(ticket, assignment)
+  }
+  /**
    * Put back, ahead of what waits, the Trigger Inputs delivered to `replaced` that no step of its worker took: a cancel may
    * have dropped them, or a step that claimed them was cut off, and the new Assignment's launch takes a copy still waiting
    * in the Session out, so its delivery is the only one. An earlier end let go of what earlier Assignments left.
@@ -371,9 +386,12 @@ export class Tickets extends EnginePart {
     const until = readUntil(ticket, false)
     const taken = this.triggersOf(ticket, ticket.inputs.flatMap(input => input.kind === 'trigger' && !readBefore(input, until) ? [input.id] : []))
       .some(trigger => this.owners(trigger).includes(ticket.id) && this.takenUp(ticket, trigger))
+    if (taken) return true
     const latest = latestAssignment(ticket)
-    if (taken || !(Date.parse(latest?.createdAt ?? '') > Date.parse(at))) return taken
-    const report = latest?.report
+    // Only an Assignment created after the close, or one a restart resumed in place under an older id, still works at it.
+    const resumed = !!latest?.recoveredAt || Date.parse(latest?.createdAt ?? '') > Date.parse(at)
+    if (!latest || !resumed) return false
+    const report = latest.report
     const later = ticket.inputs.some(input => input.kind !== 'policy-changed' && Date.parse(input.at) > Date.parse(report?.at ?? ''))
     return report?.state !== 'ready' || ticket.undelivered.length > 0 || later
   }

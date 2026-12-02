@@ -1,11 +1,14 @@
 /** Governance console: project intake and delivery detail first, then approvals, health, capacity, policy, registry, runs, eval and audit. */
-import { Fragment, useState } from 'react'
-import { usePoll, type GovernanceView, type WorkforceView } from './api.ts'
+import { Fragment, useEffect, useState } from 'react'
+import { usePoll, type Call, type GovernanceView, type WorkforceView } from './api.ts'
 import { Block, Chip, ConsoleHead, Empty, Metric, Tag } from './console-kit.tsx'
 import { Button, Icon, Input, Modal } from './controls.tsx'
 import { usePanel } from './provider.tsx'
-import { ConfirmButton, LoadState } from './widgets.tsx'
+import { ConfirmButton, LoadState, SessionButton } from './widgets.tsx'
+import { FOLLOW_KEY, FOLLOW_PROJECT_KEY } from './follow.ts'
 import type { ProjectPlanInput, ProjectStaffing } from '../app/projects.ts'
+import { gateSignatureReason, gateUpstreamDigest } from '../app/projects.ts'
+import { workerSessionId } from '../core/session-id.ts'
 
 const at = (value: string | undefined): string => value ? new Date(value).toLocaleString() : '—'
 const count = (value: number): string => value.toLocaleString()
@@ -26,6 +29,13 @@ const toneOfProject = (status: string): 'ok' | 'live' | 'bad' | 'quiet' =>
   status === 'completed' ? 'ok' : status === 'blocked' || status === 'cancelled' ? 'bad' : status === 'planned' ? 'quiet' : 'live'
 const toneOfGate = (status: string): 'ok' | 'live' | 'bad' | 'quiet' =>
   status === 'passed' ? 'ok' : status === 'failed' ? 'bad' : status === 'pending' || status === 'waived' ? 'quiet' : 'live'
+
+/**
+ * Three kinds of gate still end in a person's click: the design gate of feature / ui / security, the security gate
+ * (always), and the release signature. The copy lives beside the gate definitions in `projects.ts` so the rule and the
+ * sentence can be tested together; the panel only renders it.
+ */
+const humanGateReason = gateSignatureReason
 const toneOfItem = (status: string): 'ok' | 'live' | 'bad' | 'quiet' =>
   status === 'done' ? 'ok' : status === 'blocked' ? 'bad' : status === 'pending' ? 'quiet' : 'live'
 
@@ -93,7 +103,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   const [knownNonIssues, setKnownNonIssues] = useState('')
   const [confidenceThreshold, setConfidenceThreshold] = useState('0')
   const [maxReviewTokens, setMaxReviewTokens] = useState('250000')
-  const [maxReviewMinutes, setMaxReviewMinutes] = useState('30')
+  const [maxReviewMinutes, setMaxReviewMinutes] = useState('0')
   const [allowRiskAcceptance, setAllowRiskAcceptance] = useState(true)
   const [reviewJson, setReviewJson] = useState('')
   const [riskReason, setRiskReason] = useState('')
@@ -110,6 +120,32 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   const [externalRef, setExternalRef] = useState('')
   const [busy, setBusy] = useState(false)
   const current = data.projects.find(project => project.id === selected) ?? data.projects[0]
+  /** The one node that currently holds the baton; its session is the project workspace the person should look at. */
+  const baton = current?.workItems.find(item => item.status === 'active')
+  const [follow, setFollow] = useState(() => { try { return localStorage.getItem(FOLLOW_KEY) !== '0' } catch { return true } })
+  const changeFollow = (on: boolean) => {
+    setFollow(on)
+    try { localStorage.setItem(FOLLOW_KEY, on ? '1' : '0') } catch { /* Storage may be disabled. */ }
+  }
+  // The follower at plugin scope watches the project whose detail page was opened last; this page names it.
+  useEffect(() => {
+    if (!current) return
+    try { localStorage.setItem(FOLLOW_PROJECT_KEY, current.id) } catch { /* Storage may be disabled. */ }
+  }, [current?.id])
+  /**
+   * The step that takes the baton after the current one, in plan order. Its Session only exists once the project
+   * manager dispatches it, so the block that shows it says so instead of offering a button that cannot work.
+   */
+  const planned = current?.workItems ?? []
+  const batonAt = baton ? planned.findIndex(item => item.id === baton.id) : -1
+  const nextItem = (batonAt >= 0 ? planned.slice(batonAt + 1) : planned)
+    .find(item => item.status === 'pending' || item.status === 'blocked' || item.status === 'active')
+  const nextAt = nextItem ? planned.findIndex(item => item.id === nextItem.id) : -1
+  /** The earlier steps the next one still waits for, named by position so the block reads as a relay. */
+  const nextWaiting = nextItem ? nextItem.dependsOn.flatMap(dep => {
+    const at = planned.findIndex(other => other.id === dep)
+    return at >= 0 && planned[at]!.status !== 'done' ? [`第 ${at + 1} 棒`] : []
+  }) : []
   const enabledWakers = workforce.data?.wakers.filter(waker => waker.enabled) ?? []
   const addWaker = async () => {
     const name = newWakerName.trim(), role = newWakerRole.trim()
@@ -142,7 +178,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
     !verificationEnabled, verificationMode !== 'auto', minReviewerModels !== '1', reviewPasses !== 'auto',
     maxDiffLines !== '200', maxReviewDiffLines !== '400', mutationThreshold !== '80', requiredChecks.trim() !== '',
     maxContextFiles !== '6', maxContextChars !== '48000', sastBaseline.trim() !== '.dsh/sast-baseline.json',
-    confidenceThreshold !== '0', maxReviewTokens !== '250000', maxReviewMinutes !== '30',
+    confidenceThreshold !== '0', maxReviewTokens !== '250000', maxReviewMinutes !== '0',
     !allowRiskAcceptance, reviewRules.trim() !== '', knownNonIssues.trim() !== '',
   ].filter(Boolean).length
   const act = async (work: () => Promise<unknown>) => {
@@ -287,7 +323,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
       maxContextFiles: boundedNumber(maxContextFiles, 6, 0, 40), maxContextChars: boundedNumber(maxContextChars, 48_000, 20_000, 400_000),
       sastBaseline: sastBaseline.trim(),
       confidenceThreshold: boundedNumber(confidenceThreshold, 0, 0, 100), maxReviewTokens: boundedNumber(maxReviewTokens, 250_000, 0, 10_000_000),
-      maxReviewMinutes: boundedNumber(maxReviewMinutes, 30, 0, 240), rules: parseRuleLines(reviewRules),
+      maxReviewMinutes: boundedNumber(maxReviewMinutes, 0, 0, 240), rules: parseRuleLines(reviewRules),
       knownNonIssues: parseIgnoreLines(knownNonIssues) } })
     await reload()
     notify('验证策略已更新')
@@ -397,7 +433,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
             <Input value={confidenceThreshold} onChange={event => setConfidenceThreshold(event.target.value)} /></label>
           <label className="ct-label"><span>单遍审查 token 上限</span>
             <Input value={maxReviewTokens} onChange={event => setMaxReviewTokens(event.target.value)} /></label>
-          <label className="ct-label"><span>单遍审查分钟上限</span>
+          <label className="ct-label"><span>单遍审查分钟上限（0=不限制）</span>
             <Input value={maxReviewMinutes} onChange={event => setMaxReviewMinutes(event.target.value)} /></label>
           <label className="ct-check ct-span2"><input type="checkbox" checked={allowRiskAcceptance}
             onChange={event => setAllowRiskAcceptance(event.target.checked)} /> 允许高风险风险接受</label>
@@ -513,6 +549,26 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
           <span>入口 {current.intake?.source ?? '面板立项'}</span>
           {typeof current.maxParallel === 'number' && <><span>·</span><span>串行接力</span></>}
         </div>
+        <div className="ct-inline" style={{ marginTop: 6, flexWrap: 'wrap', gap: 8 }}>
+          <span className="ct-muted">一个项目一个工作区：{current.workItems.length} 个节点的会话都落在
+            {' '}<span className="ct-mono">{current.repository || '未设置仓库'}</span>，各自独立上下文，上一节点只交接摘要。</span>
+          {baton?.ticketId && <SessionButton variant="outline" sessionId={workerSessionId(baton.ticketId)}
+            label={`打开当前节点会话 · ${baton.roleName}`} />}
+          <label className="ct-muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+            <input type="checkbox" checked={follow} onChange={event => changeFollow(event.target.checked)} />
+            交棒后自动跳下一棒会话
+          </label>
+        </div>
+        {nextItem && <div className="ct-note" data-tone={nextItem.status === 'blocked' ? 'bad' : 'live'}>
+          <b>下一棒：第 {nextAt + 1}/{current.workItems.length} 棒「{nextItem.title}」（{nextItem.roleName}）</b>
+          {nextItem.status === 'blocked' ? ' · 当前受阻，处理后才交棒'
+            : nextWaiting.length ? ` · 等 ${nextWaiting.join('、')} 完成后交棒`
+              : ' · 前置已满足，项目经理一派工就开工'}
+          <br />目标：{nextItem.objective}
+          {nextItem.ticketId
+            ? <>{' '}<SessionButton variant="outline" sessionId={workerSessionId(nextItem.ticketId)} label="打开下一棒会话" /></>
+            : <span className="ct-muted"> 尚未派工：派工后这里直接出现会话入口{follow ? '，并且自动跳过去' : ''}，不用回左侧列表里按哈希翻。</span>}
+        </div>}
         <div className="ct-kpis">
           <Metric value={current.type} label="项目类型" note={`风险 ${current.risk}`} />
           <Metric value={current.dri} label="DRI" note="技术交付负责人" />
@@ -553,13 +609,44 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
         <div className="ct-gates">{current.gates.map(gate => <div key={gate.id} className="ct-gate" data-state={gate.status}>
           <div className="ct-gate-head"><span className="ct-gate-title">{gate.label}</span>
             <Chip tone={toneOfGate(gate.status)} label={gateState[gate.status] ?? gate.status} plain /></div>
-          {gate.blockers && gate.blockers.length > 0 && <div className="ct-gate-blockers">
-            <span className="ct-gate-blocker-lead">未完成</span>
-            <ul>{gate.blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul></div>}
+          {gate.status === 'awaiting-review' || gate.status === 'awaiting-owner'
+            ? gate.blockers && gate.blockers.length > 0 && <div className="ct-gate-blockers">
+              <span className="ct-gate-blocker-lead">还差</span>
+              <ul>{gate.blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul></div>
+            : gate.status === 'pending' && <p className="ct-gate-note">
+              {gate.id === 'code-review' || gate.id === 'qa' || (gate.id === 'design' && current.type === 'bugfix')
+                ? '等前置工序交付，齐了就自动过门，不用人点'
+                : '等前置工序交付，齐了再由人给一条具名结论'}</p>}
+          {(gate.status === 'pending' || gate.status === 'awaiting-review' || gate.status === 'awaiting-owner')
+            && humanGateReason(gate, current.type, current.risk, current.team ?? [])
+            && !((gate.status === 'awaiting-review' || gate.status === 'awaiting-owner') && gate.blockers && gate.blockers.length > 0)
+            && <p className="ct-gate-note ct-gate-human">
+              {humanGateReason(gate, current.type, current.risk, current.team ?? [])}</p>}
+          {humanGateReason(gate, current.type, current.risk, current.team ?? []) && (() => {
+            const digest = gateUpstreamDigest(current, gate)
+            return <div className="ct-gate-before">
+              <span className="ct-gate-before-lead">这个门在判什么：前面这些交付已落地</span>
+              {digest.before.length ? <ol>{digest.before.map(entry => <li key={entry.itemId}>
+                <b>{entry.index + 1}. {entry.title}</b><span className="ct-gate-before-role"> · {entry.roleName}</span>
+                {entry.summary && <div className="ct-gate-before-text">{entry.summary}</div>}
+                {entry.commit || entry.files.length
+                  ? <div className="ct-gate-before-meta">
+                    {entry.commit && <Tag>{entry.commit}</Tag>}
+                    {entry.stat && <span>{entry.stat}</span>}
+                    {entry.files.slice(0, 6).map(file => <Tag key={file}>{file}</Tag>)}</div> : null}
+              </li>)}</ol> : <p className="ct-gate-before-empty">前面还没有已交付的一棒。</p>}
+              {digest.own.map(entry => <div key={entry.itemId} className="ct-gate-before-own">
+                <span className="ct-gate-before-role">本门这一棒（{entry.roleName}）交的是</span>
+                {entry.summary && <div className="ct-gate-before-text">{entry.summary}</div>}</div>)}
+            </div>
+          })()}
           {(gate.requiredApprovals ?? 1) > 1 && <p className="ct-gate-note">
             多签 {(gate.approvals ?? []).length}/{gate.requiredApprovals}：{(gate.approvals ?? []).map(item => item.actor).join('、') || '尚无签字'}</p>}
           {gate.evidence && <p className="ct-gate-note">{gate.decision === 'failed' ? '不通过' : '通过'}：{gate.evidence}</p>}
-          {(gate.status === 'awaiting-review' || gate.status === 'awaiting-owner') && <div className="ct-gate-judge">
+          {gate.decision === 'passed' && gate.decidedBy === 'auto' && <p className="ct-gate-note">
+            自动过门（{gate.decidedAt ? at(gate.decidedAt) : ''}）：岗位已交付、证据齐备，人只在发布时签字</p>}
+          {(gate.status === 'awaiting-review' || gate.status === 'awaiting-owner')
+            && !(gate.blockers && gate.blockers.length > 0) && <div className="ct-gate-judge">
             <Input value={gateEvidence[gate.id] ?? ''} placeholder="证据或理由（拒绝必填）"
               onChange={event => setGateEvidence({ ...gateEvidence, [gate.id]: event.target.value })} />
             <Button size="sm" variant="outline" disabled={busy} onClick={() => judgeGate(current.id, gate.id, 'approved')}>通过</Button>
@@ -573,7 +660,8 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
         <div className="ct-scroll">
           <table className="ct-table ct-dag">
             <thead><tr><th>#</th><th>任务</th><th>岗位 / 负责人</th><th>流程节点 / skill</th><th>前置</th><th>状态</th></tr></thead>
-            <tbody>{current.workItems.map((item, index) => <tr key={item.id}>
+            <tbody>{current.workItems.map((item, index) => <Fragment key={item.id}>
+              <tr>
               <td className="ct-idx">{index + 1}</td>
               <td><div className="ct-dag-title">{item.title}</div><div className="ct-dag-text">{item.objective}</div>
                 <div className="ct-dag-role">岗位 · {item.roleName}</div></td>
@@ -584,8 +672,40 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
                 {item.status === 'blocked' && <Button size="sm" variant="outline"
                   disabled={busy} onClick={() => void reopen(current.id, item.id)}>重开</Button>}
                 {item.ticketId && <Button size="sm" variant="ghost"
-                  onClick={() => navigate({ page: 'execution', id: item.ticketId! })}>工单</Button>}</td>
-            </tr>)}</tbody>
+                  onClick={() => navigate({ page: 'execution', id: item.ticketId! })}>工单</Button>}
+                {item.ticketId && <SessionButton variant="ghost" sessionId={workerSessionId(item.ticketId)} label="会话" />}</td>
+              </tr>
+              <tr className="ct-dag-delivery" data-state={item.status}>
+                <td />
+                <td colSpan={5}>
+                  <div className="ct-dag-delivery-head">
+                    <span className="ct-dag-delivery-lead">改了什么</span>
+                    {item.delivery?.commit && <Tag mono>{item.delivery.commit}</Tag>}
+                    {item.delivery?.stat && <span className="ct-dag-text">{item.delivery.stat}</span>}
+                    {item.delivery?.at && <span className="ct-dag-text">{at(item.delivery.at)}{item.delivery.actor ? ` · ${item.delivery.actor}` : ''}</span>}
+                    {!item.delivery?.commit && item.status === 'active' && <span className="ct-dag-text">正在做，交回后这里会有交付说明和改动文件</span>}
+                  </div>
+                  {(() => {
+                    const text = (item.delivery?.summary ?? item.detail ?? '').trim()
+                    if (!text) return item.status === 'active' ? null
+                      : <p className="ct-dag-delivery-text ct-faint">{item.status === 'pending' || item.status === 'ready'
+                        ? '还没交付：上一棒交回后才轮到这一棒' : '没有留下交付说明'}</p>
+                    const first = text.split('\n').find(line => line.trim()) ?? text
+                    return <details className="ct-dag-delivery-more" open={item.status === 'blocked'}>
+                      <summary className="ct-dag-delivery-text">{first.length > 160 ? `${first.slice(0, 160)}…` : first}</summary>
+                      <pre className="ct-dag-delivery-full">{text}</pre>
+                    </details>
+                  })()}
+                  {item.delivery?.files?.length ? <div className="ct-dag-files">
+                    {item.delivery.files.map(file => <Tag mono key={`${file.status}-${file.path}`}>{file.status} {file.path}</Tag>)}
+                  </div> : null}
+                  {item.id === 'falsify' && current.falsify && <div className="ct-dag-files">
+                    <Tag mono>红 exit {current.falsify.red.exit}</Tag><Tag mono>绿 exit {current.falsify.green.exit}</Tag>
+                    <Tag>{current.falsify.command}</Tag>
+                  </div>}
+                </td>
+              </tr>
+            </Fragment>)}</tbody>
           </table>
         </div>
 
@@ -659,7 +779,8 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
                   : current.verification.policy.mode === 'auto' ? '自动' : '单模型'}</dd>
                 <dt>reviewer 通道</dt><dd>{reviewerChannel?.model ? `${reviewerChannel.model.provider}/${reviewerChannel.model.model}`
                   : '未配置'}（{reviewerChannel?.modelSource === 'explicit' ? '显式' : reviewerChannel?.modelSource === 'inherited' ? '继承默认' : '未记录'}）</dd>
-                <dt>盲审</dt><dd>{current.verification.policy.reviewPasses} 遍 · 最少不同 reviewer 模型 {current.verification.policy.minReviewerModels ?? 1}</dd>
+                <dt>盲审</dt><dd>{current.verification.policy.reviewPasses} 遍 · 最少不同 reviewer 模型 {current.verification.policy.minReviewerModels ?? 1}
+                  {' '}· 高风险要求可复跑 repro {current.verification.policy.requireRepro ? '开' : '关'}</dd>
                 <dt>预算</dt><dd>diff {current.verification.policy.maxReviewDiffLines ?? 400} 行 · 变异阈值 {current.verification.policy.mutationThreshold}% ·
                   {' '}上下文 {current.verification.policy.maxContextFiles ?? 6} 文件 / {current.verification.policy.maxContextChars ?? 48000} 字符</dd>
                 <dt>规则</dt><dd>团队规则 {current.verification.policy.rules?.length ?? 0} 条 · 已知非问题 {current.verification.policy.knownNonIssues?.length ?? 0} 条 ·
@@ -1220,6 +1341,54 @@ function Capabilities({ data, remove, confirm, reload }: { data: GovernanceView;
   </>
 }
 
+function Memory({ data, act, call, reload }: { data: GovernanceView; act: (work: () => Promise<unknown>) => Promise<void>
+  call: Call; reload: () => Promise<void> }) {
+  const { t } = usePanel()
+  const [role, setRole] = useState('')
+  const [scope, setScope] = useState('')
+  const [q, setQ] = useState('')
+  const [picked, setPicked] = useState<GovernanceView['memory']>()
+  const removeOne = (id: string) => act(async () => { await call('DELETE governance/memory/:id', { id }); setPicked(undefined) })
+  const prune = () => act(() => call('POST governance/memory/prune', { body: {} }))
+  const filter = () => act(async () => { setPicked(await call('GET governance/memory', { query: { role, scope: scope || undefined, q: q || undefined } })) })
+  const view = picked ?? data.memory
+  return <Block id="memory" title="记忆" count={data.memory.entries.length}
+    hint="工作、情景、语义三层记忆的现存条目；每行带过期时间，可逐条删除或清理已过期。删除与清理都会写进审计。">
+    <div className="ct-inline" style={{ gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+      <Input value={role} placeholder="岗位" aria-label="岗位" style={{ width: 140 }}
+        onChange={event => setRole(event.target.value)} />
+      <select className="dt-select" value={scope} aria-label="层级" onChange={event => setScope(event.target.value)}>
+        <option value="">全部层级</option><option value="working">working</option>
+        <option value="episodic">episodic</option><option value="semantic">semantic</option>
+      </select>
+      <Input value={q} placeholder="搜索记忆内容" aria-label="搜索记忆内容" style={{ width: 220 }}
+        onChange={event => setQ(event.target.value)} />
+      <Button size="sm" variant="outline" icon={<Icon name="filter" size={14} />} onClick={() => void filter()}>筛选</Button>
+      {picked && <Button size="sm" variant="ghost" onClick={() => setPicked(undefined)}>回到全部</Button>}
+      <span style={{ flex: 1 }} />
+      <span className="ct-muted">working {data.memory.layers.working} · episodic {data.memory.layers.episodic} · semantic {data.memory.layers.semantic}</span>
+      <Button size="sm" variant="outline" icon={<Icon name="trash" size={14} />} disabled={data.memory.entries.length === 0}
+        onClick={() => void prune()}>清理已过期</Button>
+    </div>
+    {view.entries.length === 0 ? <Empty icon="history" text="还没有任何记忆条目" /> : <table className="ct-table" data-fixed style={{ minWidth: 720 }}>
+      <thead><tr><th style={{ width: 84 }}>层级</th><th style={{ width: 120 }}>岗位</th><th>内容</th>
+        <th style={{ width: 130 }}>过期</th><th style={{ width: 60 }} /></tr></thead>
+      <tbody>{view.entries.map(item => <tr key={item.id}>
+        <td><Tag>{item.scope}</Tag></td>
+        <td>{item.role}<div className="ct-muted">{item.ticket}</div></td>
+        <td>{item.text}{item.source && <div className="ct-muted">来源 {item.source}</div>}
+          {item.tags.length > 0 && <div className="ct-muted">{item.tags.join(', ')}</div>}</td>
+        <td className="ct-nowrap">{at(item.expiresAt)}</td>
+        <td className="ct-nowrap"><Button size="sm" variant="ghost" icon={<Icon name="trash" size={14} />}
+          onClick={() => void removeOne(item.id)}>{t('governance.delete')}</Button></td>
+      </tr>)}</tbody>
+    </table>}
+    <div className="ct-muted" style={{ marginTop: 8 }}>
+      只清理已过期条目；未过期的要逐条删除，删除动作落在审计里，可追溯到具体记忆 id。
+    </div>
+  </Block>
+}
+
 function Flows({ data, open }: { data: GovernanceView; open: (id: string) => void }) {
   const { t } = usePanel()
   return <Block id="flows" title={t('governance.flows')} count={data.flows.length}
@@ -1260,6 +1429,7 @@ const SECTIONS = [
   { id: 'attempts', label: '批次与合并' },
   { id: 'evals', label: '评测' },
   { id: 'capabilities', label: '能力与知识' },
+  { id: 'memory', label: '记忆' },
   { id: 'flows', label: '流程' },
   { id: 'audit', label: '审计' },
 ] as const
@@ -1317,6 +1487,7 @@ export function GovernancePage() {
     attempts: String(data.attempts.length),
     evals: String(data.evals.length),
     capabilities: String(data.capabilities.skills.length + data.capabilities.tools.length),
+    memory: String(data.memory.entries.length),
     flows: String(data.flows.length),
     audit: String(data.audit.length),
   } : {}
@@ -1349,6 +1520,7 @@ export function GovernancePage() {
         <Attempts data={data} open={open} check={check} merge={merge} revert={revert} evalFrom={evalFrom} />
         <Evals data={data} run={runEval} remove={removeEval} promote={promoteEval} />
         <Capabilities data={data} remove={remove} confirm={confirm} reload={reload} />
+        <Memory data={data} act={act} call={call} reload={reload} />
         <Flows data={data} open={open} />
         <Audit data={data} reseal={reseal} />
       </div>

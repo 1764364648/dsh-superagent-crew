@@ -16,6 +16,7 @@ import type { SkillCatalogView, SkillDetailView } from './views/skills.ts'
 import type { GovernanceView } from './views/governance.ts'
 import type { Approval, AuditExport, EvalCase } from './governance.ts'
 import type { Project, ProjectPlanInput, ProjectRoleId, ProjectStaffing } from './projects.ts'
+import type { Localized } from '../sources/kind.ts'
 
 export const TICKET_FILTERS = ['open', 'person', 'working', 'idle', 'ended'] as const
 export const THREAD_FILTERS = ['subscribed', 'evaluating', 'recent', 'all'] as const
@@ -32,6 +33,7 @@ export interface Api {
   'GET sources': { response: SourceStatusView[] }
   'GET settings': { response: SettingsView }
   'POST sources/:id/labels': { response: { added: string[] } }
+  'POST sources/:id/test': { response: { ok: boolean; detail: Localized | string } }
   'GET threads': { query?: Paged & { filter?: ThreadFilter }; response: ThreadListView }
   'GET threads/:key': { query?: { limit?: number; before?: string; around?: string }; response: ThreadDetailView }
   'POST threads/:key/unsubscribe': { response: { removed: boolean; thread: string; context_delivery: Delivery } }
@@ -94,6 +96,9 @@ export interface Api {
   'POST governance/knowledge/:id/confirm': { response: GovernanceView['capabilities']['knowledge'][number] }
   'DELETE governance/knowledge/:id': { response: { deleted: string } }
   'GET governance/audit': { query?: { limit?: string }; response: AuditExport }
+  'GET governance/memory': { query?: { role?: string; scope?: string; q?: string }; response: GovernanceView['memory'] }
+  'DELETE governance/memory/:id': { response: { removed: boolean } }
+  'POST governance/memory/prune': { response: { removed: number } }
   'POST governance/audit/reseal': { response: { sealed: number } }
   'POST governance/agents/sweep': { response: { swept: number } }
   'POST governance/agents/:id/retire': { body: { reason?: string }; response: { id: string; status: string } }

@@ -17,6 +17,12 @@ it('measures quiet time and never goes negative', () => {
   expect(quietMinutes('not a date', now)).toBe(0)
 })
 
+it('stops reporting a Ticket once its silence is an abandonment rather than a stall', () => {
+  const now = Date.parse('2026-11-27T12:00:00.000Z')
+  const tickets = [ticket('stalled', '2026-11-27T10:00:00.000Z'), ticket('abandoned', '2026-11-26T12:00:00.000Z')]
+  expect(stalledTickets(tickets as never, now).map(item => item.id)).toEqual(['stalled'])
+})
+
 it('counts only Tickets with a running Assignment that have been quiet long enough', () => {
   const now = Date.parse('2026-11-27T12:00:00.000Z')
   const tickets = [ticket('quiet', '2026-11-27T11:00:00.000Z'), ticket('fresh', '2026-11-27T11:59:00.000Z'),

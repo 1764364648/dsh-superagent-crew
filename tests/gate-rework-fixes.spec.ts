@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
 import { addProjectDefect, deferProjectDefect, ensureProjectWorkforce, finishProjectItem, getProject, listProjects, markDefectsFixed, openDefects,
-  planProject, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality } from '../src/app/projects.ts'
+  planProject, reopenProjectItem, requeueAfterFailedQuality, saveProject, settleDefectsAfterQuality } from '../src/app/projects.ts'
 import type { Ticket, Trigger } from '../src/core/index.ts'
 import { projectMergeBlockers, verificationBlockers } from '../src/app/verification.ts'
 import { listWakers } from '../src/app/wakers.ts'
@@ -204,7 +204,51 @@ it('点名缺陷但缺根因/回归用例，经 finishProjectItem 也计入轮�
   }
 })
 
+it('证伪工序只有工单完成不算数，必须宿主复核出红→绿', () => {
+  const plan = () => planWithModel(store, { requirement: '给导出加开关并补反例套件', type: 'feature', risk: 'low' }, 'Admin')
+  const finish = (project: ReturnType<typeof plan>, ticketId: string): ReturnType<typeof finishProjectItem> => {
+    saveProject(store, project)
+    const trigger = { id: `tr-${ticketId}`, at: '2026-11-30T00:00:00Z', threads: [],
+      meta: { projectId: project.id, projectItem: 'falsify' } } as unknown as Trigger
+    store.triggers.save(trigger)
+    const ticket = { id: ticketId, origin: { triggerId: trigger.id }, ended: { outcome: 'completed', reason: '套件已交付，跑出 3 条失败用例' },
+      assignments: [{ report: { state: 'ready', summary: '套件已交付' } }] } as unknown as Ticket
+    return finishProjectItem(store, ticket)
+  }
+  const withoutEvidence = plan()
+  const item = withoutEvidence.workItems.find(work => work.id === 'falsify')!
+  item.status = 'active'
+  item.ticketId = 'falsify-no-run'
+  const blocked = finish(withoutEvidence, 'falsify-no-run')!
+  const stage = blocked.workItems.find(work => work.id === 'falsify')!
+  expect(stage.status).toBe('blocked')
+  expect(stage.detail).toContain('宿主复核')
+  expect(blocked.events.some(event => event.action === 'falsify-unproven')).toBe(true)
+
+  // A recorded red→green pair is what closes the stage, and a rework of the source throws it away again.
+  const proven = plan()
+  const provenItem = proven.workItems.find(work => work.id === 'falsify')!
+  provenItem.status = 'active'
+  provenItem.ticketId = 'falsify-proven'
+  proven.falsify = { command: 'node --test limits.test.mjs', at: '2026-11-30T00:00:00Z', actor: 'QA',
+    red: { exit: 1, output: 'not ok 1', directory: '/w/red' }, green: { exit: 0, output: 'ok 3', directory: '/w/green' } }
+  const done = finish(proven, 'falsify-proven')!
+  expect(done.workItems.find(work => work.id === 'falsify')?.status).toBe('done')
+  // The stage keeps its own hand-in text on the item, so the panel can answer "改了什么" without opening the ticket.
+  expect(done.workItems.find(work => work.id === 'falsify')?.delivery?.summary).toContain('套件已交付')
+  expect(done.falsify?.command).toBe('node --test limits.test.mjs')
+  // A source rework blocks the stage first; reopening it must drop the green measured on the old tree.
+  const reworked = getProject(store, done.id)!
+  const stale = reworked.workItems.find(work => work.id === 'falsify')!
+  stale.status = 'blocked'
+  stale.detail = '源码返工后必须重新跑一遍反例套件'
+  saveProject(store, reworked)
+  reopenProjectItem(store, done.id, 'falsify', '换一套覆盖并发边界的用例', 'Admin')
+  expect(getProject(store, done.id)?.falsify).toBeUndefined()
+})
+
 it('不会让一张旧工单结束一个尚未接棒的 pending 环节', () => {
+
   const project = planWithModel(store, { requirement: '修复发票金额边界并补测试', type: 'bugfix', risk: 'low' }, 'Admin')
   saveProject(store, project)
   const item = project.workItems.find(work => work.role === 'implementer')!

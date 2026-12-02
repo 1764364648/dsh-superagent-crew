@@ -129,6 +129,8 @@ const relays = (sessionId: string) => deliveries.mock.calls.map(([call]) => call
 })
 const MEMBER = 'ou_alice'
 const CHAT = 'oc_team'
+/** A ready report must carry a typed handoff; tests that only care about the end of a ticket use this one. */
+const handoff = { to: 'person', artifacts: ['src/app/handoff.ts'], evidence: ['tests passed'], open: [], risks: [] }
 function feishu(id: string, text: string, overrides: Record<string, unknown> = {}): Trigger {
   return feishuTrigger({ message_id: `om_${id}`, chat_id: CHAT, chat_type: 'group', sender_id: MEMBER, sender_type: 'user', content: text, create_time: String(Date.parse('2026-09-09T00:00:00Z') + Number(id.replace(/\D/g, '') || 0) * 1000), mentions: [{ id: 'ou_bot' }], ...overrides }, 'ou_bot', 'cli_bot')!
 }
@@ -345,7 +347,7 @@ it('records worker reports, binds the task PR, ends the ticket on ready without 
   expect(pullOf(bound)).toBe(42)
   expect(bound.attention).toBeUndefined()
   expect(runtime.store.threads.get('github:42')?.subscriptions).toEqual([ticket.id])
-  await runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'reviewed' })
+  await runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'reviewed', handoff })
   expect(runtime.store.tickets.get(ticket.id)!.ended).toBeUndefined()
   expect(relays(runtime.masterId).at(-1)).toMatchObject({ kind: 'worker_report', state: 'ready' })
   expect(await runTool(runtime.masterId, 'orchestrator_reply', { ticket_id: ticket.id, purpose: 'result', text: '已提交 PR #42，待 review。' })).toEqual({ status: 'sent' })
@@ -384,7 +386,7 @@ it('shows a message that carries JSON, with or without a label, as its label and
 
 it('ends a ticket on ready when no PR is bound', async () => {
   const { ticket, sessionId } = await acceptedTicket()
-  await runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'done locally' })
+  await runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'done locally', handoff })
   expect(runtime.store.tickets.get(ticket.id)).toMatchObject({ ended: expect.objectContaining({ outcome: 'completed' }) })
   await expect(runTool(sessionId, 'orchestrator_report', { state: 'progress', summary: 'late' })).rejects.toThrow('Ticket ended')
 })
@@ -533,19 +535,19 @@ it('keeps Issue Triggers stored before Issues arrived through notifications read
   expect(thread).toMatchObject({ timeline: [expect.objectContaining({ id: stored.id, source: 'github-issue' })] })
 })
 
-it('relaunches running assignments after a restart with a recovery note', async () => {
+it('resumes a running assignment in place after a restart with a recovery note', async () => {
   const { ticket } = await acceptedTicket()
   runtime.executor.resume()
   const recovered = runtime.store.tickets.get(ticket.id)!
-  expect(recovered.assignments.map(item => item.state)).toEqual(['ended', 'pending'])
+  expect(recovered.assignments.map(item => item.state)).toEqual(['pending'])
   expect(recovered.inputs).toEqual([expect.objectContaining({ kind: 'text', text: expect.stringContaining('host restarted') })])
   deliveries.mockClear()
   await runtime.pump()
   await runtime.idle()
-  expect(runtime.store.tickets.get(ticket.id)!.assignments[1]).toMatchObject({ state: 'running' })
-  // The new Assignment's message says only what is new, as the Session holds the first; the launch's own pass delivers the
-  // recovery note as it reads.
-  expect(relays(`worker-${ticket.id}`)).toEqual([{ ticket_id: ticket.id, assignment_id: expect.any(String), assignment: 2 },
+  expect(runtime.store.tickets.get(ticket.id)!.assignments[0]).toMatchObject({ state: 'running' })
+  // The same Assignment continues; its message says only what is new, as the Session holds the first, and the launch's own
+  // pass delivers the recovery note as it reads.
+  expect(relays(`worker-${ticket.id}`)).toEqual([{ ticket_id: ticket.id, assignment_id: expect.any(String), assignment: 1 },
     { text: expect.stringContaining('host restarted') }])
 })
 
@@ -849,7 +851,7 @@ it('leaves waiting and blocked assignments alone after a restart and keeps block
   const other = await acceptedTicket(feishu('12', '@bot 另一个', { root_id: undefined }))
   await runTool(other.sessionId, 'orchestrator_report', { state: 'progress', summary: 'midway' })
   runtime.executor.resume()
-  expect(runtime.store.tickets.get(other.ticket.id)!.assignments.map(item => item.state)).toEqual(['ended', 'pending'])
+  expect(runtime.store.tickets.get(other.ticket.id)!.assignments.map(item => item.state)).toEqual(['pending'])
 })
 
 it('waits for setup without the agent\'s GitHub CLI: the panel works, and nothing is polled, assessed or dispatched', async () => {
@@ -1371,7 +1373,7 @@ it('records a report, the PR it binds and its relay together, or none of them', 
   deliveries.mockClear()
   const before = runtime.store.tickets.get(ticket.id)!
   // A report the Engine refuses binds no PR, though the PR itself could be bound.
-  await expect(runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'done', pr_number: 42, human_action: 'Ship it?' })).rejects.toThrow()
+  await expect(runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'done', pr_number: 42, human_action: 'Ship it?', handoff })).rejects.toThrow()
   // A PR the pull request rules refuse records no report.
   vi.mocked(Commands.prototype.gh).mockImplementation(async args => args[1]?.includes('/pulls/')
     ? { state: 'open', user: { login: 'someone' }, html_url: 'https://github.com/acme/widgets/pull/7', head: { ref: 'feature/other', sha: 'h', repo: { full_name: 'acme/widgets' } } }
@@ -1400,7 +1402,7 @@ it('tells the main Session of each requeue of the same Trigger', async () => {
 it('keeps replies and acknowledgements to an IM conversation within the IM limit', async () => {
   const { ticket, trigger, sessionId } = await acceptedTicket()
   const long = Array.from({ length: IM_WORDS + 1 }, () => 'word').join(' ')
-  await runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'reviewed' })
+  await runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'reviewed', handoff })
   await expect(runTool(runtime.masterId, 'orchestrator_reply', { ticket_id: ticket.id, purpose: 'result', text: long })).rejects.toThrow(`maximum is ${IM_WORDS}`)
   const follow = feishu('3', '还有一个问题', { mentions: [], root_id: trigger.meta.messageId as string, sender_id: MEMBER })
   await receive(follow)
@@ -1462,11 +1464,12 @@ it('releases the database and the state directory lock when it fails to start, s
 it('tells the conversation that the PR merged when work a restart recovered ends with it later', async () => {
   const { ticket, sessionId } = await acceptedTicket()
   await runTool(sessionId, 'orchestrator_report', { state: 'progress', summary: 'pr open', pr_number: 42 })
-  // The host restarted with the worker mid-work: its Assignment starts again with a recovery note.
+  // The host restarted with the worker mid-work: the same Assignment resumes with a recovery note.
   const before = runtime.store.tickets.get(ticket.id)!
   runtime.engine.assignmentInterrupted(ticket.id, runningAssignment(before)!.id)
   await runtime.idle()
-  expect(runtime.store.tickets.get(ticket.id)!.assignments).toHaveLength(2)
+  expect(runtime.store.tickets.get(ticket.id)!.assignments).toHaveLength(1)
+  expect(runtime.store.tickets.get(ticket.id)!.assignments[0]!.id).toBe(before.assignments[0]!.id)
   // The PR merged before the restart; the recovered work goes on, and nothing is said yet.
   const merged = { number: 42, state: 'closed', merged: true, merged_at: before.assignments[0]!.createdAt, html_url: 'https://github.com/acme/widgets/pull/42',
     user: { login: 'agent-bot' }, head: { sha: 'abc', ref: 'agent/x', repo: { full_name: 'acme/widgets' } } }
@@ -1475,14 +1478,14 @@ it('tells the conversation that the PR merged when work a restart recovered ends
   const id = key('pr-terminal', '42', 'feishu', JSON.stringify({ chatId: CHAT, messageId: 'om_1' }), 'merged')
   expect(runtime.store.replyStatus(id)).toBeUndefined()
   // Its ready report ends the ticket with the PR, and the conversation hears of the merge once.
-  await runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Recovered and verified' })
+  await runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Recovered and verified', handoff })
   expect(runtime.store.tickets.get(ticket.id)!.ended).toMatchObject({ outcome: 'merged' })
   expect(runtime.store.replyStatus(id)).toBeDefined()
   // The report that ended the ticket was the worker's own: its turn is not cancelled inside that tool call.
   expect(agents.get(sessionId)!.cancel).not.toHaveBeenCalled()
 })
 
-it('restarts a worker that was mid-work when the host stopped with the recovery note, and records no end of its turn', async () => {
+it('resumes a worker that was mid-work when the host stopped with the recovery note, and records no end of its turn', async () => {
   const { ticket, sessionId } = await acceptedTicket()
   await runTool(sessionId, 'orchestrator_report', { state: 'progress', summary: 'halfway' })
   // Stopping cancels the worker's turn: it goes idle and reports the abort as an error, which a stopping host takes as no end.
@@ -1496,7 +1499,7 @@ it('restarts a worker that was mid-work when the host stopped with the recovery 
   const next = await restart()
   await next.ready
   const recovered = next.store.tickets.get(ticket.id)!
-  expect(recovered.assignments.map(item => item.state)).toEqual(['ended', expect.stringMatching(/^(pending|running)$/)])
+  expect(recovered.assignments.map(item => item.state)).toEqual([expect.stringMatching(/^(pending|running)$/)])
   expect(recovered.assignments[0]!.report).toMatchObject({ state: 'progress', summary: 'halfway' })
   expect(recovered.assignments.flatMap(item => item.report ? [item.report.state] : [])).toEqual(['progress'])
   expect(recovered.inputs).toEqual([expect.objectContaining({ kind: 'text', text: expect.stringContaining('host restarted') })])
@@ -1505,7 +1508,7 @@ it('restarts a worker that was mid-work when the host stopped with the recovery 
 it('keeps the report of a blocked, failed or ready worker whose turn ends, and relays nothing more', async () => {
   for (const state of ['blocked', 'failed', 'ready'] as const) {
     const { ticket, sessionId } = await acceptedTicket(feishu(String(20 + ['blocked', 'failed', 'ready'].indexOf(state)), `@bot 修 ${state}`, { root_id: undefined }))
-    await runTool(sessionId, 'orchestrator_report', { state, summary: `${state} report` })
+    await runTool(sessionId, 'orchestrator_report', { state, summary: `${state} report`, ...state === 'ready' ? { handoff } : {} })
     const relayed = relays(runtime.masterId).length
     const agent = agents.get(sessionId)! as { status: string }
     agent.status = 'idle'
@@ -1713,7 +1716,7 @@ it('restarts a worker whose shell job the host stop ended with the recovery note
   const next = await restart()
   await next.ready
   const recovered = next.store.tickets.get(ticket.id)!
-  expect(recovered.assignments.map(item => item.state)).toEqual(['ended', expect.stringMatching(/^(pending|running)$/)])
+  expect(recovered.assignments.map(item => item.state)).toEqual([expect.stringMatching(/^(pending|running)$/)])
   expect(recovered.inputs).toEqual([expect.objectContaining({ kind: 'text', text: expect.stringContaining('host restarted') })])
 })
 
@@ -1791,7 +1794,7 @@ it('gives a subagent of a worker\'s subagent the same work tools and guard', asy
   expect(guards.get('grandchild-1')!()).toBe('Ticket ended; new work needs a new authorized ticket')
 })
 
-it('gives the Assignment a restart starts the messages the replaced one had delivered but no step took, once', async () => {
+it('gives a resumed Assignment the messages it had delivered but no step took, once', async () => {
   const { ticket, sessionId } = await acceptedTicket()
   // A follow-up reaches the worker mid-turn, and the process stops before a step took it: DSH disposes the worker's agent
   // with its inbox.
@@ -1802,7 +1805,8 @@ it('gives the Assignment a restart starts the messages the replaced one had deli
   inbox.nextTurn.length = 0; inbox.nextStep.length = 0
   const next = await restart()
   await next.ready; await next.idle()
-  expect(next.store.tickets.get(ticket.id)!.assignments.map(item => item.state)).toEqual(['ended', 'running'])
+  expect(next.store.tickets.get(ticket.id)!.assignments.map(item => item.state)).toEqual(['running'])
+  expect(next.store.tickets.get(ticket.id)!.assignments).toHaveLength(1)
   expect(sent()).toBe(2)
 })
 

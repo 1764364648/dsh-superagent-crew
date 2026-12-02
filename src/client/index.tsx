@@ -11,6 +11,7 @@ import type { PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-plugin-ma
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { openKnownSession, SessionNavigationError } from '../navigation.ts'
+import { startFollowBaton } from './follow.ts'
 import { App } from './app.tsx'
 import { PluginConfig, usePageForm } from './deployment.tsx'
 import { en, zh } from './locales.ts'
@@ -46,9 +47,20 @@ function Mounted({ ctx, t }: { ctx: ClientContext; t: T }) {
 }
 
 export const inject = ['slots', 'locale', 'sessions', 'uiWorkspace']
+/** The projects of the management view, read straight from the endpoint: the follower runs while no panel page is mounted. */
+async function relayProjects(): Promise<readonly unknown[]> {
+  const response = await fetch('/orchestrator/api/governance', { headers: { 'x-orchestrator-request': '1' } })
+  if (!response.ok) throw new Error(`governance ${response.status}`)
+  const view = await response.json() as { projects?: unknown }
+  return Array.isArray(view.projects) ? view.projects : []
+}
 /** Registers the panel, sidebar icon, and Plugin Manager config view; `configForms` is optional (without it, machine settings are read-only). */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-superagent: dictionaries')
+  // The relay moves on its own: a finished node hands the baton over, and its Session opens without a click.
+  ctx.effect(() => startFollowBaton(async sessionId => {
+    await openKnownSession(ctx.sessions, sessionId as SessionId, target => { ctx.uiWorkspace.openSession(target) }, new AbortController().signal)
+  }, relayProjects), 'dsh-superagent: baton auto-follow')
   const t = ctx.locale.bind(NS)
   ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS, inject: () => ({}) },
     (props: { t: T }) => <Mounted ctx={ctx} t={props.t} />))

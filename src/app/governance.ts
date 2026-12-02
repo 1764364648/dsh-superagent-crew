@@ -363,10 +363,19 @@ export const withKnowledge = (assignment: string, store: Pick<Store, 'keys' | 'g
 /** Owns governance records for one runtime; `Runtime` constructs it before Sessions so usage and command gates can reach it. */
 export class Governance {
   private deniedHook?: (approval: Approval) => void
+  private openedHook?: (approval: Approval) => void
   constructor(private readonly store: Store) {}
 
   /** Runtime registers this once it can attach a follow-up to the denied ticket. */
   onDenied(hook: (approval: Approval) => void): void { this.deniedHook = hook }
+  /** Runtime registers this to send a new approval into the chat as a card, like the one QQ shows. */
+  onOpened(hook: (approval: Approval) => void): void { this.openedHook = hook }
+  private announce(approval: Approval): void {
+    try { this.openedHook?.(approval) } catch (error) {
+      this.audit({ kind: 'approval', actor: 'system', action: 'notice-failed', ticket: approval.ticket,
+        detail: `${approval.id}: ${String(error).slice(0, 200)}` })
+    }
+  }
 
   /** Increment a Ticket's, the current month's, and optionally one Assignment's usage from one model response. */
   recordUsage(ticket: string, value: Partial<TokenUsage>, assignment?: string): void {
@@ -588,23 +597,26 @@ export class Governance {
    * bound Waker, not from the model, so a worker cannot talk itself into a lower quorum.
    */
   private holdCommand(ticket: string, command: string, category: string, detail: string):
-    { quorum: number; expiresAt: string; role?: string; tier: RoleApprovalPolicy['tier'] } {
+    { quorum: number; expiresAt?: string; role?: string; tier: RoleApprovalPolicy['tier'] } {
     const bound = this.store.tickets.get(ticket)
     const role = bound?.execution?.waker?.role
     const policy = approvalPolicyFor(role, bound !== undefined)
     const quorum = approvalQuorumFor(policy, category)
-    const expiresAt = new Date(Date.now() + policy.expiresMinutes * 60_000).toISOString()
+    // A deadline exists only when the role explicitly sets one; the default is an open-ended approval.
+    const expiresAt = policy.expiresMinutes > 0
+      ? new Date(Date.now() + policy.expiresMinutes * 60_000).toISOString() : undefined
     const pending = this.approvals().find(item => item.ticket === ticket && item.command === command
       && item.state === 'pending' && !item.expired)
     if (!pending) {
       const approval: Approval = { id: `ap-${randomUUID().slice(0, 10)}`, at: now(), ticket, command, category,
         state: 'pending', kind: 'command', subject: category, detail: detail.slice(0, 2000),
-        expiresAt, requiredApprovals: quorum, approvals: [] }
+        ...(expiresAt ? { expiresAt } : {}), requiredApprovals: quorum, approvals: [] }
       this.store.set(KV.governance.approval(approval.id), approval)
       this.audit({ kind: 'approval', actor: 'executor', action: 'request', ticket,
-        detail: `${category}: ${detail.slice(0, 180)} (${role ?? 'unassigned'} ${policy.tier}, ${quorum} approver(s), until ${expiresAt})` })
+        detail: `${category}: ${detail.slice(0, 180)} (${role ?? 'unassigned'} ${policy.tier}, ${quorum} approver(s)${expiresAt ? `, until ${expiresAt}` : ', no deadline'})` })
+      this.announce(approval)
     }
-    return { quorum, expiresAt, ...(role ? { role } : {}), tier: policy.tier }
+    return { quorum, ...(expiresAt ? { expiresAt } : {}), ...(role ? { role } : {}), tier: policy.tier }
   }
 
   /**
@@ -645,7 +657,7 @@ export class Governance {
       if (!pending) this.recordSpan(ticket, 'policy.approval', { tool: name ?? 'unknown', rule: policy.rule?.id ?? 'unknown', policy: policy.version })
       const hold = this.holdCommand(ticket, command, category, `${policy.rule?.id ?? 'unknown'}: ${policy.reason}`)
       return `Policy ${policy.rule?.id ?? 'unknown'} (${policy.version}) holds this ${name ?? 'tool'} call: ${policy.reason}. `
-        + `It has NOT run. ${hold.quorum} approver(s) must approve it in the Governance panel by ${hold.expiresAt}; then retry the exact same call. Do not work around the gate.`
+        + `It has NOT run. ${hold.quorum} approver(s) must approve it in the Governance panel${hold.expiresAt ? ` by ${hold.expiresAt}` : ''}; then retry the exact same call. Do not work around the gate.`
     }
     const sensitive = sensitiveCategory(name, input)
     if (!sensitive) return undefined
@@ -660,7 +672,7 @@ export class Governance {
     if (!ticket) return `This ${sensitive.category} command needs a person's approval, but no ticket owns it. Do not retry.`
     const hold = this.holdCommand(ticket, command, sensitive.category, command.slice(0, 240))
     return `This ${sensitive.category} command is held by the governance approval gate. It has NOT run. `
-      + `${hold.quorum} approver(s) must approve it in the Governance panel by ${hold.expiresAt}; then retry the exact same command. Do not work around the gate.`
+      + `${hold.quorum} approver(s) must approve it in the Governance panel${hold.expiresAt ? ` by ${hold.expiresAt}` : ''}; then retry the exact same command. Do not work around the gate.`
   }
   approvals(): Approval[] {
     return this.store.keys(KV.governance.approval).flatMap(key => this.store.get(key) ?? [])
@@ -746,7 +758,9 @@ export class Governance {
       return next
     }
     if (existing) this.withdrawCheckpoint(existing.id, '同一工单的改动或 attempt 已变，旧审批卡作废，重新发起人审')
-    const minutes = Math.max(1, Math.min(24 * 60, input.minutes ?? 60))
+    // No default deadline: a checkpoint stays open until a person decides, unless the caller explicitly sets minutes.
+    const expiresAt = input.minutes === undefined ? undefined
+      : new Date(Date.now() + Math.max(1, Math.min(24 * 60, input.minutes)) * 60_000).toISOString()
     const approval: Approval = { id: `ap-${randomUUID().slice(0, 10)}`, at: now(), ticket: input.ticket,
       command: `${input.subject}: ${input.detail}`.slice(0, 4000), category: `checkpoint:${input.subject}`,
       state: 'pending', kind: 'checkpoint', subject: input.subject, detail: input.detail.slice(0, 2000),
@@ -755,12 +769,13 @@ export class Governance {
       ...(input.diff?.trim() && (input.diffTruncated || input.diff.length > 20_000) ? { diffTruncated: true } : {}),
       ...(input.screenshots?.length ? { screenshots: input.screenshots.slice(0, 8).map(image => ({ path: image.path,
         ...(image.caption ? { caption: image.caption.slice(0, 160) } : {}) })) } : {}),
-      expiresAt: new Date(Date.now() + minutes * 60_000).toISOString(),
+      ...(expiresAt ? { expiresAt } : {}),
       requiredApprovals: Math.max(1, Math.min(5, input.requiredApprovals ?? 1)), approvals: [],
       ...(input.binding ? { binding: input.binding } : {}), ...(input.attemptId ? { attemptId: input.attemptId } : {}) }
     this.store.set(KV.governance.approval(approval.id), approval)
     this.audit({ kind: 'checkpoint', actor: 'executor', action: 'request', ticket: input.ticket,
-      detail: `${input.subject}: ${input.detail.slice(0, 240)} (${approval.requiredApprovals} approver(s), until ${approval.expiresAt})` })
+      detail: `${input.subject}: ${input.detail.slice(0, 240)} (${approval.requiredApprovals} approver(s)${expiresAt ? `, until ${expiresAt}` : ', no deadline'})` })
+    this.announce(approval)
     return approval
   }
   /** The live approved checkpoint for a ticket and subject, if any. */
@@ -783,14 +798,16 @@ export class Governance {
     let expired = 0
     for (const raw of this.approvals()) {
       let approval = raw
-      // Legacy command holds predate expiresAt; derive the deadline from their creation time and the current tier,
-      // otherwise a day-old pending hold would live forever and contradict the advertised window.
+      // Legacy command holds predate expiresAt; derive the deadline only when the role sets a window,
+      // so an open-ended approval is never turned into an instant expiry.
       if ((approval.kind === 'command' || (!approval.kind && approval.command)) && approval.state === 'pending' && !approval.expiresAt && approval.at) {
         const bound = this.store.tickets.get(approval.ticket)
         const policy = approvalPolicyFor(bound?.execution?.waker?.role, bound !== undefined)
-        const expiresAt = new Date(Date.parse(approval.at) + policy.expiresMinutes * 60_000).toISOString()
-        approval = { ...approval, expiresAt }
-        this.store.set(KV.governance.approval(approval.id), approval)
+        if (policy.expiresMinutes > 0) {
+          const expiresAt = new Date(Date.parse(approval.at) + policy.expiresMinutes * 60_000).toISOString()
+          approval = { ...approval, expiresAt }
+          this.store.set(KV.governance.approval(approval.id), approval)
+        }
       }
       if (!approval.expiresAt || approval.expired || Date.parse(approval.expiresAt) > Date.now()) continue
       if (approval.state === 'denied') continue
@@ -816,16 +833,17 @@ export class Governance {
   }
   decideApproval(id: string, state: 'approved' | 'denied', actor: string, note?: string): Approval {
     const found = this.store.get(KV.governance.approval(id))
-    if (!found) throw new Error('Approval not found')
+    if (!found) throw new Error('找不到这个审批，可能已经被清理')
     if (found.state !== 'pending') {
       const revocable = found.kind === 'checkpoint' && found.state === 'approved' && !found.usedAt && state === 'denied'
-      if (!revocable) throw new Error(`Approval ${id} is already ${found.state}`)
+      // A chat button stays tappable after the decision, so this reads as a status rather than an unexplained refusal.
+      if (!revocable) throw new Error(`审批 ${id} 已经是${found.state === 'approved' ? '「已批准」' : '「已拒绝」'}状态，不用再点`)
     }
-    if (found.expired || found.expiresAt && Date.parse(found.expiresAt) <= Date.now()) throw new Error(`Approval ${id} has expired`)
+    if (found.expired || found.expiresAt && Date.parse(found.expiresAt) <= Date.now()) throw new Error(`审批 ${id} 已经过期，请重新发起`)
     if (state === 'approved') {
       const signer = actor.trim().toLowerCase()
       if ((found.approvals ?? []).some(item => item.actor.trim().toLowerCase() === signer))
-        throw new Error(`Approval ${id} already has a signature from ${actor}; a quorum needs distinct approvers`)
+        throw new Error(`审批 ${id} 你已经签过了，需要换一个人来签`)
     }
     if (state === 'denied') {
       const clean = (note ?? '').replace(/\s+/g, ' ').trim()

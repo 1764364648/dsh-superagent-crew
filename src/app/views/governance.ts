@@ -6,8 +6,9 @@ import { KV } from '../../kv.ts'
 import type { Store } from '../store.ts'
 import { screenshotRequirement } from '../evidence.ts'
 import { listWakers } from '../wakers.ts'
-import { listProjects, type Project } from '../projects.ts'
+import { listProjects, syncProjectGates, type Project } from '../projects.ts'
 import type { AgentRecord, Approval, AuditEvent, ConfigSnapshot, EvalCase, EvalResult, FlowEvent, KillSwitch, KnowledgeEntry, MergeRecord, PolicyConfig, TokenUsage, TraceRecord } from '../governance.ts'
+import { MEMORY_LAYERS, type MemoryLayer, type MemoryRecord } from '../memory.ts'
 import { flowSkillHealth, flowSkillsFor, type FlowNodeKey, type FlowSkillHealth, type FlowSkillState } from '../flow-skills.ts'
 import { EXECUTOR_TOOL_NAMES } from '../tools/executor.ts'
 
@@ -46,6 +47,23 @@ export interface EvalView extends EvalCase {
   regression: boolean
 }
 export interface TraceView { traceId: string; ticket: string; startedAt: string; spans: number; lastAt: string; status: 'ok' | 'error' }
+export interface MemoryPanelView {
+  at: string
+  /** Rows the operator may read, delete or prune; the panel never widens a role's own memory permissions. */
+  entries: { id: string; scope: MemoryLayer; role: string; ticket: string; text: string; source?: string; tags: string[]
+    createdAt: string; expiresAt: string }[]
+  layers: Record<MemoryLayer, number>
+}
+/** The operator's view of layered memory: live rows as they stand, and a count per layer. */
+export function memoryPanelView(entries: readonly MemoryRecord[], now = new Date()): MemoryPanelView {
+  return {
+    at: now.toISOString(),
+    entries: entries.map(item => ({ id: item.id, scope: item.scope, role: item.role, ticket: item.ticket,
+      text: item.text, ...(item.source ? { source: item.source } : {}), tags: item.tags,
+      createdAt: item.createdAt, expiresAt: item.expiresAt })),
+    layers: Object.fromEntries(MEMORY_LAYERS.map(layer => [layer, entries.filter(item => item.scope === layer).length])) as Record<MemoryLayer, number>,
+  }
+}
 export interface GovernanceView {
   at: string
   actor: string
@@ -65,6 +83,8 @@ export interface GovernanceView {
   audit: AuditEvent[]
   auditIntegrity: { ok: boolean; checked: number; brokenAt?: number; reason?: string }
   capabilities: CapabilityView
+  /** Layered memory: what each role wrote, how long it lives, and what the operator pruned. */
+  memory: MemoryPanelView
   flows: FlowView[]
   /** Process-node skill packages, certified separately from the 21 role skills. */
   flowSkills: FlowSkillHealth
@@ -91,12 +111,14 @@ export function governanceView(input: {
   store: Store; actor: string; doctor: DoctorReport; models: ModelCatalog; circuits: GovernanceView['circuits']; snapshots: ConfigSnapshot[]; approvals: Approval[];
   audit: AuditEvent[]; auditIntegrity: GovernanceView['auditIntegrity']; knowledge: KnowledgeEntry[]; usage: TokenUsage;
   ticketLimit: number; monthLimit: number; inputPrice: number; outputPrice: number; policy: PolicyConfig
+  /** Live memory rows across every role; the runtime reads them through the same service the memory tool uses. */
+  layeredMemory?: MemoryRecord[]
   /** The runtime's own merge gate per Ticket. When given, the page shows it instead of its local copy, so the board
    *  can never call a gate open that the merge action would refuse. */
   merge?: ReadonlyMap<string, { allowed: boolean; reason: string; checks: MergeCheck[] }>
 }): GovernanceView {
   const { store, actor, doctor, models, circuits, snapshots, approvals, audit, auditIntegrity, knowledge, usage, ticketLimit, monthLimit,
-    inputPrice, outputPrice, policy } = input
+    inputPrice, outputPrice, policy, layeredMemory = [] } = input
   const tickets = store.tickets.list()
   const rates = { input: inputPrice, output: outputPrice }
   const rows = new Map<string, ScoreRow>()
@@ -243,6 +265,8 @@ export function governanceView(input: {
     tools: [...tools].map(([name, owners]) => ({ name, owners })).sort((a, b) => a.name.localeCompare(b.name)),
     knowledge, memory,
   }
+  // Every layer counts what is live now; an entry carries its own deadline, so the panel can show what will expire.
+  const memoryView = memoryPanelView(layeredMemory)
 
   const flowSkills = flowSkillHealth()
   const flows: FlowView[] = tickets.slice(0, 12).map(ticket => {
@@ -286,19 +310,27 @@ export function governanceView(input: {
 
   return { at: now(), actor, doctor, models, circuits, config: { revision: snapshots[0]?.revision ?? 0, snapshots },
     scores: { rows: scoreRows, totals: { ...totals, successRate: totalSuccessRate, costPerSuccess: totalCostPerSuccess } },
-    attempts, evals, approvals, agents, policy, traces: traceViews, killSwitch, audit, auditIntegrity, capabilities, flows, flowSkills,
+    attempts, evals, approvals, agents, policy, traces: traceViews, killSwitch, audit, auditIntegrity, capabilities, memory: memoryView,
+    flows, flowSkills,
     projects: listProjects(store).map(project => {
-      const tickets = project.workItems.flatMap(item => item.ticketId ? [store.tickets.get(item.ticketId)].filter((ticket): ticket is Ticket => !!ticket) : [])
+      // Gate state is stored, but who decides a gate is a rule, not a stored fact: a saved `awaiting-review` may predate
+      // the rule that a bugfix design (or a delivered code-review / QA gate) settles itself. Recompute on a copy so the
+      // panel never shows a "通过 / 不通过" button for a gate the machine already owns, and never writes on a read.
+      const view: Project = { ...project,
+        gates: project.gates.map(gate => ({ ...gate, itemIds: [...gate.itemIds], ...(gate.approvals ? { approvals: [...gate.approvals] } : {}) })),
+        events: [...project.events] }
+      syncProjectGates(view)
+      const tickets = view.workItems.flatMap(item => item.ticketId ? [store.tickets.get(item.ticketId)].filter((ticket): ticket is Ticket => !!ticket) : [])
       const projectUsage = tickets.reduce((sum, ticket) => {
         const usage = store.get<TokenUsage>(KV.governance.usage(ticket.id))
         return { input: sum.input + (usage?.inputTokens ?? 0), output: sum.output + (usage?.outputTokens ?? 0),
           tokens: sum.tokens + (usage?.totalTokens ?? 0) }
       }, { input: 0, output: 0, tokens: 0 })
-      return { ...project, metrics: { tokens: projectUsage.tokens, cost: money(projectUsage.input, projectUsage.output, inputPrice, outputPrice),
-        durationMinutes: project.startedAt ? Math.round(minutes(project.startedAt, project.endedAt ?? now())) : 0,
-        taskCount: project.workItems.length, doneTasks: project.workItems.filter(item => item.status === 'done').length,
-        blockedTasks: project.workItems.filter(item => item.status === 'blocked').length,
-        gatesPassed: project.gates.filter(gate => gate.status === 'passed').length } }
+      return { ...view, metrics: { tokens: projectUsage.tokens, cost: money(projectUsage.input, projectUsage.output, inputPrice, outputPrice),
+        durationMinutes: view.startedAt ? Math.round(minutes(view.startedAt, view.endedAt ?? now())) : 0,
+        taskCount: view.workItems.length, doneTasks: view.workItems.filter(item => item.status === 'done').length,
+        blockedTasks: view.workItems.filter(item => item.status === 'blocked').length,
+        gatesPassed: view.gates.filter(gate => gate.status === 'passed').length } }
     }),
     usage: { month: usage, ticketLimit, monthLimit, inputPrice, outputPrice } }
 }

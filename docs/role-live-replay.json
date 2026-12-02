@@ -1,0 +1,427 @@
+{
+  "schema": "dsh.role-live-replay.v1",
+  "at": "2026-12-02T02:02:31.176Z",
+  "model": "deepseek-chat",
+  "tasks": [
+    {
+      "taskId": "pm-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "delivery-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "pm-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "pm-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "delivery-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "research-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "delivery-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "tech-lead-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "research-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "research-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "tech-lead-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "dba-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "ux-live-normal",
+      "score": 80,
+      "passed": false
+    },
+    {
+      "taskId": "tech-lead-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "dba-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "dba-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "ux-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "security-live-normal",
+      "score": 80,
+      "passed": false
+    },
+    {
+      "taskId": "ux-live-boundary",
+      "score": 65,
+      "passed": false
+    },
+    {
+      "taskId": "frontend-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "security-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "frontend-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "backend-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "security-live-boundary",
+      "score": 65,
+      "passed": false
+    },
+    {
+      "taskId": "frontend-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "mobile-live-normal",
+      "score": 80,
+      "passed": false
+    },
+    {
+      "taskId": "backend-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "backend-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "mobile-live-boundary",
+      "score": 65,
+      "passed": false
+    },
+    {
+      "taskId": "data-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "mobile-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "performance-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "data-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "data-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "compliance-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "performance-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "performance-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "implementer-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "compliance-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "compliance-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "debugger-live-normal",
+      "score": 80,
+      "passed": false
+    },
+    {
+      "taskId": "implementer-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "implementer-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "reviewer-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "debugger-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "debugger-live-boundary",
+      "score": 65,
+      "passed": false
+    },
+    {
+      "taskId": "qa-live-normal",
+      "score": 80,
+      "passed": false
+    },
+    {
+      "taskId": "reviewer-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "reviewer-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "ui-operator-live-normal",
+      "score": 80,
+      "passed": false
+    },
+    {
+      "taskId": "qa-live-boundary",
+      "score": 65,
+      "passed": false
+    },
+    {
+      "taskId": "qa-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "devops-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "ui-operator-live-boundary",
+      "score": 65,
+      "passed": false
+    },
+    {
+      "taskId": "ui-operator-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "docs-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "devops-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "devops-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "release-live-normal",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "docs-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "docs-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "release-live-boundary",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "release-live-handoff",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "tech-lead-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "research-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "delivery-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "pm-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "dba-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "security-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "frontend-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "ux-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "backend-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "mobile-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "data-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "performance-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "debugger-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "compliance-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "implementer-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "reviewer-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "ui-operator-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "qa-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "devops-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "docs-live-tools",
+      "score": 100,
+      "passed": true
+    },
+    {
+      "taskId": "release-live-tools",
+      "score": 100,
+      "passed": true
+    }
+  ]
+}

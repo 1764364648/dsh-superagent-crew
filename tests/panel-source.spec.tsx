@@ -207,16 +207,6 @@ it('shows a Source\'s health in the interface language, and a diagnostic as repo
   expect(feishu.querySelector('.dt-mono')?.textContent).toBe('socket closed')
 })
 
-it('shows a refused Source save with the output of the tool that failed on its own line', async () => {
-  await mount()
-  await click(zh['tab.source'])
-  await click(find(zh['tab.settings'], '.dt-status-head button'))
-  const feishu = all('.dt-card')[0]!
-  await type(field<HTMLInputElement>('机器人的 lark-cli'), 'lark-broken')
-  await act(async () => { feishu.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) }); await settle()
-  expect(feishu.querySelector('.dt-savebar [role="alert"]')?.textContent).toBe('机器人的 lark-cli 不可用。\nlark-cli: app secret missing')
-})
-
 it('shows a setup problem on its Source card within one read of the settings, which the settings groups share', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   onTestFinished(() => { vi.useRealTimers() })

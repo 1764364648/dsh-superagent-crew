@@ -15,6 +15,7 @@ import { CHAT_ROUTER_PROMPT } from '../chat-router/tools.ts'
 import { mandateInstructions, ticketOfSession } from '../executor/dsh.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { forbiddenCommand } from './command-guard.ts'
+import { forbiddenRead, systemReadRoots } from './read-guard.ts'
 import { CommandAudit, commandAuditFile } from './command-audit.ts'
 import { governContext, type ContextPolicy } from '../context/governor.ts'
 import { AgentDelivery, messageId } from './delivery.ts'
@@ -23,12 +24,14 @@ import type { Variable } from './execution-environment.ts'
 import type { AuditEvent, TokenUsage } from './governance.ts'
 import { RetryHealth } from './retry-health.ts'
 import { initializeRoleModel, ModelCircuit, resolveRoleModel } from './role-models.ts'
+import { ROLE_TIERS, roleOfName, roleRoute } from './role-routing.ts'
 import { bundledSkills } from './skill-files.ts'
 import { SKILL_PREFIX, type PromptVersion, type Prompts } from './prompts.ts'
 import { normalizeLoadedSkill, skillGateReason } from './role-gate.ts'
 import { rolePolicyReason } from './role-policy.ts'
 import { profileOf } from './wakers.ts'
 import type { Project } from './projects.ts'
+import type { RoleModel } from '../policy.ts'
 import type { Store } from './store.ts'
 import { KV } from '../kv.ts'
 import type { RegisterTool, Tool } from './tools/tool.ts'
@@ -93,6 +96,20 @@ declare module '@deepseek-ai/cordis' {
  */
 const WORK_TOOLS = ['read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'job_output', 'job_list', 'job_kill', 'web_search',
   'web_fetch', 'skill', 'todo_write', 'subagent', 'list_subagent_models', 'send_message', 'list_agents', 'interrupt_agent']
+/**
+ * The external desktop-control surface (mcp-wincu, audited 2026-12-02): window enumeration, UIA lookup, click, typing,
+ * screenshots and waits. A role gets them only by carrying DESKTOP_SKILL, never by typing an mcp tool name into its tools
+ * list, and the server itself is pinned to the 14 audited tools with the browser lane off.
+ */
+const DESKTOP_TOOLS = ['mcp__wincu__windows_computer_use_health', 'mcp__wincu__windows_computer_use_list_windows',
+  'mcp__wincu__windows_computer_use_find', 'mcp__wincu__windows_computer_use_element_info',
+  'mcp__wincu__windows_computer_use_click', 'mcp__wincu__windows_computer_use_type_text',
+  'mcp__wincu__windows_computer_use_keypress', 'mcp__wincu__windows_computer_use_screenshot',
+  'mcp__wincu__windows_computer_use_wait', 'mcp__wincu__windows_computer_use_wait_for',
+  'mcp__wincu__windows_computer_use_activate_window', 'mcp__wincu__windows_computer_use_tools',
+  'mcp__wincu__windows_computer_use_set_value', 'mcp__wincu__windows_computer_use_invoke']
+/** The skill that grants that surface: whoever carries it operates a real desktop, so it is the grant and the audit trail. */
+const DESKTOP_SKILL = 'desktop-app-verification'
 /** What the main Session is told when it would wait: what it waits for comes to it, and a waiting step holds back the next. */
 const NO_WAIT = 'Reports, follow_up notices, new candidates and a background job\'s end with its output arrive by themselves as messages; '  + 'end the turn instead of waiting for them.'
 /** Token counts carried by an `assistant/message` event, or undefined for any other event. */
@@ -224,21 +241,28 @@ export class Sessions {
     // keeps the executor's model, exactly as before team roles existed.
     const profile = role === 'worker' ? this.teamRoleOf(id) : undefined
     const projectModel = role === 'worker' ? this.projectModelOf(id) : undefined
+    // A seat with no model of its own starts on its role tier's route (lead/deep/build/fast); an unset tier inherits the
+    // executor model, so the routing table changes nothing until an operator fills it in.
+    const tierModel = role === 'worker' ? this.tierModelOf(id) : undefined
     // A project reviewer must not silently fall back to the global fallback model (for example a Pro model):
     // that would turn a cross-model review back into a same-model review after a provider error.
     const fallback = role === 'worker' && this.isProjectReviewer(id) ? null : settings.executor.fallbackModel
     const fellBack = await initializeRoleModel(ctx, agent, role === 'orchestrator' ? settings.eval.model
-      : profile?.model ?? projectModel ?? settings.executor.model,
+      : profile?.model ?? projectModel ?? tierModel ?? settings.executor.model,
       fallback, this.circuit)
     if (fellBack) this.host.audit?.('system', 'model-fallback', `${role} Session ${id} used the configured fallback model`)
     await this.decorate(agent)
     // The DSH host mounts a real confinement backend (windows-acl, landlock or bwrap).
-    // Workers run under workspace-write rather than danger-full-access: writes stay
-    // inside their own worktree, and anything outside asks the user before escalation.
+    // Workers normally run under workspace-write: writes stay inside their own worktree,
+    // and anything outside asks the user before escalation. On a local build host the
+    // confinement backend can block the child pipes Gradle and adb need; opting in with
+    // DSH_WORKER_FULL_ACCESS=1 gives the worker the full-access preset instead, so the
+    // toolchain can actually run while the ticket keeps ownership of the build.
     // The orchestrator is left at the host default (workspace-write scoped to its own
     // state workspace) so control-plane bookkeeping is not widened to the whole disk.
     if (role === 'worker') {
-      ctx.permissionPresets.set(agent.session, 'workspace-write')
+      const workerPreset = process.env.DSH_WORKER_FULL_ACCESS === '1' ? 'danger-full-access' : 'workspace-write'
+      ctx.permissionPresets.set(agent.session, workerPreset)
       // An unattended ticket has nobody to answer an escalation prompt: under the interactive 'ask' policy the first
       // write outside the worktree (a git commit into the shared repository, for one) parks the worker forever with no
       // output. Workers therefore run the deterministic headless policy, where every ask is rejected and the worker
@@ -249,6 +273,12 @@ export class Sessions {
     }
     await ctx.sessionController.rename({ sessionId: id as SessionId, title })
     return agent
+  }
+  /** Renames a live Session; a Session that is not live is titled when it is created. */
+  async retitle(sessionId: string, title: string): Promise<void> {
+    const result = await this.ctx.sessionController.resolveAgent(sessionId as SessionId)
+    if ('error' in result) return
+    await this.ctx.sessionController.rename({ sessionId: sessionId as SessionId, title })
   }
   /** Returns whether `sessionId` already holds the message delivered under `requestId`, or `false` if the session does not exist. */
   async holds(sessionId: string, requestId: string): Promise<boolean> {
@@ -387,6 +417,25 @@ export class Sessions {
     const kind = staffing.kind === 'group' ? 'group' : staffing.kind === 'waker' ? 'waker' : undefined
     const id = typeof staffing.id === 'string' ? staffing.id : undefined
     return kind && id ? profileOf(this.host.store, kind, id)?.model : undefined
+  }
+  /** The tier route this seat would start on: the role staffed on the ticket, and the route configured for its tier. */
+  private tierModelOf(sessionId: string): RoleModel | undefined {
+    const ticketId = ticketOfSession(sessionId)
+    const ticket = ticketId === undefined ? undefined : this.host.store.tickets.get(ticketId)
+    const meta = ticket ? this.host.store.triggers.get(ticket.origin.triggerId)?.meta : undefined
+    const staffing = meta && typeof meta === 'object' && 'projectStaffing' in meta ? meta.projectStaffing : undefined
+    if (!staffing || typeof staffing !== 'object' || !('kind' in staffing) || !('id' in staffing)) return undefined
+    const kind = staffing.kind === 'group' ? 'group' : staffing.kind === 'waker' ? 'waker' : undefined
+    const id = typeof staffing.id === 'string' ? staffing.id : undefined
+    const profile = kind === 'waker' && id ? profileOf(this.host.store, 'waker', id) : undefined
+    // A group carries no single role, so a group-staffed ticket leaves the tier route out and keeps the old chain.
+    const role = profile ? roleOfName(profile.role) : undefined
+    if (!role) return undefined
+    const route = roleRoute(role, this.host.store.settings().executor.roleTiers)
+    if (!route) return undefined
+    this.host.audit?.('system', 'model-route',
+      `${role} seat ${id} started on the ${ROLE_TIERS[role]} tier route ${route.provider}/${route.model}`)
+    return route
   }
   /** Whether this Session is a project reviewer ticket; those tickets must not use the global fallback model. */
   private isProjectReviewer(sessionId: string): boolean {
@@ -539,7 +588,10 @@ export class Sessions {
     const ticket = store.tickets.get(ticketId)
     const binding = ticket?.execution?.waker
     const profile = binding ? profileOf(store, binding.kind, binding.id) : undefined
-    const permitted = profile?.tools.length ? profile.tools : WORK_TOOLS
+    // Desktop control is a separate grant from the work tools: a role that carries DESKTOP_SKILL also gets the desktop
+    // surface, everything else keeps exactly the tools it had.
+    const desktop = profile?.skills.includes(DESKTOP_SKILL) ? DESKTOP_TOOLS : []
+    const permitted = [...(profile?.tools.length ? profile.tools : WORK_TOOLS), ...desktop]
     const allow = permitted.filter(name => agent.ctx.tools.get(name, parent))
     // Record successful skill loads from the actual tool outcome. A model's sentence "I loaded tdd" does not open the gate.
     const loaded = this.skillLoads.get(agent.id) ?? new Set<string>()
@@ -552,6 +604,7 @@ export class Sessions {
       return next()
     })
     // One guard for both rules: the command guard, so a ticket that ended refuses even a command the worker may otherwise run.
+    const readRoots = systemReadRoots(process.env.PATH ?? '', process.execPath)
     return [agent.ctx.tools.restrict({ allow }), loadListener, agent.ctx.tools.guard(execution => {
       const current = store.tickets.get(ticketId)
       if (!current || !liveTicket(current)) return 'Ticket ended; new work needs a new authorized ticket'
@@ -563,14 +616,26 @@ export class Sessions {
       const gate = skillGateReason(profile, loaded, name, current.execution?.flowSkills)
       if (gate) return gate
       const policy = rolePolicyReason(profile, name, execution?.arguments)
-      const denied = policy ?? forbiddenCommand(name, execution?.arguments) ?? this.host.gate?.(ticketId, name, execution?.arguments)
+      // The ACL backend confines writes only; a shell call that names a file outside the worktree is refused here.
+      const outside = current.execution?.directory
+        ? forbiddenRead(name, execution?.arguments, current.execution.directory, readRoots) : undefined
+      const denied = outside ?? policy ?? forbiddenCommand(name, execution?.arguments) ?? this.host.gate?.(ticketId, name, execution?.arguments)
       this.record(ticketId, name, execution?.arguments, denied)
       return denied
     })]
   }
   /** Appends one judged shell call to the audit; a call of another tool, or a host without a state directory, records nothing. */
   private record(ticketId: string, tool: string | undefined, input: unknown, denied: string | undefined): void {
-    if (!this.audit || (tool !== 'bash' && tool !== 'pwsh')) return
+    if (!this.audit) return
+    // Desktop control is a security boundary of its own: every call of the audited mcp-wincu surface lands in the same
+    // journal with its arguments, so a click or a keystroke into the wrong window can be traced afterwards.
+    if (tool?.startsWith('mcp__wincu__')) {
+      this.audit.append({ at: new Date().toISOString(), ticket: ticketId, tool,
+        command: JSON.stringify(input ?? {}).slice(0, 500), decision: denied ? 'deny' : 'allow',
+        ...(denied ? { reason: denied } : {}) })
+      return
+    }
+    if (tool !== 'bash' && tool !== 'pwsh') return
     const command = (input as { command?: unknown } | undefined)?.command
     if (typeof command !== 'string' || !command.trim()) return
     this.audit.append({ at: new Date().toISOString(), ticket: ticketId, tool, command: command.slice(0, 500),

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
-import { WakerError, bindingOf, chooseProfile, deletePermissionPreset, deleteWaker, listPermissionPresets, profileOf, profilePrompt, saveGroup, savePermissionPreset, saveWaker, setFallback, withProfile } from '../src/app/wakers.ts'
+import { WakerError, bindingOf, chooseProfile, deletePermissionPreset, deleteWaker, listPermissionPresets, profileOf, profilePrompt, roleHandle, saveGroup, savePermissionPreset, saveWaker, setFallback, teammateNames, withProfile } from '../src/app/wakers.ts'
 import { backfillRoleSkills } from '../src/app/projects.ts'
 
 let directory: string
@@ -127,4 +127,41 @@ it('keeps an employee tool allowlist unchanged when its preset is deleted or edi
   savePermissionPreset(store, { name: '标准实现', description: '改需求', tools: ['read'] }, preset.id)
   deletePermissionPreset(store, preset.id)
   expect(profileOf(store, 'waker', employee.id)?.tools).toEqual(['read', 'write', 'bash'])
+})
+
+it('spawns teammates under their employee name, keeps an explicit name, and resolves duplicates', () => {
+  const frontend = waker('前端工程师', '前端工程师')
+  expect(roleHandle(frontend)).toBe('前端工程师')
+  expect(roleHandle(waker('质量与构建工程师（QA / Build）', '质量与构建工程师')))
+    .toBe('质量与构建工程师-QA-Build')
+  expect(roleHandle(waker('发布与文档工程师（Release Manager / TW）', '发布与文档工程师')))
+    .toBe('发布与文档工程师-Release-Manager-TW')
+  expect(roleHandle(waker('LogLens UI/UX 设计师（交互 / 视觉）', 'UI/UX 设计师')))
+    .toBe('LogLens-UI-UX-设计师-交互-视觉')
+  expect(roleHandle(waker('小王', '前端工程师', { handle: 'wang-ui' }))).toBe('wang-ui')
+  expect(roleHandle(waker('阿May', '前端工程师', { handle: '阿May' }))).toBe('阿May')
+  expect(() => waker('坏代号', '前端', { handle: 'Front End' })).toThrow()
+  const reserved = waker('Lead 员工', '前端', { handle: 'lead' })
+  expect(roleHandle(reserved)).toBe('Lead-员工')
+  const twins = teammateNames([frontend, { id: 'w-two', name: '前端工程师', role: '前端工程师' }])
+  expect(twins.get(frontend.id)).toBe('前端工程师')
+  expect(twins.get('w-two')).toBe('前端工程师-2')
+})
+
+it('names every one of the 21 seats in Chinese, so the Agent Teams roster is not a list of ids', () => {
+  const seats: [string, string][] = [
+    ['产品经理', '产品经理'], ['交付经理', '交付经理'], ['研究员', '研究员'],
+    ['技术负责人（Tech Lead）', '技术负责人-Tech-Lead'], ['数据库工程师', '数据库工程师'], ['UX 设计师（交互 / 视觉）', 'UX-设计师-交互-视觉'],
+    ['前端工程师', '前端工程师'], ['后端工程师', '后端工程师'], ['移动端工程师', '移动端工程师'],
+    ['数据分析师', '数据分析师'], ['性能工程师', '性能工程师'], ['合规与隐私工程师', '合规与隐私工程师'],
+    ['安全工程师', '安全工程师'], ['实现工程师', '实现工程师'], ['故障诊断工程师', '故障诊断工程师'],
+    ['代码审查员', '代码审查员'], ['质量与构建工程师（QA / Build）', '质量与构建工程师-QA-Build'], ['UI 操作者', 'UI-操作者'],
+    ['运维工程师（DevOps）', '运维工程师-DevOps'], ['文档工程师', '文档工程师'], ['发布与文档工程师（Release Manager / TW）', '发布与文档工程师-Release-Manager-TW'],
+  ]
+  for (const [role, handle] of seats) {
+    const named = roleHandle({ name: role, role })
+    expect(named, role).toBe(handle)
+    expect(named).toMatch(/^(?!lead$)[\p{L}\p{N}_-]{1,64}$/u)
+    expect(named).not.toBe('lead')
+  }
 })

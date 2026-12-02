@@ -52,6 +52,8 @@ export const KV = {
    * approvals, and the capability center's knowledge entries.
    */
   governance: { usage: family<TokenUsage, [ticket: string]>('gov-usage:'), month: record<TokenUsage>('gov-month'),
+    /** Staffing proposals run outside any ticket, so their spend needs its own bucket to show up at all. */
+    staffing: record<TokenUsage>('gov-staffing'),
     snapshot: family<ConfigSnapshot, [revision: number]>('gov-config-snapshot:'), snapshotRevision: record<number>('gov-config-revision'),
     audit: family<AuditEvent, [seq: number]>('gov-audit:', seq => String(seq).padStart(12, '0')), auditSequence: record<number>('gov-audit-sequence'),
     approval: family<Approval, [id: string]>('gov-approval:'), knowledge: family<KnowledgeEntry, [id: string]>('gov-knowledge:'),

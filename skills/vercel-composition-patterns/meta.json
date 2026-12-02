@@ -1,0 +1,11 @@
+{
+  "name": "composition-patterns",
+  "display_name": "React 组合模式",
+  "display_description": "Vercel：React 19 组合模式",
+  "detail_describe": "组合优于配置，正确使用 React 19 API 与模式",
+  "description": "React composition patterns that scale. Use when refactoring components with",
+  "scope": [
+    "main"
+  ],
+  "type": "开发工具"
+}

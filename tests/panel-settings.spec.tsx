@@ -58,8 +58,8 @@ it('saves the Eval block on the Policy settings and the Executor with its execut
   expect(server.settings.executor).toEqual({ maxWorkers: 5, directory: '/srv/work', workspace: 'shared', lengthContinuations: 1,
     verify: '', routerShards: 1,
     prepare: 'git worktree add "$DSH_SUPERAGENT_DIR"', blockedCommands: ['gh-personal', 'gh.other'], model: { provider: 'worker-provider',
-      model: 'worker-model', reasoningEffort: 'high' }, fallbackModel: null, repository: '', ticketTokenLimit: 5000000, monthTokenLimit: 0,
-    inputPricePerMillion: 0, outputPricePerMillion: 0 })
+      model: 'worker-model', reasoningEffort: 'high' }, fallbackModel: null, repository: '', ticketTokenLimit: 0, monthTokenLimit: 0,
+    inputPricePerMillion: 0, outputPricePerMillion: 0, roleTiers: { lead: null, deep: null, build: null, fast: null } })
   expect(server.requests.filter(request => request.method === 'PUT').map(request => request.path)).toEqual(['settings/eval',
     'settings/executor'])
 })
@@ -104,7 +104,9 @@ it('shows save and discard only while a settings block has edits, at the end of 
   expect(all('.dt-savebar')).toHaveLength(0)
   expect(document.activeElement).toBe(workers.form)
   await click(find(zh['term.source'], '.dt-settings-link'))
-  expect(all('.dt-savebar')).toHaveLength(0)
+  // A Source card keeps its Save button on screen before anything is edited, so saving is findable; the hint still reads 已保存.
+  expect(all('.dt-savebar')).not.toHaveLength(0)
+  expect(all('.dt-savebar')[0]!.textContent).toBe(`${zh.saved}${zh.save}`)
   const github = all('.dt-card').find(card => card.querySelector('.dt-card-title')?.textContent === 'GitHub')!
   await type(field<HTMLInputElement>('智能体的 GitHub CLI'), 'gh-other')
   expect(github.lastElementChild!.classList.contains('dt-savebar')).toBe(true)
@@ -174,4 +176,12 @@ it('lists the settings groups stages first, opens each stage\'s group from its s
   await remount()
   await click(tab(zh['tab.settings']))
   expect(document.querySelector('.dt-settings-link[aria-current="page"]')?.textContent).toBe(zh['promptPart.runtime/work'])
+})
+it('tests the credentials of a chat Source from its card and shows what the platform answered', async () => {
+  await mount()
+  await click(tab(zh['tab.settings']))
+  await click(find(zh['term.source'], '.dt-settings-link'))
+  const card = all('.dt-card').find(item => item.querySelector('.dt-card-title')?.textContent === '飞书')!
+  await click(find(zh.sourceTest, 'button'))
+  expect(card.querySelector('.dt-hint[role="status"]')?.textContent).toBe('The fixture accepted the credentials')
 })

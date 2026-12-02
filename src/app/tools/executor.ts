@@ -7,6 +7,7 @@ import type { SourceContext } from '../../sources/host.ts'
 import { readResource, type ResourceHost } from '../resources.ts'
 import type { Store } from '../store.ts'
 import { reportRelay, threadFollowedNotice } from '../notices.ts'
+import { HandoffSchema } from '../handoff.ts'
 import type { Sessions } from '../sessions.ts'
 import type { Verification } from '../../executor/verification.ts'
 import type { Build } from '../../executor/build.ts'
@@ -51,12 +52,17 @@ export interface ExecutorToolsHost {
   readonly review: { submit: (ticketId: string, input: unknown) => { saved: true; path: string; pass: 1 | 2; checklist: 'correctness' | 'spec' } }
   /** Only a code-review ticket may submit a review result; other workers do not get the tool. */
   readonly isReviewTicket: (ticketId: string) => boolean
+  /** The host's own red/green run of a falsify suite; offered only to the falsify stage. */
+  readonly falsify?: { enabled: (ticketId: string) => boolean
+    run: (ticketId: string, input: { command: string }) => Promise<{ ok: boolean; reason?: string
+      red: { exit: number; output: string }; green: { exit: number; output: string } }> }
   sendReplies(): Promise<void>
 }
 
 /** The tool names this deployment registers for an executor Session. The self-check compares a Waker's tool list
  *  against them, so a role that is granted memory or knowledge is not reported as calling an unknown tool. */
 export const EXECUTOR_TOOL_NAMES = ['orchestrator_verify', 'orchestrator_build', 'orchestrator_read', 'orchestrator_evidence', 'orchestrator_review_submit',
+  'orchestrator_falsify',
   'orchestrator_memory', 'orchestrator_knowledge', 'orchestrator_ack', 'orchestrator_thread_unrelated', 'orchestrator_thread_follow',
   'orchestrator_trigger_handback', 'orchestrator_report'] as const
 
@@ -101,6 +107,14 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
         }).strict()).max(100).optional(),
       }).strict(),
       execute: async args => host.review.submit(ticketId, args),
+    })] : [],
+    ...host.falsify?.enabled(ticketId) ? [tool({
+      name: 'orchestrator_falsify',
+      description: 'Submit the falsify suite\'s run command. The host runs it twice itself: on this unrepaired worktree it must fail (red), and on the integrated tree with only your new test files it must pass (green). Both exit codes are recorded as evidence; the falsify stage cannot close without a red→green pair, and only new test files are accepted.',
+      schema: z.object({
+        command: z.string().trim().min(1).max(600).describe('One command that runs the whole suite, e.g. "node --test tests/limits.test.mjs".'),
+      }).strict(),
+      execute: async ({ command }) => host.falsify!.run(ticketId, { command }),
     })] : [],
     tool({
       name: 'orchestrator_memory',
@@ -205,10 +219,13 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
         question_for_trigger_id: z.string().optional().describe('With human_action: the human message that raised the question, which is asked where that person wrote.'),
         pr_number: z.number().int().positive().nullish().describe(`The ticket's PR: its source PR, or one by ${host.github.deployment.github.login} from a branch named after this ticket (DSH_SUPERAGENT_NAME).`),
         reply_to_trigger_id: z.string().optional().describe('The explicit human question this report answers; never for ordinary progress.'),
+        handoff: HandoffSchema.nullish().describe('The typed handoff: who receives the work, the artifacts, the evidence, what stays open and the risks. Required with state=ready; omit otherwise.'),
       }).strict(),
       execute: async (args, signal) => {
         const current = host.store.tickets.get(ticketId)
         if (!current || !liveTicket(current)) throw new Error('Ticket ended (PR was closed or work finished); do not resume it')
+        // A ready report hands work to the next stage; prose alone leaves the receiver to guess what it got.
+        if (args.state === 'ready' && !args.handoff) throw new Error('Ready needs a typed handoff: pass to, artifacts (at least one real path), evidence (at least one command or observation), open and risks (empty lists when none)')
         // A ticket that declared a test device owes a screenshot of the run; ready is refused until one is recorded.
         const missingShot = args.state === 'ready' ? await host.evidence.required(ticketId) : undefined
         if (missingShot) throw new Error(`Ready needs a screenshot first: ${missingShot}. Capture the real screen, submit it with orchestrator_evidence, then report ready again`)
@@ -223,7 +240,8 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
           if (refused) throw new Error(refused)
           const report = { state: args.state, summary: args.summary, ...(args.human_action !== undefined ? { question: args.human_action } : {}),
             ...(args.question_for_trigger_id ? { askedBy: args.question_for_trigger_id } : {}),
-            ...(args.reply_to_trigger_id ? { answers: args.reply_to_trigger_id } : {}) }
+            ...(args.reply_to_trigger_id ? { answers: args.reply_to_trigger_id } : {}),
+            ...(args.handoff ? { handoff: args.handoff } : {}) }
           const updated = host.engine.report(ticketId, report, args.assignment_id)
           const relay = reportRelay(updated, report)
           if (relay) host.sessions.relay(relay.id, relay.text)

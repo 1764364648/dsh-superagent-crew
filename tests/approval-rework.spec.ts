@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { feishu, startRuntime, type Host } from './fixtures/host.ts'
 import type { Approval } from '../src/app/governance.ts'
 
+/** A ready report needs a typed handoff before anything else is judged. */
+const READY = { to: 'person', artifacts: ['src/app/worker-observation.ts'], evidence: ['vitest run passed'], open: [], risks: [] }
 let h: Host | undefined
 afterEach(async () => { await h?.stop(); h = undefined })
 
@@ -22,7 +24,7 @@ it('calls the rework hook only for a denied checkpoint', async () => {
 it('resumes the ticket with the denial reason in the worker follow-up', async () => {
   h = await startRuntime()
   const { ticket, sessionId } = await h.acceptedTicket(feishu('1', '@bot 修一下回归'))
-  await h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done' })
+  await h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY })
   expect(h.runtime.store.tickets.get(ticket.id)!.ended).toBeDefined()
   const approval = h.runtime.governance.requestCheckpoint({ ticket: ticket.id, subject: 'merge',
     detail: 'Merge the fix', minutes: 60 })
@@ -44,7 +46,7 @@ it('resumes the ticket with the denial reason in the worker follow-up', async ()
 it('lets the worker ask the approver instead of guessing when the reason is vague', async () => {
   h = await startRuntime()
   const { ticket, sessionId } = await h.acceptedTicket(feishu('1', '@bot 修一下回归'))
-  await h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done' })
+  await h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: 'Done', handoff: READY })
   const approval = h.runtime.governance.requestCheckpoint({ ticket: ticket.id, subject: 'merge',
     detail: 'Merge the fix', minutes: 60 })
   const denied: Approval = { ...approval, state: 'denied', decidedAt: new Date().toISOString(),

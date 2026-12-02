@@ -20,11 +20,15 @@ const Text = (max: number) => z.string().trim().max(max).default('')
 const Path = z.string().trim().max(260).refine(value => value === '' || value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
   || value.startsWith('\\\\'), 'An absolute path, or empty to use the ticket workspace').default('')
 const Keywords = z.array(z.string().trim().min(1).max(48)).max(12).default([])
+/** A teammate name: any letters (Chinese included), digits, dashes or underscores; "lead" stays reserved for the Lead. */
+const Handle = z.string().trim().max(40).regex(/^[\p{L}\p{N}_-]{1,40}$/u)
 /** A digital employee profile: the role, standing instructions, skills, notes and workspace it executes tickets under. */
 export interface Waker {
   id: string
   name: string
   role: string
+  /** Teammate name shown in Agent Teams; defaults to the employee's own name. */
+  handle?: string
   brief: string
   instruction: string
   directory: string
@@ -84,12 +88,14 @@ const RoleMemoryScopesSchema = z.object({
 const RoleApprovalSchema = z.object({
   tier: z.enum(['standard', 'elevated', 'critical']),
   escalated: z.array(z.enum(['tag', 'release', 'publish', 'destructive', 'system', 'rewrite-history'])).max(6),
-  quorum: z.number().int().min(1).max(5), expiresMinutes: z.number().int().min(1).max(1440),
+  quorum: z.number().int().min(1).max(5), expiresMinutes: z.number().int().min(0).max(1440),
   reason: z.string().trim().min(1).max(300),
 }).strict()
 const RoleBudgetSchema = z.object({
-  maxTokens: z.number().int().positive(), maxMinutes: z.number().int().positive(),
-  maxCostCny: z.number().positive().optional(), maxCostUsd: z.number().positive().optional(),
+  // Zero means "no ceiling configured". A budget is an opt-in control that the user sets,
+  // never a default that silently stops a ticket.
+  maxTokens: z.number().int().nonnegative(), maxMinutes: z.number().int().nonnegative(),
+  maxCostCny: z.number().nonnegative().optional(), maxCostUsd: z.number().nonnegative().optional(),
 }).strict().transform(({ maxTokens, maxMinutes, maxCostCny, maxCostUsd }) => ({
   maxTokens, maxMinutes,
   // Legacy profiles stored a USD ceiling; convert at the documented planning rate once,
@@ -119,6 +125,7 @@ const RoleProfileSchema = z.object({
 export const WakerDraftSchema = z.object({
   name: Name,
   role: Name,
+  handle: Handle.optional().or(z.literal('').transform(() => undefined)),
   brief: Text(160),
   instruction: Text(4000),
   directory: Path,
@@ -174,8 +181,38 @@ export interface Profile {
 const isWaker = (value: unknown): value is Waker => !!value && typeof value === 'object' && 'name' in value && 'role' in value
 const isGroup = (value: unknown): value is WakerGroup => !!value && typeof value === 'object' && 'leaderId' in value && 'memberIds' in value
 
-/** A model-facing teammate name for a Waker: lower-kebab-case, stable across tickets, at most 64 characters. */
-export const teammateName = (waker: Pick<Waker, 'id'>): string => `w-${waker.id.replace(/^w-/, '').slice(0, 12)}`
+/**
+ * The model-facing teammate name for an employee: the name a person set, otherwise the employee's own name. Agent Teams'
+ * name pattern accepts letters (Chinese included), digits, dashes and underscores, so "前端工程师" survives unchanged;
+ * punctuation, spaces and slashes become dashes and the name is kept unique per group by {@link teammateNames}.
+ */
+const TEAMMATE_NAME = /^(?!lead$)[\p{L}\p{N}_-]{1,64}$/u
+const asTeammateName = (value: string): string => value.normalize('NFC')
+  .replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '')
+  .slice(0, 64).replace(/-+$/g, '')
+export const roleHandle = (waker: Pick<Waker, 'name' | 'role' | 'roleProfile' | 'handle'>): string => {
+  const explicit = waker.handle?.trim()
+  if (explicit && explicit !== 'lead' && TEAMMATE_NAME.test(explicit)) return explicit
+  const named = asTeammateName(waker.name)
+  if (named && named !== 'lead') return named
+  const evalId = waker.roleProfile?.evals?.[0]?.replace(/-\d+$/, '')
+  return evalId && TEAMMATE_NAME.test(evalId) ? evalId : 'worker'
+}
+/** Teammate names for one group, resolved in member order so two employees sharing a handle stay distinguishable. */
+export const teammateNames = (members: Pick<Waker, 'id' | 'name' | 'role' | 'roleProfile' | 'handle'>[]): Map<string, string> => {
+  const taken = new Set<string>(), names = new Map<string, string>()
+  for (const member of members) {
+    const handled = roleHandle(member)
+    const base = handled === 'lead' ? 'lead-employee' : handled
+    let name = base, index = 2
+    while (taken.has(name)) name = `${base}-${index++}`
+    taken.add(name)
+    names.set(member.id, name)
+  }
+  return names
+}
+/** The name one employee is spawned under on its own; a group resolves collisions through {@link teammateNames}. */
+export const teammateName = (waker: Pick<Waker, 'id' | 'name' | 'role' | 'roleProfile' | 'handle'>): string => roleHandle(waker)
 const cleanText = (value: string): string => value.replace(/\s+/g, ' ').trim()
 const now = (): string => new Date().toISOString()
 
@@ -369,7 +406,8 @@ export function profilePrompt(profile: Profile, flow?: FlowStage): string {
     roleProfile?.knowledge.length && `Knowledge to consult: ${roleProfile.knowledge.join(', ')}.`,
     roleProfile && `Grounded sources: ${Object.entries(roleProfile.knowledgeSources).map(([label, source]) => `${label} → ${source.path}#${source.section}`).join('; ')}. Cite the path when you use one; if a source cannot be opened, stop and report.`,
     roleProfile && `Memory scopes: working ${roleProfile.memoryScopes.working.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.working.write ? 'write' : 'no-write'} ${roleProfile.memoryScopes.working.ttlHours ?? 0}h; episodic ${roleProfile.memoryScopes.episodic.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.episodic.write ? 'write' : 'no-write'} ${roleProfile.memoryScopes.episodic.ttlDays ?? 0}d; semantic ${roleProfile.memoryScopes.semantic.read ? 'read' : 'no-read'}/${roleProfile.memoryScopes.semantic.write ? 'write' : 'no-write'}${roleProfile.memoryScopes.semantic.requiresSource ? ' with a cited source' : ''}. Never turn a temporary inference into long-term memory.`,
-    roleProfile && `Ticket budget: ${roleProfile.budget.maxTokens} tokens, ${roleProfile.budget.maxMinutes} minutes, ¥${roleProfile.budget.maxCostCny}. Close out before the limit and hand over unfinished work.`,
+    roleProfile && (roleProfile.budget.maxTokens > 0 || roleProfile.budget.maxMinutes > 0 || roleProfile.budget.maxCostCny > 0)
+      && `Ticket budget: ${roleProfile.budget.maxTokens} tokens, ${roleProfile.budget.maxMinutes} minutes, ¥${roleProfile.budget.maxCostCny}. This ceiling exists because the user set it; close out before the limit and hand over unfinished work.`,
     roleProfile?.evals.length && `Certification evals for this role: ${roleProfile.evals.join(', ')}.`,
     !roleProfile && skillNames.length && `Skills this role must load before planning: ${skillNames.join(', ')}. Call the skill tool for each one, use its workflow, and say which skills you actually loaded; never claim a skill you did not load.`,
     roleProfile && optionalSkills.length && `Skill catalogue for this role: ${optionalSkills.join(', ')}. After reading the ticket and the repository, classify the surface (web landing, web app, admin/back-office dashboard, mobile app UI, Android/iOS native UI, redesign/UI audit, or API/backend). Then load only the 1-3 catalogue skills whose triggers match; do not load the whole catalogue. Use frontend-task-router first when the surface is mixed or unclear, and state the surface plus the skills loaded and why.`,
@@ -381,7 +419,8 @@ export function profilePrompt(profile: Profile, flow?: FlowStage): string {
       profile.brief && `Remit: ${profile.brief}`, shared, 'Work only within this remit; report work outside it as dropped.']
       .filter(Boolean).join('\n')
   }
-  const members = profile.members.map(item => `- ${teammateName(item)} = ${item.name} (${item.role})${item.brief ? ` — ${item.brief}` : ''}`)
+  const names = teammateNames(profile.members)
+  const members = profile.members.map(item => `- ${names.get(item.id)} = ${item.name} (${item.role})${item.brief ? ` — ${item.brief}` : ''}`)
   const lead = profile.members[0]!
   return ['Digital employee group:', `You are the Lead of "${profile.name}", acting as ${lead.name} (${lead.role}).`,
     profile.brief && `Group remit: ${profile.brief}`,

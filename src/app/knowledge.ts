@@ -2,8 +2,9 @@
  * Knowledge freshness and retrieval.
  *
  * The registry already names an owner and an expected shelf life for every label. This module turns that metadata into
- * a runtime decision: file age decides fresh/stale/expired, expired sources never enter a result, and every hit carries
- * the exact path#section plus the age a worker must cite. There is no model-side freshness guesswork.
+ * a runtime decision: the day a person last confirmed the document — its `lastVerified:` line, or its mtime when it has
+ * none — decides fresh/stale/expired, expired sources never enter a result, and every hit carries the exact
+ * path#section plus the age a worker must cite. There is no model-side freshness guesswork.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
@@ -18,6 +19,8 @@ export interface KnowledgeStatus {
   owner: string
   freshnessDays: number
   ageDays?: number
+  /** The day a person last confirmed this document, from its `lastVerified:` line; the freshness clock's real anchor. */
+  lastVerifiedAt?: string
   freshness: Freshness
   warning?: string
 }
@@ -29,6 +32,7 @@ export interface KnowledgeHit {
   owner: string
   freshness: Freshness
   ageDays?: number
+  lastVerifiedAt?: string
   score: number
   snippet: string
   warning?: string
@@ -42,6 +46,18 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const MAX_FILE = 400_000
 const URL = /^https?:\/\//i
 const HEADING = /^(#{1,6})\s+(.+?)\s*$/gm
+/** A document states when a person last confirmed it; the freshness clock then runs from that day, not from its mtime. */
+const VERIFIED = /^[\s>*-]*last[\s_-]*verified\s*[:=]\s*["']?(\d{4}-\d{2}-\d{2})/im
+
+/** The day a document was last confirmed, when it says so in its head. A malformed or impossible day reads as absent. */
+export function lastVerifiedOf(head: string): string | undefined {
+  const match = VERIFIED.exec(head)
+  if (!match) return undefined
+  const day = match[1]!
+  const parsed = new Date(`${day}T00:00:00Z`)
+  // A day like 2026-02-30 parses by rolling over; only a day that round-trips was written on purpose.
+  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== day ? undefined : day
+}
 
 const ageDaysOf = (mtimeMs: number, now: Date): number => Math.max(0, Math.floor((now.getTime() - mtimeMs) / DAY_MS))
 
@@ -89,7 +105,7 @@ const countOf = (haystack: string, needle: string): number => {
   return count
 }
 
-/** File-backed knowledge retrieval: freshness by mtime, deterministic ranking, expired sources excluded. */
+/** File-backed knowledge retrieval: freshness by stated verification day (mtime only as a fallback), deterministic ranking, expired sources excluded. */
 export class KnowledgeIndex {
   private readonly root: string
   private readonly audit?: KnowledgeAudit
@@ -107,6 +123,21 @@ export class KnowledgeIndex {
     return existsSync(target) ? target : undefined
   }
 
+  /** The document's head, where a `lastVerified:` line says when a person last confirmed it. */
+  private verifiedOf(file: string): string | undefined {
+    try { return lastVerifiedOf(readFileSync(file, 'utf8').slice(0, 4096)) } catch { return undefined }
+  }
+
+  /** Days since a document was confirmed: from its stated day when it has one, else from its mtime. */
+  private ageOf(file: string, now: Date): { ageDays: number; lastVerifiedAt?: string } {
+    const lastVerifiedAt = this.verifiedOf(file)
+    if (lastVerifiedAt) {
+      const at = Date.parse(`${lastVerifiedAt}T00:00:00Z`)
+      return { ageDays: Math.max(0, Math.floor((now.getTime() - at) / DAY_MS)), lastVerifiedAt }
+    }
+    return { ageDays: ageDaysOf(statSync(file).mtimeMs, now) }
+  }
+
   /** Freshness for every label this role owns; expired rows are still listed so the panel can show what was excluded. */
   status(profile: RoleProfile, now = new Date()): KnowledgeStatus[] {
     return Object.entries(profile.knowledgeSources).map(([label, source]) => {
@@ -115,13 +146,14 @@ export class KnowledgeIndex {
       const file = this.fileOf(source.path)
       if (!file) return { label, path: source.path, section: source.section, owner: source.owner,
         freshnessDays: source.freshnessDays, freshness: 'expired' as const, warning: 'source file is missing' }
-      const ageDays = ageDaysOf(statSync(file).mtimeMs, now)
+      const { ageDays, lastVerifiedAt } = this.ageOf(file, now)
       const freshness = freshnessOf(ageDays, source.freshnessDays)
+      const anchor = lastVerifiedAt ? `last verified on ${lastVerifiedAt}` : `file mtime is ${ageDays} days old`
       const warning = freshness === 'fresh' ? undefined : freshness === 'stale'
-        ? `last review was ${ageDays} days ago; the shelf life is ${source.freshnessDays} days`
-        : `excluded: last review was ${ageDays} days ago, over twice the ${source.freshnessDays}-day shelf life`
+        ? `${anchor}; the shelf life is ${source.freshnessDays} days`
+        : `excluded: ${anchor}, over twice the ${source.freshnessDays}-day shelf life`
       return { label, path: source.path, section: source.section, owner: source.owner, freshnessDays: source.freshnessDays,
-        ageDays, freshness, ...(warning ? { warning } : {}) }
+        ageDays, ...(lastVerifiedAt ? { lastVerifiedAt } : {}), freshness, ...(warning ? { warning } : {}) }
     }).sort((a, b) => a.label.localeCompare(b.label))
   }
 
@@ -148,7 +180,8 @@ export class KnowledgeIndex {
       score += (body ? 1 : 0) * 2
       if (state.freshness === 'stale') score -= 15
       hits.push({ label, path: source.path, section: source.section, owner: source.owner,
-        freshness: state.freshness, ...(state.ageDays !== undefined ? { ageDays: state.ageDays } : {}), score,
+        freshness: state.freshness, ...(state.ageDays !== undefined ? { ageDays: state.ageDays } : {}),
+        ...(state.lastVerifiedAt ? { lastVerifiedAt: state.lastVerifiedAt } : {}), score,
         snippet: body ? snippetOf(section, query) : 'Source file is unreadable; open the path before citing it.',
         ...(state.warning ? { warning: state.warning } : {}) })
     }

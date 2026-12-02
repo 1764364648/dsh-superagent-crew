@@ -1,0 +1,5 @@
+{"at":"2026-11-30T09:12:04.000Z","ticket":"trace-demo-1","tool":"pwsh","command":"git status --short --branch","decision":"allow"}
+{"at":"2026-11-30T09:12:31.000Z","ticket":"trace-demo-1","tool":"pwsh","command":"node_modules\\typescript\\bin\\tsc --noEmit","decision":"allow"}
+{"at":"2026-11-30T09:13:02.000Z","ticket":"trace-demo-1","tool":"pwsh","command":"node_modules\\vitest\\vitest.mjs run tests/handoff.spec.ts","decision":"allow"}
+{"at":"2026-11-30T09:14:10.000Z","ticket":"trace-demo-2","tool":"pwsh","command":"Get-Content -LiteralPath 'src/app/handoff.ts'","decision":"allow"}
+{"at":"2026-11-30T09:14:50.000Z","ticket":"trace-demo-2","tool":"pwsh","command":"git tag demo-release","decision":"deny","reason":"This tag command is held by the governance approval gate. It has NOT run. A person must approve it in the Governance panel; then retry the exact same command. Do not work around the gate."}

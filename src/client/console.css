@@ -302,6 +302,16 @@ button.ct-metric:hover { background: color-mix(in srgb, var(--ct-accent) 5%, tra
 .ct-gate-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ct-gate-title { font-size: 12.5px; font-weight: 600; }
 .ct-gate-note { font-size: 11px; line-height: 16px; color: var(--ct-dim); }
+.ct-gate-human { border-left: 2px solid color-mix(in srgb, var(--ct-live) 65%, transparent); padding-left: 7px; color: var(--dsw-alias-label-secondary); }
+.ct-gate-before { display: grid; gap: 4px; padding: 7px 8px; border-radius: 5px; background: var(--ct-sunk); border: 1px solid var(--ct-line); }
+.ct-gate-before-lead { font-size: 10.5px; letter-spacing: .03em; color: var(--ct-dim); }
+.ct-gate-before ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.ct-gate-before li { font-size: 11.5px; line-height: 16px; color: var(--dsw-alias-label-primary); }
+.ct-gate-before-role { font-size: 11px; color: var(--ct-dim); }
+.ct-gate-before-text { margin-top: 1px; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.ct-gate-before-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 3px; font-size: 10.5px; color: var(--ct-faint); font-family: var(--ct-mono); }
+.ct-gate-before-own { display: grid; gap: 2px; padding-top: 5px; border-top: 1px dashed var(--ct-line); }
+.ct-gate-before-empty { margin: 0; font-size: 11px; color: var(--ct-faint); }
 .ct-gate-judge { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .ct-gate-judge .dt-input { flex: 1; min-width: 120px; }
 .ct-dag { table-layout: fixed; min-width: 680px; } .ct-dag td:nth-child(6) .dt-btn { margin-top: 4px; }
@@ -314,6 +324,19 @@ button.ct-metric:hover { background: color-mix(in srgb, var(--ct-accent) 5%, tra
 .ct-dag-title { font-size: 12.5px; font-weight: 500; color: var(--dsw-alias-label-primary); }
 .ct-dag-text { font-size: 11px; line-height: 16px; color: var(--ct-faint); }
 .ct-dag-role { display: none; margin-top: 2px; font-size: 10.5px; line-height: 15px; color: var(--ct-faint); }
+/* One line per stage that answers "这一棒到底改了什么": hand-in text, commit, and the files it touched. */
+.ct-dag-delivery > td { padding-top: 0; border-top: 0; }
+.ct-dag-delivery-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ct-dag-delivery-lead { font-size: 10.5px; font-weight: 500; color: var(--ct-faint); }
+.ct-dag-delivery-text { margin: 3px 0 0; font-size: 11.5px; line-height: 16px; color: var(--dsw-alias-label-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ct-dag-delivery[data-state="blocked"] .ct-dag-delivery-text { color: var(--dsw-alias-state-error-primary); }
+.ct-dag-delivery-more > summary { cursor: pointer; list-style: none; }
+.ct-dag-delivery-more > summary::-webkit-details-marker { display: none; }
+.ct-dag-delivery-more > summary::after { content: " 展开全文"; color: var(--ct-faint); font-size: 10.5px; }
+.ct-dag-delivery-more[open] > summary::after { content: " 收起"; }
+.ct-dag-delivery-full { margin: 4px 0 0; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: inherit; font-size: 11.5px; line-height: 17px; color: var(--dsw-alias-label-primary); }
+.ct-dag-files { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .ct-events { display: flex; flex-direction: column; }
 .ct-event { display: grid; grid-template-columns: 122px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--ct-line); font-size: 11.5px; line-height: 17px; color: var(--ct-dim); }
 .ct-event:last-child { border-bottom: 0; }

@@ -7,6 +7,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Store } from '../src/app/store.ts'
 import { KV } from '../src/kv.ts'
 import { proposeStaffing, STAFFING_SYSTEM_PROMPT } from '../src/app/staffing.ts'
+import { requiredAssuranceRoles } from '../src/app/projects.ts'
+import { listWakers } from '../src/app/wakers.ts'
 
 let directory: string
 let store: Store
@@ -32,7 +34,8 @@ beforeEach(() => {
 })
 afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
 
-const contextWith = (answers: string[]): Context => {
+const contextWith = (answers: string[], usage?: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number;
+  cacheWriteTokens?: number; totalTokens?: number; updatedAt?: string }): Context => {
   let call = 0
   return {
     llm: {
@@ -42,6 +45,7 @@ const contextWith = (answers: string[]): Context => {
         const text = answers[Math.min(call, answers.length - 1)] ?? ''
         call += 1
         yield { type: 'text-delta', index: 0, text }
+        if (usage) yield { type: 'usage', usage }
         yield { type: 'finish', reason: { kind: 'stop' } }
       })(),
     },
@@ -49,9 +53,10 @@ const contextWith = (answers: string[]): Context => {
 }
 
 const answer = (team: { role: string; wakerId: string }[], rationale = '按需求点名',
-  order?: string[], orderReason = ''): string =>
-  JSON.stringify({ team: team.map(entry => ({ ...entry, reason: '职责匹配' })), rationale,
-    ...(order ? { order } : {}), ...(orderReason ? { orderReason } : {}) })
+  order?: string[], orderReason = '', removed: { role: string; why: string }[] = []): string =>
+  JSON.stringify({ work: team.map((entry, index) => ({ deliverable: `${entry.role} 负责的交付物 ${index + 1}`,
+    role: entry.role })), team: team.map(entry => ({ ...entry, reason: '职责匹配' })), removed, rationale,
+  ...(order ? { order } : {}), ...(orderReason ? { orderReason } : {}) })
 
 const validTeam = [
   { role: 'pm', wakerId: 'w-pm' },
@@ -78,6 +83,11 @@ it('states that the project manager decides the team, except the independent rev
   expect(STAFFING_SYSTEM_PROMPT).toContain('由这些事实推导人数')
   expect(STAFFING_SYSTEM_PROMPT).toContain('项目范围越大')
   expect(STAFFING_SYSTEM_PROMPT).not.toContain('7±2')
+  // The prompt must actively push back on a pasted standard roster and explain that a missing seat waives its gate.
+  expect(STAFFING_SYSTEM_PROMPT).toContain('不要凑')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('门禁按岗位动态生成')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('每个岗位必须独自负责至少一项交付物')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('最后做一次减法')
 })
 
 it('accepts a model answer that names every employee, and records the ids', async () => {
@@ -88,6 +98,25 @@ it('accepts a model answer that names every employee, and records the ids', asyn
   expect(staffing.roles).toEqual(['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release'])
   expect(staffing.assignments).toEqual(validTeam)
   expect(staffing.rationale).toContain('七个人各管一段')
+})
+
+it('resolves employees referenced by roster number instead of an internal id', async () => {
+  const numbered = [
+    { role: 'pm', wakerId: '1' },
+    { role: 'tech-lead', wakerId: '2' },
+    { role: 'implementer', wakerId: '#3' },
+    { role: 'reviewer', wakerId: '6' },
+    { role: 'qa', wakerId: '7' },
+    { role: 'devops', wakerId: '8' },
+    { role: 'release', wakerId: '9' },
+  ]
+  const staffing = await proposeStaffing(contextWith([answer(numbered, '按名单编号点名七个人')]), store,
+    { requirement: '给导出功能加一个开关，别影响现有导出' })
+  // Numbers are resolved against the roster order the prompt itself was built from, so the expectation is derived
+  // from that same list instead of a hard-coded order.
+  const roster = listWakers(store).filter(waker => waker.enabled)
+  expect(staffing.assignments).toEqual(numbered.map((entry, index) => ({
+    role: entry.role, wakerId: roster[Number(entry.wakerId.replace('#', '')) - 1]!.id })))
 })
 
 it('refuses a one-person team because review and QA cannot be omitted', async () => {
@@ -178,4 +207,153 @@ it('rejects an order that leaves out one of the implementation seats', async () 
   ])
   await expect(proposeStaffing(ctx, store, { requirement: '做一个任务看板', type: 'feature' }))
     .rejects.toThrow('order 必须恰好按先后顺序列出它们')
+})
+
+it('refuses a seat that owns no deliverable instead of accepting head-count padding', async () => {
+  const padded = JSON.stringify({
+    work: [{ deliverable: '导出开关实现', role: 'implementer' }, { deliverable: '独立审查导出 diff', role: 'reviewer' },
+      { deliverable: '导出回归与构建', role: 'qa' }],
+    team: [{ role: 'implementer', wakerId: 'w-dev', reason: '实现' }, { role: 'pm', wakerId: 'w-pm', reason: '盯进度' },
+      { role: 'reviewer', wakerId: 'w-review', reason: '审查' }, { role: 'qa', wakerId: 'w-qa', reason: '测试' }],
+    rationale: '四个人',
+  })
+  await expect(proposeStaffing(contextWith([padded, padded]), store,
+    { requirement: '给导出功能加一个开关' })).rejects.toThrow('没有对应工作块')
+})
+
+it('subtracts a mergeable seat during the audit pass and keeps the smaller team', async () => {
+  const first = answer(validTeam, '七个人各管一段')
+  const audited = answer([{ role: 'pm', wakerId: 'w-pm' },
+    { role: 'implementer', wakerId: 'w-dev' }, { role: 'reviewer', wakerId: 'w-review' },
+    { role: 'qa', wakerId: 'w-qa' }], '审计后只留产品、实现、审查和 QA',
+  undefined, '', [
+    { role: 'tech-lead', why: '并进 implementer，没有架构方案要出' },
+    { role: 'devops', why: '没有部署动作，不需要' },
+    { role: 'release', why: '这次不上线，不需要' },
+  ])
+  const staffing = await proposeStaffing(contextWith([first, audited]), store,
+    { requirement: '给导出功能加一个开关，别影响现有导出' })
+  expect(staffing.roles).toEqual(['pm', 'implementer', 'reviewer', 'qa'])
+  expect(staffing.rationale).toContain('合并掉')
+  expect(staffing.removed?.map(entry => entry.role)).toEqual(['tech-lead', 'devops', 'release'])
+  expect(staffing.work?.map(entry => entry.role)).toEqual(['pm', 'implementer', 'reviewer', 'qa'])
+})
+
+it('keeps the first valid answer when the audit pass comes back malformed', async () => {
+  const staffing = await proposeStaffing(contextWith([answer(validTeam, '七个人各管一段'), '这次不是 JSON']), store,
+    { requirement: '给导出功能加一个开关' })
+  expect(staffing.roles).toEqual(['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'devops', 'release'])
+})
+
+it('does not force a security seat onto a high-risk requirement', async () => {
+  const staffing = await proposeStaffing(contextWith([answer([
+    { role: 'pm', wakerId: 'w-pm' },
+    { role: 'implementer', wakerId: 'w-be' },
+    { role: 'reviewer', wakerId: 'w-review' },
+    { role: 'qa', wakerId: 'w-qa' },
+  ], '安全规范由实现者执行，没有独立安全交付')]), store,
+  { requirement: '线上数据库迁移，数据不能丢，必须带回滚预案', risk: 'high' })
+  expect(staffing.roles).not.toContain('security')
+  expect(staffing.roles).toEqual(['pm', 'implementer', 'reviewer', 'qa'])
+  expect(requiredAssuranceRoles('high', 'security')).toEqual(['reviewer', 'qa'])
+})
+
+const contextSpying = (maxTokens?: number): { context: Context; seen: Record<string, unknown>[] } => {
+  const seen: Record<string, unknown>[] = []
+  return {
+    seen,
+    context: {
+      llm: {
+        listProviders: () => [{ id: 'deepseek-official', label: 'DeepSeek' }],
+        listModels: async () => [{ id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro' }],
+        resolveCallConfig: async ({ provider, model }: { provider: string; model: string }) =>
+          ({ provider, model, ...(maxTokens ? { maxTokens } : {}) }),
+        stream: (options: Record<string, unknown>) => (async function* () {
+          seen.push(options)
+          yield { type: 'text-delta', index: 0, text: answer(validTeam) }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        })(),
+      },
+    } as unknown as Context,
+  }
+}
+
+it('forwards the output ceiling the user configured on the model', async () => {
+  const { context, seen } = contextSpying(12_000)
+  await proposeStaffing(context, store, { requirement: '给导出功能加一个开关' })
+  expect(seen.length).toBeGreaterThan(0)
+  expect(seen.every(entry => entry.maxTokens === 12_000)).toBe(true)
+})
+
+it('sends no output ceiling at all when the user configured none', async () => {
+  const { context, seen } = contextSpying()
+  await proposeStaffing(context, store, { requirement: '给导出功能加一个开关' })
+  expect(seen.every(entry => !('maxTokens' in entry))).toBe(true)
+})
+
+it('records what the two calls actually cost, month and staffing buckets alike', () => {
+  const usage = { inputTokens: 401, outputTokens: 11894, cacheReadTokens: 4992, cacheWriteTokens: 0,
+    totalTokens: 17287, updatedAt: '2026-12-02T15:23:56.000Z' }
+  const context = contextWith([answer(validTeam), answer(validTeam)], usage)
+  return proposeStaffing(context, store, { requirement: '给导出功能加一个开关' }).then(() => {
+    // Two calls per proposal (the seat plan and the subtraction pass), so the bucket holds both.
+    expect(store.get(KV.governance.staffing)?.outputTokens).toBe(11894 * 2)
+    expect(store.get(KV.governance.staffing)?.totalTokens).toBe(17287 * 2)
+    expect(store.get(KV.governance.month)?.outputTokens).toBe(11894 * 2)
+  })
+})
+
+const contextWithCatalog = (ids: string[]): { context: Context; seen: Record<string, unknown>[] } => {
+  const seen: Record<string, unknown>[] = []
+  return {
+    seen,
+    context: {
+      llm: {
+        listProviders: () => [{ id: 'deepseek-official', label: 'DeepSeek' }],
+        listModels: async () => ids.map(id => ({ id, label: id })),
+        resolveCallConfig: async ({ provider, model }: { provider: string; model: string }) => ({ provider, model }),
+        stream: (options: Record<string, unknown>) => (async function* () {
+          seen.push(options)
+          yield { type: 'text-delta', index: 0, text: answer(validTeam) }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        })(),
+      },
+    } as unknown as Context,
+  }
+}
+
+it('runs the cheap flash line by default, pro only when the catalogue has no flash at all', async () => {
+  const { context, seen } = contextWithCatalog(['deepseek-flash', 'deepseek-v4-pro'])
+  await proposeStaffing(context, store, { requirement: '给导出功能加一个开关' })
+  expect(seen.length).toBeGreaterThan(0)
+  expect(seen.every(entry => entry.model === 'deepseek-flash')).toBe(true)
+})
+
+it('does not pick pro just because it is listed first', async () => {
+  const { context, seen } = contextWithCatalog(['deepseek-v4-pro', 'deepseek-flash'])
+  await proposeStaffing(context, store, { requirement: '给导出功能加一个开关' })
+  expect(seen.every(entry => entry.model === 'deepseek-flash')).toBe(true)
+})
+
+it('states that the product seat defines the spec before head-count on product work', () => {
+  expect(STAFFING_SYSTEM_PROMPT).toContain('产品定义岗')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('pm 排在它们前面')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('技术实现路径归 tech-lead')
+  // Anthropic's multi-agent guidance: split by context boundary, not by job label, or the handoffs cost more than work.
+  expect(STAFFING_SYSTEM_PROMPT).toContain('按上下文边界切，不按岗位标签切')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('不是人格设定')
+  expect(STAFFING_SYSTEM_PROMPT).toContain('交接越多')
+})
+
+it('refuses a feature team with no product seat, because the spec would never be written', async () => {
+  const team = withAssurance([{ role: 'implementer', wakerId: 'w-dev' }])
+  await expect(proposeStaffing(contextWith([answer(team, '一个人实现'), answer(team, '还是一个人')]), store,
+    { requirement: '做一个任务看板', type: 'feature' })).rejects.toThrow('缺产品经理')
+})
+
+it('leaves a bugfix free of the product seat when the acceptance is already fixed', async () => {
+  const team = withAssurance([{ role: 'implementer', wakerId: 'w-dev' }])
+  const staffing = await proposeStaffing(contextWith([answer(team, '先定位再修，验收是崩溃不再复现')]), store,
+    { requirement: '修复导出崩溃，崩溃不再复现即可', type: 'bugfix', risk: 'low' })
+  expect(staffing.roles).not.toContain('pm')
 })
