@@ -21,6 +21,9 @@ const projectState: Record<string, string> = { planned: '待立项确认', block
 const itemState: Record<string, string> = { pending: '待开始', ready: '可开始', active: '执行中', done: '已完成', blocked: '阻塞' }
 const gateState: Record<string, string> = { pending: '待过门', 'awaiting-review': '待判定', passed: '已通过', failed: '未通过',
   'awaiting-owner': '等你确认', waived: '不适用' }
+/** Server blocker lines carry raw gate states; show the same words the chips use. */
+const blockerLabel = (blocker: string): string =>
+  blocker.replace(/（当前：([a-z-]+)）/g, (_all, code: string) => `（现在${gateState[code] ?? code}）`)
 const checksState: Record<string, string> = { passed: '检查已通过', pending: '等待检查', failed: '检查未通过' }
 const checkKinds = ['typecheck', 'build', 'unit', 'integration', 'sast', 'secret', 'dependency', 'mutation', 'property',
   'differential', 'fuzz', 'formal'] as const
@@ -111,6 +114,7 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   const [selected, setSelected] = useState<string | undefined>()
   const [prUrl, setPrUrl] = useState('')
   const [gateEvidence, setGateEvidence] = useState<Record<string, string>>({})
+  const [digestOpenMap, setDigestOpen] = useState<Record<string, boolean>>({})
   const [programTitle, setProgramTitle] = useState('')
   const [programMode, setProgramMode] = useState<'sequential' | 'parallel'>('sequential')
   const [programTargets, setProgramTargets] = useState('')
@@ -606,53 +610,60 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
 
         <hr className="ct-divider" />
         <h3 className="ct-h2">评审门</h3>
-        <div className="ct-gates">{current.gates.map(gate => <div key={gate.id} className="ct-gate" data-state={gate.status}>
+        <div className="ct-gates">{current.gates.map(gate => {
+          const blockers = gate.blockers ?? []
+          const heldByUpstream = (gate.status === 'awaiting-review' || gate.status === 'awaiting-owner') && blockers.length > 0
+          const reason = humanGateReason(gate, current.type, current.risk, current.team ?? [])
+          const digest = reason ? gateUpstreamDigest(current, gate) : null
+          const digestOpen = digestOpenMap[gate.id] === true
+          const shownBefore = digest ? (digestOpen ? digest.before : digest.before.slice(0, 3)) : []
+          const hiddenBefore = digest ? Math.max(0, digest.before.length - shownBefore.length) : 0
+          return <div key={gate.id} className="ct-gate" data-state={heldByUpstream ? 'held' : gate.status}>
           <div className="ct-gate-head"><span className="ct-gate-title">{gate.label}</span>
-            <Chip tone={toneOfGate(gate.status)} label={gateState[gate.status] ?? gate.status} plain /></div>
-          {gate.status === 'awaiting-review' || gate.status === 'awaiting-owner'
-            ? gate.blockers && gate.blockers.length > 0 && <div className="ct-gate-blockers">
-              <span className="ct-gate-blocker-lead">还差</span>
-              <ul>{gate.blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul></div>
+            <Chip tone={heldByUpstream ? 'live' : toneOfGate(gate.status)} label={heldByUpstream ? '等上游门' : gateState[gate.status] ?? gate.status} plain /></div>
+          {heldByUpstream ? <div className="ct-gate-blockers">
+              <span className="ct-gate-blocker-lead">先过这些</span>
+              <ul>{blockers.map(blocker => <li key={blocker}>{blockerLabel(blocker)}</li>)}</ul></div>
             : gate.status === 'pending' && <p className="ct-gate-note">
               {gate.id === 'code-review' || gate.id === 'qa' || (gate.id === 'design' && current.type === 'bugfix')
                 ? '等前置工序交付，齐了就自动过门，不用人点'
                 : '等前置工序交付，齐了再由人给一条具名结论'}</p>}
-          {(gate.status === 'pending' || gate.status === 'awaiting-review' || gate.status === 'awaiting-owner')
-            && humanGateReason(gate, current.type, current.risk, current.team ?? [])
-            && !((gate.status === 'awaiting-review' || gate.status === 'awaiting-owner') && gate.blockers && gate.blockers.length > 0)
-            && <p className="ct-gate-note ct-gate-human">
-              {humanGateReason(gate, current.type, current.risk, current.team ?? [])}</p>}
-          {humanGateReason(gate, current.type, current.risk, current.team ?? []) && (() => {
-            const digest = gateUpstreamDigest(current, gate)
-            return <div className="ct-gate-before">
-              <span className="ct-gate-before-lead">这个门在判什么：前面这些交付已落地</span>
-              {digest.before.length ? <ol>{digest.before.map(entry => <li key={entry.itemId}>
-                <b>{entry.index + 1}. {entry.title}</b><span className="ct-gate-before-role"> · {entry.roleName}</span>
-                {entry.summary && <div className="ct-gate-before-text">{entry.summary}</div>}
-                {entry.commit || entry.files.length
-                  ? <div className="ct-gate-before-meta">
-                    {entry.commit && <Tag>{entry.commit}</Tag>}
-                    {entry.stat && <span>{entry.stat}</span>}
-                    {entry.files.slice(0, 6).map(file => <Tag key={file}>{file}</Tag>)}</div> : null}
-              </li>)}</ol> : <p className="ct-gate-before-empty">前面还没有已交付的一棒。</p>}
-              {digest.own.map(entry => <div key={entry.itemId} className="ct-gate-before-own">
-                <span className="ct-gate-before-role">本门这一棒（{entry.roleName}）交的是</span>
-                {entry.summary && <div className="ct-gate-before-text">{entry.summary}</div>}</div>)}
-            </div>
-          })()}
+          {heldByUpstream && <ul className="ct-gate-note ct-gate-held">
+            {blockers.some(blocker => blocker.includes('安全门不存在'))
+              && <li>高风险项缺安全岗：立项时补安全岗位，或把风险降为中/低；安全门不会靠人签字绕过</li>}
+            <li>这一棒已交完，但上游门没过，还没有可签的东西；上游门一过，这里出现签字框和「通过 / 不通过」</li></ul>}
+          {reason && !heldByUpstream && <p className="ct-gate-note ct-gate-human">{reason}</p>}
+          {digest && <div className="ct-gate-before" data-open={digestOpen ? 'true' : 'false'}>
+            <span className="ct-gate-before-lead">这个门在判什么：前面这些交付已落地</span>
+            {digest.before.length ? <ol>{shownBefore.map(entry => <li key={entry.itemId}>
+              <b>{entry.index + 1}. {entry.title}</b><span className="ct-gate-before-role"> · {entry.roleName}</span>
+              {entry.summary && <div className="ct-gate-before-text">{entry.summary}</div>}
+              {entry.commit || entry.files.length
+                ? <div className="ct-gate-before-meta">
+                  {entry.commit && <Tag>{entry.commit}</Tag>}
+                  {entry.stat && <span>{entry.stat}</span>}
+                  {entry.files.slice(0, 6).map(file => <Tag key={file}>{file}</Tag>)}</div> : null}
+            </li>)}</ol> : <p className="ct-gate-before-empty">前面还没有已交付的一棒。</p>}
+            {hiddenBefore > 0 && <button type="button" className="ct-gate-before-toggle"
+              onClick={() => setDigestOpen({ ...digestOpenMap, [gate.id]: true })}>展开其余 {hiddenBefore} 棒</button>}
+            {digestOpen && digest.before.length > 3 && <button type="button" className="ct-gate-before-toggle"
+              onClick={() => setDigestOpen({ ...digestOpenMap, [gate.id]: false })}>收起</button>}
+            {digest.own.map(entry => <div key={entry.itemId} className="ct-gate-before-own">
+              <span className="ct-gate-before-role">本门这一棒（{entry.roleName}）交的是</span>
+              {entry.summary && <div className="ct-gate-before-text">{entry.summary}</div>}</div>)}
+          </div>}
           {(gate.requiredApprovals ?? 1) > 1 && <p className="ct-gate-note">
             多签 {(gate.approvals ?? []).length}/{gate.requiredApprovals}：{(gate.approvals ?? []).map(item => item.actor).join('、') || '尚无签字'}</p>}
           {gate.evidence && <p className="ct-gate-note">{gate.decision === 'failed' ? '不通过' : '通过'}：{gate.evidence}</p>}
           {gate.decision === 'passed' && gate.decidedBy === 'auto' && <p className="ct-gate-note">
             自动过门（{gate.decidedAt ? at(gate.decidedAt) : ''}）：岗位已交付、证据齐备，人只在发布时签字</p>}
-          {(gate.status === 'awaiting-review' || gate.status === 'awaiting-owner')
-            && !(gate.blockers && gate.blockers.length > 0) && <div className="ct-gate-judge">
+          {!heldByUpstream && (gate.status === 'awaiting-review' || gate.status === 'awaiting-owner') && <div className="ct-gate-judge">
             <Input value={gateEvidence[gate.id] ?? ''} placeholder="证据或理由（拒绝必填）"
               onChange={event => setGateEvidence({ ...gateEvidence, [gate.id]: event.target.value })} />
             <Button size="sm" variant="outline" disabled={busy} onClick={() => judgeGate(current.id, gate.id, 'approved')}>通过</Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => judgeGate(current.id, gate.id, 'denied')}>不通过</Button>
           </div>}
-        </div>)}</div>
+        </div>})}</div>
 
         <hr className="ct-divider" />
         <h3 className="ct-h2">任务 DAG</h3>
