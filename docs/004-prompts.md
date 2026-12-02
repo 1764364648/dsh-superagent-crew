@@ -24,7 +24,7 @@
 | 共享指令与角色 | `runtime/shared`、`runtime/orchestrator`、`runtime/worker` |
 | 工作指令 | `runtime/subscriptions`、`runtime/replies`、`runtime/dispatch`、`runtime/work`、`runtime/admission` |
 | 交接指令 | `runtime/handoff/orchestrator`、`runtime/handoff/worker` |
-| 来源技能 | `skill/github` |
+| 来源技能 | `skill/github`、`skill/feishu` |
 | 生成段 | `runtime/environment`、`runtime/policy`、`runtime/policy/none` |
 
 生成段是可编辑模板，必须保留这些占位符：

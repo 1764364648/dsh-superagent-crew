@@ -73,10 +73,11 @@ Worker 的子 agent（含嵌套）用 DeepSeek Harness 的 `standard` 预设，�
 | `DSH_SUPERAGENT_GITHUB_REPOSITORY` | GitHub | 来源监听的仓库，`owner/name` |
 | `DSH_SUPERAGENT_GITHUB_ACCOUNT`、`DSH_SUPERAGENT_GITHUB_COMMIT_EMAIL` | GitHub | agent 账号及其提交邮箱 |
 | `DSH_SUPERAGENT_GITHUB_NUMBER`、`DSH_SUPERAGENT_GITHUB_PR_HEAD` | GitHub | 起始工单的 Issue 或 PR，以及 PR 的 head ref |
+| `DSH_SUPERAGENT_FEISHU_BOT`、`DSH_SUPERAGENT_FEISHU_CHAT` | 飞书 | 机器人和起始工单的群（工单不是从飞书来时为空） |
 
 工单相关的值来自它的目录和起始触发，其他值来自当前部署设置。只有面板能改执行环境设置；发给主 Session 的文本改不了已配置的 shell 命令。
 
-Worker 通过 agent 账号的 `gh` 访问 GitHub，通过机器人账号在聊天渠道上回复。被禁命令按名字调用即失败。
+Worker 通过 agent 账号的 `gh` 访问 GitHub，通过机器人账号在聊天渠道上回复；飞书来源启用时，同样以机器人身份在群里回复。被禁命令按名字调用即失败。
 
 这些包装和目录只是默认值，不是安全边界：worker 仍可以用绝对路径执行程序。
 

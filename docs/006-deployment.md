@@ -38,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File .\repo\scripts\windows-service.ps1 rest
 - GitHub CLI（`gh`）2.48 或更高。来源的 CLI 字段必须指向 `gh` 或 `lark-cli` 包装；宿主依赖它们的子命令和输出格式。
 - github.com 上的一个仓库；不支持 GitHub Enterprise Server。要为每张工单建检出，就保留一个本地克隆，让准备命令能从它加 worktree。仓库用了 Git LFS 就装 `git-lfs`。
 - DeepSeek Harness 配好模型提供商。除非评估或执行设置指定别的，dsh-superagent 用 profile 的默认模型。
-- 聊天渠道：平台上有一个应用或机器人——钉钉 Stream 模式的企业内部应用、@BotFather 建的 Telegram 机器人，或开放平台的 QQ 机器人。
+- 聊天渠道：平台上有一个应用或机器人——钉钉 Stream 模式的企业内部应用、@BotFather 建的 Telegram 机器人，或开放平台的 QQ 机器人。飞书另需一个带机器人能力的自建应用，拿它的 App ID 和 App Secret。
 
 ## 账号
 
@@ -64,6 +64,17 @@ powershell -ExecutionPolicy Bypass -File .\repo\scripts\windows-service.ps1 rest
 
 这三条是 bundle 真正注册的聊天渠道：`cordis.patch.yml` 里各有插件条目（默认禁用，部署时打开），来源页有卡片，带开关、凭据字段和点名缺什么的自检。钉钉用 Stream 模式，电报以机器人身份长轮询，QQ 连官方网关（机器人未审核时走沙箱）。凭据、各平台后台路径和验证步骤在 `聊天渠道接入指南.md`；保存卡片后重启一次服务，读卡片状态（`ready` 或缺哪个字段）。健康部署的 `/orchestrator/api/sources` 里这三条都是 `state: ready`。
 
+### 飞书（可选来源，默认关闭）
+
+飞书是上游自带的第二个来源，插件条目 `dsh-superagent-feishu`（`feishu-watch`）已经插在 `cordis.patch.yml` 里，带 `disabled: true`。去掉这一行再重启，来源页才出现飞书卡片；不启用时它不占卡片、也不连网。
+
+1. 建一个带机器人能力的自建应用，授予接收消息事件、读写群消息、读群成员的权限，然后发布版本。
+2. 事件订阅选 **长连接**（不需要公网回调地址），订阅 `im.message.receive_v1`。
+3. 把 **App ID**、**App Secret** 填进飞书卡片，保存后重启一次服务。来源通过开放平台 REST 读机器人、群和历史，通过长连接收事件。
+4. 卡片上的「接收的群」「其他群」「接收私聊」决定收哪些消息；策略页「能发起工作的飞书用户」填 `ou_` 开头的 open_id。
+5. 验证：在群里 @ 机器人或私聊它，概览应出现工单，agent 在原会话回复。
+
+飞书只做来源和回帖：agent 的回复发回原会话，且只发回还在接收的群，没有单独的推送通道。旧版的 `lark-cli` 方式仍可用，填卡片里的「lark-cli（可选）」。
 ### 桌面应用验收（可选）
 
 Windows 桌面验收不来自本仓库里的模块：它跑在宿主侧的 MCP 服务（`wincu`，`dsh-computer-use-win` 的 vendored 静态副本）上，本仓库提供技能、岗位提示词和工具白名单。把它接进 profile 的 `cordis.patch.yml`，工具列表保持该岗位允许的 14 个名字：

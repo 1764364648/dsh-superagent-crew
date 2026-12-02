@@ -16,6 +16,7 @@ without changing the bundle's tool surface.
   gateway) are inserted in `cordis.patch.yml`, appear as Source cards with a switch,
   credential fields and a verified state, and report `ready` on
   `GET /orchestrator/api/sources`. Credentials, the long-connection model and per-person authorization are in `聊天渠道接入指南.md`.
+- **The Feishu Source is kept as an optional Source, off by default**: `dsh-superagent-feishu` stays in `cordis.patch.yml` with `disabled: true`; enabling it needs the app App ID and App Secret, and replies go back to the original chat.
 - **Windows desktop application verification for `ui-operator`**
   (`src/app/sessions.ts`, `src/app/projects.ts`, `cordis.patch.yml`,
   `skills/desktop-app-verification/`): the role gate now carries
