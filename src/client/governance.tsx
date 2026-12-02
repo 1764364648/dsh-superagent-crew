@@ -610,6 +610,12 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
 
         <hr className="ct-divider" />
         <h3 className="ct-h2">评审门</h3>
+        {(current.status === 'awaiting-review' || current.status === 'awaiting-owner') && (() => {
+          const waiting = current.gates.find(gate => gate.status === 'awaiting-review' || gate.status === 'awaiting-owner')
+          return <p className="ct-gate-held ct-gate-wait" data-tone="live">
+            <b>项目停在这一道门上：{waiting?.label ?? '门禁判定'}。</b>
+            它的工序已经交完，下一棒不会派发——在下面这张门卡里填证据（拒绝要写理由）、点「通过」，或者点「不通过」打回重做，签完整条流水线自己接着跑。</p>
+        })()}
         <div className="ct-gates">{current.gates.map(gate => {
           const blockers = gate.blockers ?? []
           const heldByUpstream = (gate.status === 'awaiting-review' || gate.status === 'awaiting-owner') && blockers.length > 0

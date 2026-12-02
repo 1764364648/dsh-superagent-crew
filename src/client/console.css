@@ -315,6 +315,7 @@ button.ct-metric:hover { background: color-mix(in srgb, var(--ct-accent) 5%, tra
 .ct-gate-held { border-left: 2px solid color-mix(in srgb, var(--ct-live) 65%, transparent); padding-left: 7px; margin: 0; list-style: none; display: grid; gap: 3px; }
 .ct-gate-held li { position: relative; padding-left: 9px; }
 .ct-gate-held li::before { content: "·"; position: absolute; left: 0; }
+.ct-gate-wait { display: block; margin: 0 0 8px; font-size: 12px; line-height: 1.7; color: var(--ct-text); }
 .ct-gate-before-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 3px; font-size: 10.5px; color: var(--ct-faint); font-family: var(--ct-mono); }
 .ct-gate-before-own { display: grid; gap: 2px; padding-top: 5px; border-top: 1px dashed var(--ct-line); }
 .ct-gate-before-empty { margin: 0; font-size: 11px; color: var(--ct-faint); }

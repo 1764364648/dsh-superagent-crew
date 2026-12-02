@@ -9,7 +9,7 @@ import { attachProjectPullRequest, backfillProjectApprovals, backfillRoleProfile
   assuranceWaiversFrom, checkedStaffingRoles, classifyRequirement, classifyRisk, decideProjectGate, ensureProjectWorkforce, gateSignatureReason,
   gateUpstreamDigest,
   getProject, nextReadyItems, planProject,
-  projectItemThreadKey, reopenProjectItem, saveProject, setProjectExecutionOrder, syncProjectGates, syncProjectStatus, PROJECT_ROLE_IDS, ROLE_LIBRARY, ROLE_SKILLS,
+  projectItemThreadKey, reopenProjectItem, saveProject, setProjectExecutionOrder, syncProjectGates, syncProjectStatus, takeProjectItem, PROJECT_ROLE_IDS, ROLE_LIBRARY, ROLE_SKILLS,
   type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectType, type ProjectWorkItem,
   type ProjectDelivery } from '../src/app/projects.ts'
 import { listWakers } from '../src/app/wakers.ts'
@@ -271,7 +271,8 @@ it('passes internal gates only after the matching item is done, and leaves high-
   expect(project.gates.find(gate => gate.id === 'code-review')?.decidedBy).toBe('auto')
   expect(project.gates.find(gate => gate.id === 'qa')?.status).toBe('passed')
   expect(project.gates.find(gate => gate.id === 'release')?.status).toBe('pending')
-  expect(project.status).toBe('active')
+  // 设计门和它的工序都已交完，人还没签字：项目停在这道门上，后面的发布任务不会越过它先派发。
+  expect(project.status).toBe('awaiting-review')
   signGate(project, 'design')
   signGate(project, 'security')
   syncProjectGates(project)
@@ -366,7 +367,8 @@ it('gates a high-risk release on the real GitHub PR check rollup', () => {
   syncProjectGates(project)
   syncProjectStatus(project)
   expect(project.gates.find(gate => gate.id === 'release')?.status).toBe('awaiting-owner')
-  expect(project.status).toBe('awaiting-owner')
+  // 发布门在等负责人，但设计门还没签：项目先停在更早的那道门上，不会跨过它去等发布。
+  expect(project.status).toBe('awaiting-review')
   saveProject(store, project)
   const pullRequest = {
     provider: 'github' as const, repository: 'owner/repo', number: 7, url: 'https://github.com/owner/repo/pull/7',
@@ -576,10 +578,42 @@ it('takes the project-manager model order only as a declared contract, and lets 
     .toEqual(expect.arrayContaining(['ux-spec', userOrdered.workItems.find(item => item.role === 'frontend')!.id]))
 })
 
+it('holds the next stage until an unsigned gate is signed, instead of letting implementation overtake design', () => {
+  const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
+  project.falsify = { ...falsifyProof }
+  // 设计工序交完，门在等人签，后面的安全评审和实现一行都还没动。
+  for (const item of project.workItems) if (item.id === 'pm-brief' || item.id === 'tech-design') item.status = 'done'
+  syncProjectGates(project)
+  syncProjectStatus(project)
+  saveProject(store, project)
+  expect(project.gates.find(gate => gate.id === 'design')?.status).toBe('awaiting-review')
+  expect(project.gates.find(gate => gate.id === 'design')?.blockers ?? []).toHaveLength(0)
+  // 表单上是“待判定”，调度层也必须真的停住：既没有可启动的下一棒，硬点也会被拒。
+  expect(project.status).toBe('awaiting-review')
+  expect(nextReadyItems(project)).toEqual([])
+  expect(() => takeProjectItem(store, project.id, 'security-review', 'Admin')).toThrow(/等待门禁判定/)
+  // 人签字后接力自己回来，不需要重启项目。
+  const design = project.gates.find(gate => gate.id === 'design')!
+  design.decision = 'passed'
+  design.evidence = '已核对方案'
+  design.approvals = [{ actor: 'Admin', evidence: '已核对方案', at: '2026-11-28T00:00:00Z' }]
+  syncProjectGates(project)
+  syncProjectStatus(project)
+  saveProject(store, project)
+  expect(project.status).toBe('active')
+  expect(nextReadyItems(project).length).toBeGreaterThan(0)
+  expect(() => takeProjectItem(store, project.id, 'security-review', 'Admin')).not.toThrow(/等待门禁判定/)
+})
+
 it('stops a multi-implementation project at the implementation stage until an order is declared', () => {
   const project = plan(store, { requirement: '先做前端页面和交互，再补后端接口', type: 'ui' }, 'Admin')
   project.status = 'active'
   for (const item of project.workItems) if (!['implement', 'backend-impl'].includes(item.id)) item.status = 'done'
+  // 设计工序已交完，人还没签：先过设计门，实现才允许起跑。
+  const design = project.gates.find(gate => gate.id === 'design')!
+  design.decision = 'passed'
+  design.evidence = '已核对方案'
+  design.approvals = [{ actor: 'Admin', evidence: '已核对方案', at: '2026-11-28T00:00:00Z' }]
   saveProject(store, project)
   expect(nextReadyItems(project)).toEqual([])
   const ordered = setProjectExecutionOrder(store, project.id, ['frontend', 'backend'], 'Admin')

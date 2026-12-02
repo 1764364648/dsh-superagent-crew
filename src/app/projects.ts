@@ -1844,6 +1844,18 @@ export function syncProjectStatus(project: Project): Project {
   if (project.workItems.some(item => item.status === 'blocked')) { project.status = 'blocked'; return project }
   // A denied gate is a stop sign, not a badge on a report: downstream items must not keep running while it is failed.
   if (project.gates.some(gate => gate.required && gate.status === 'failed')) { project.status = 'blocked'; return project }
+  // A gate waiting for a person is a stop sign too. Its owning stage is finished, so the next stage must not be
+  // dispatched until the signature lands — otherwise "设计先过评审再进实现" is only a caption and implementation
+  // overtakes the review it is supposed to wait for. A gate that is still missing evidence cannot be signed at all,
+  // so it does not hold the relay: the panel shows what is missing instead of stalling every branch behind it.
+  const unsigned = project.gates.find(gate => gate.required && gate.itemIds.length > 0
+    && (gate.status === 'awaiting-review' || gate.status === 'awaiting-owner')
+    && !(gate.blockers?.length)
+    && gate.itemIds.every(id => project.workItems.find(item => item.id === id)?.status === 'done'))
+  if (unsigned) {
+    project.status = unsigned.status === 'awaiting-owner' ? 'awaiting-owner' : 'awaiting-review'
+    return project
+  }
   if (project.workItems.every(item => item.status === 'done')) {
     const required = project.gates.filter(gate => gate.required)
     if (required.some(gate => gate.status === 'failed')) project.status = 'blocked'

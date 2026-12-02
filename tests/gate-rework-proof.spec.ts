@@ -32,6 +32,14 @@ afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: tru
 
 const check = (kind: VerificationCheckKind, ok: boolean, command = `${kind} command`): VerificationCheck =>
   ({ kind, command, ok, output: ok ? 'ok' : 'FAIL', at: '2026-11-29T10:00:00Z' })
+const signGate = (project: ReturnType<typeof planProject>, gateId: 'design' | 'security' | 'code-review' | 'qa' | 'release',
+  evidence = '已核对产物') => {
+  const gate = project.gates.find(candidate => candidate.id === gateId)!
+  gate.decision = 'passed'
+  gate.evidence = evidence
+  // 一道真签过的门要留签字人：只有 decision 没有 approvals，多签校验会把它重新算回待判定。
+  gate.approvals = [{ actor: 'Admin', evidence, at: '2026-11-29T10:00:00Z' }]
+}
 
 it('齿轮钟：两道真缺陷被判不合格后，门禁拦死，返工把任务打回待派发', () => {
   const project = planWithModel(store, { requirement: '单文件齿轮机械钟：14 轮、可见啮合、秒/分/时指针、1×–3600×',
@@ -71,6 +79,9 @@ it('齿轮钟：两道真缺陷被判不合格后，门禁拦死，返工把任�
   // 4) 返工：不合格项打回，任务回待派发，下一轮调度会重新派给同一岗位
   const implementer = project.workItems.find(item => item.role === 'implementer')!
   for (const other of project.workItems) if (other.id !== implementer.id) other.status = 'done'
+  // 设计门和它的工序都已交完；返工要重新派发，得先让这道门有人签字，否则排队等签的门会拦住派发。
+  signGate(project, 'design')
+  signGate(project, 'security')
   saveProject(store, project)
   const blocked = blockProjectItem(store, project.id, implementer.id, blockers.join('；'), 'Admin')
   const item = blocked.workItems.find(candidate => candidate.role === 'implementer')!
