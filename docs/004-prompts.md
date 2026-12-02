@@ -11,9 +11,9 @@
 | 沟通 | 何时给人发消息、消息怎么写、每条 GitHub 消息开头的那句（默认 `This is by an automated agent, not a human`）、怎么处理评审、哪些普通账号是评审机器人 |
 | 工单范围 | 工单何时继续、何时带着草稿停下 |
 | 交付要求 | PR 里的证据、带行数阈值的自动合并条件、提交作者；不配的话，执行器用 agent 账号的 no-reply 地址提交 |
-| 团队技能 | agent 需要时才加载的知识，比如 `identities` 技能说明哪个飞书用户对应哪个 GitHub 账号 |
+| 团队技能 | agent 需要时才加载的知识，比如 `identities` 技能说明哪个聊天用户对应哪个 GitHub 账号 |
 
-内置文本覆盖角色、工具用法、宿主机制、授权规则，以及 GitHub 和飞书技能。它按标题引用团队段，不重复其内容。
+内置文本覆盖角色、工具用法、宿主机制、授权规则，以及 GitHub 和聊天渠道技能。它按标题引用团队段，不重复其内容。
 
 ### 内置部件与模板
 
@@ -24,7 +24,7 @@
 | 共享指令与角色 | `runtime/shared`、`runtime/orchestrator`、`runtime/worker` |
 | 工作指令 | `runtime/subscriptions`、`runtime/replies`、`runtime/dispatch`、`runtime/work`、`runtime/admission` |
 | 交接指令 | `runtime/handoff/orchestrator`、`runtime/handoff/worker` |
-| 来源技能 | `skill/feishu`、`skill/github` |
+| 来源技能 | `skill/github` |
 | 生成段 | `runtime/environment`、`runtime/policy`、`runtime/policy/none` |
 
 生成段是可编辑模板，必须保留这些占位符：

@@ -10,16 +10,12 @@ without changing the bundle's tool surface.
 
 ### Added
 
-- **Three chat channels wired, two adapters waiting** (`src/sources/telegram.ts`,
+- **Three chat channels wired** (`src/sources/telegram.ts`,
   `src/sources/dingtalk.ts`, `src/sources/qq.ts`, plus `src/sources/approval.ts` for the
   in-chat approval commands): DingTalk (Stream), Telegram (long poll) and QQ (official
   gateway) are inserted in `cordis.patch.yml`, appear as Source cards with a switch,
   credential fields and a verified state, and report `ready` on
-  `GET /orchestrator/api/sources`. `src/sources/feishu-channel.ts` and
-  `src/sources/wecom.ts` exist and export `feishu-watch` / `wecom-watch`, but no plugin
-  entry inserts them: no card, no credentials, not verified. Credentials, the
-  long-connection model and per-person authorization are in `聊天渠道接入指南.md`, which
-  now states this split.
+  `GET /orchestrator/api/sources`. Credentials, the long-connection model and per-person authorization are in `聊天渠道接入指南.md`.
 - **Windows desktop application verification for `ui-operator`**
   (`src/app/sessions.ts`, `src/app/projects.ts`, `cordis.patch.yml`,
   `skills/desktop-app-verification/`): the role gate now carries
@@ -34,7 +30,7 @@ without changing the bundle's tool surface.
 
 - `README.md`, `docs/USAGE.md`, `docs/005-panel.md`, `docs/role-skills.md` and
   `docs/open-source.md` were brought back in line with the shipped surface: three wired chat
-  channels (DingTalk, Telegram, QQ) plus two unregistered adapters instead of Feishu only, the Governance tab and Chat settings group, the
+  channels (DingTalk, Telegram, QQ), the Governance tab and Chat settings group, the
   `ui-operator` gate pair, the desktop-verification capability, and the current test
   count (1506 passed, 11 skipped) and release version (0.4.0).
 
@@ -275,6 +271,6 @@ without changing the bundle's tool surface.
 
 ## 0.1.0 — 2026-10-28
 
-- Initial research prototype: GitHub/Feishu intake, tickets, sessions, policy,
+- Initial research prototype: GitHub and chat intake, tickets, sessions, policy,
   project mode, gates, panel, model fallback, audit and role skill gate.
 

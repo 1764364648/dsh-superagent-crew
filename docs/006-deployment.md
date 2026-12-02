@@ -8,7 +8,7 @@
 
 - **一个专用的 DeepSeek Harness profile**，本文叫 `superagent`。用 Web profile 模板创建。它加载 bundle，并在 `127.0.0.1` 上提供面板。和你日常用的 profile 分开：插件会改进程级 `PATH` 和 git 设置，而且它需要独立重启和升级。
 - **一个 agent 用的 GitHub 账号。** agent 用这个账号评论、推分支、开 PR，通过一个只登录了该账号的 GitHub CLI。
-- **可选：** 一个接需求的聊天渠道。bundle 注册了钉钉、电报、QQ（`cordis.patch.yml` 每个渠道插一个 `*-watch` 插件，默认禁用）；飞书、企业微信适配器存在，但没有插件条目，需要部署自己加上。
+- **可选：** 一个接需求的聊天渠道。bundle 注册了钉钉、电报、QQ（`cordis.patch.yml` 每个渠道插一个 `*-watch` 插件，默认禁用）。
 
 插件配置只存状态目录和机器上限。其他都在面板里：来源配仓库和账号，策略配白名单，执行配 worker 目录和命令。
 
@@ -38,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File .\repo\scripts\windows-service.ps1 rest
 - GitHub CLI（`gh`）2.48 或更高。来源的 CLI 字段必须指向 `gh` 或 `lark-cli` 包装；宿主依赖它们的子命令和输出格式。
 - github.com 上的一个仓库；不支持 GitHub Enterprise Server。要为每张工单建检出，就保留一个本地克隆，让准备命令能从它加 worktree。仓库用了 Git LFS 就装 `git-lfs`。
 - DeepSeek Harness 配好模型提供商。除非评估或执行设置指定别的，dsh-superagent 用 profile 的默认模型。
-- 聊天渠道：平台上有一个应用或机器人——钉钉 Stream 模式的企业内部应用、@BotFather 建的 Telegram 机器人，或开放平台的 QQ 机器人。飞书需要带机器人的飞书/Lark 应用，App ID 和 App Secret 就够（`lark-cli`，实测 1.0.90，是可选替代）
+- 聊天渠道：平台上有一个应用或机器人——钉钉 Stream 模式的企业内部应用、@BotFather 建的 Telegram 机器人，或开放平台的 QQ 机器人。
 
 ## 账号
 
@@ -60,38 +60,9 @@ powershell -ExecutionPolicy Bypass -File .\repo\scripts\windows-service.ps1 rest
 
    用 agent 账号登录；最后一条命令打印它的 login，dsh-superagent 也这么读。
 
-### 飞书机器人（适配器在，未注册）
-
-飞书适配器在 `src/sources/feishu*.ts`，有 `feishu-watch` 导出，但 `cordis.patch.yml` 没插它的插件。所以本部署没有飞书卡片，也没有飞书凭据字段。先加插件条目，再按下面步骤做；加之前面板根本显示不出飞书。
-
-1. 建一个带机器人能力的自建应用。授予接收消息事件、读写群消息、读群成员的权限，然后发布版本。
-2. 事件订阅设为 **长连接**（应用自己开的 WebSocket；不要公网回调地址、域名或内网穿透），订阅 `im.message.receive_v1` 和 `card.action.trigger`。把自己的账号加进应用的可用范围。
-3. 插件条目加好后，打开飞书卡片，把 **App ID**、**App Secret** 填进前两个字段并保存：来源通过开放平台 REST API 读机器人、群和历史，通过长连接收事件。保存不重启即生效，机器上不用装别的东西。
-
-lark-cli 仍是已经装了它的部署的替代方案（`cli`，高级）：只给机器人身份的配置，加一个包装。
-
-```sh
-LARKSUITE_CLI_CONFIG_DIR="$HOME/.lark-cli-dsh-superagent" lark-cli config init --app-id <cli_…> --app-secret-stdin
-LARKSUITE_CLI_CONFIG_DIR="$HOME/.lark-cli-dsh-superagent" lark-cli config strict-mode bot --global
-cat > ~/.local/bin/lark-bot <<'EOF'
-#!/bin/sh
-export LARKSUITE_CLI_CONFIG_DIR="$HOME/.lark-cli-dsh-superagent"
-exec lark-cli "$@"
-EOF
-chmod +x ~/.local/bin/lark-bot
-```
-
-第一条命令从标准输入读 app secret。用单独的配置目录：`lark-cli` 每个 app id 只允许一个 profile，你的个人配置里可能已经有该应用的用户登录。
-
-宿主拒绝能以用户身份行动的 CLI。它从机器人配置里读 app id、飞书/Lark 品牌和机器人 `open_id`。
-
-两种配置共用钥匙串里的 app secret。只删机器人配置就删它的目录；不要跑 `lark-cli config remove`，那会动到共享的 secret。
-
 ### 聊天渠道：钉钉、电报、QQ
 
 这三条是 bundle 真正注册的聊天渠道：`cordis.patch.yml` 里各有插件条目（默认禁用，部署时打开），来源页有卡片，带开关、凭据字段和点名缺什么的自检。钉钉用 Stream 模式，电报以机器人身份长轮询，QQ 连官方网关（机器人未审核时走沙箱）。凭据、各平台后台路径和验证步骤在 `聊天渠道接入指南.md`；保存卡片后重启一次服务，读卡片状态（`ready` 或缺哪个字段）。健康部署的 `/orchestrator/api/sources` 里这三条都是 `state: ready`。
-
-企业微信是同一形态的适配器（`src/sources/wecom.ts`，`wecom-watch` 导出），但和飞书一样没有插件条目：代码在，未注册。
 
 ### 桌面应用验收（可选）
 
@@ -137,7 +108,7 @@ profile 创建命令只用于全新安装。profile 已存在时，它会替换�
 
 ## 机器配置
 
-把 [examples/profile.cordis.patch.yml](../examples/profile.cordis.patch.yml) 复制成 `~/.dsh/profiles/superagent/cordis.patch.yml`（覆盖原文件），替换所有 `<placeholder>`。用飞书的话，在那里也启用 `dsh-superagent-feishu` 条目。`webserver` 条目设面板端口。
+把 [examples/profile.cordis.patch.yml](../examples/profile.cordis.patch.yml) 复制成 `~/.dsh/profiles/superagent/cordis.patch.yml`（覆盖原文件），替换所有 `<placeholder>`。`webserver` 条目设面板端口。
 
 | 键 | 必填 | 含义 |
 | --- | --- | --- |
@@ -168,7 +139,7 @@ scripts/dsh-superagent status
 | 2 | 在运行，但 runtime 之外的部分（比如来源或策略同步 `sync:<source id>`）报错；重启修不好 |
 | 3 | 在运行，但等设置；重启修不好 |
 
-仍在启动的来源算正常。设置没能检查的飞书机器人也算正常。
+仍在启动的来源算正常。
 
 `status` 在 `errors` 下列失败部分及详情，在 `setup` 下列设置要求。`start` 和 `restart` 把这些按行打印；服务起不来就退出 1。只有主动 `stop` 才会暂停自动恢复。
 
@@ -193,8 +164,8 @@ Check dsh-superagent: run `scripts/dsh-superagent --profile superagent status` i
 
 轮询或开工之前，设置必须成功。概览列出缺的要求并链到对应设置。设置一改就重跑 setup；在应用之外修的东西（比如 CLI 登录），点 **重新检查**。
 
-1. **来源。** 设 GitHub 仓库（`owner/name`）和 agent CLI，例如 `/home/me/.local/bin/gh-agent`。请求通常经 agent 账号的通知到达：提到该账号的新 Issue 或评论下次轮询就到；靠编辑已有 Issue 正文加 @ 不会触发，要发新评论。已注册的聊天卡片（钉钉、电报或 QQ）填该平台凭据并自报状态；飞书加插件前没有卡片。
-2. **策略。** 两条示例规则可以改或删。在 **各来源** 下加可以发起工作的 GitHub 账号和聊天用户；名单里没人之前，任何请求都成不了工单。飞书可以选一个群来同步名单（启动时和点 **立即同步** 时）；其他渠道保持你填的用户 id。
+1. **来源。** 设 GitHub 仓库（`owner/name`）和 agent CLI，例如 `/home/me/.local/bin/gh-agent`。请求通常经 agent 账号的通知到达：提到该账号的新 Issue 或评论下次轮询就到；靠编辑已有 Issue 正文加 @ 不会触发，要发新评论。已注册的聊天卡片（钉钉、电报或 QQ）填该平台凭据并自报状态。
+2. **策略。** 两条示例规则可以改或删。在 **各来源** 下加可以发起工作的 GitHub 账号和聊天用户；名单里没人之前，任何请求都成不了工单。聊天渠道保持你填的用户 id。
 3. **执行。** 目录根和准备命令。要让每张工单拿到仓库检出：
 
    ```sh
@@ -218,7 +189,7 @@ agent 可以依赖这些路由和字段；`src/app/api.ts` 里的其他路由服
 
 | 请求 | 返回 |
 | --- | --- |
-| `GET state` | 各页面都读的东西：`setup`，含 `problem` 和 `feishuProblem`（各为 `null` 或带 `place`、`code`、`values`、`detail` 的设置问题），设置解析完后还有 `accounts`；`health`，每个部分一条（见下表），带 `state`（`starting`、`ready`、`paused`、`error`）、`detail` 和 `at`；`load`，执行器 `running`、工单 `queued` 和 `maxWorkers`；`paused`；`masterId` |
+| `GET state` | 各页面都读的东西：`setup`，含 `problem`（`null` 或带 `place`、`code`、`values`、`detail` 的设置问题），设置解析完后还有 `accounts`；`health`，每个部分一条（见下表），带 `state`（`starting`、`ready`、`paused`、`error`）、`detail` 和 `at`；`load`，执行器 `running`、工单 `queued` 和 `maxWorkers`；`paused`；`masterId` |
 | `GET settings` | `blocks`：`policy`、`eval`、`executor`，各带 `value` 和 `revision`；`sources`：来源实例，各带 `id`、`kind`、`installed`、块的 `value`（`{"enabled": …, "config": {…}}`）、`revision`、种类的表单，以及有时的设置 `problem`；`policyVersion`；`environment`，执行环境的 `root` 和 `variables` |
 | `GET sources` | 每个来源的状态：`state`（`missing`、`off`、`error`、`setup`、`starting`、`paused`、`ready`）、各部分 `health`、设置 `problem`、昨日 `stats`、当天 `filtered` 的触发、当天 `dropped` 的消息（最新在前，各带 `channel`、`preview`、所属 `ticket`（`id` 和 `title`）、存储有的话 `thread`，以及 `dropped.at`、`dropped.reason`、`channelGone` 或 `channelIgnored`） |
 | `PUT settings/<block>`，体 `{"value": …, "revision": n}` | 保存一个块：`saved`、新 `revision`、`policy_changed`、`restarting`。`value` 是整块，格式同 `GET settings`；缺的键取默认 |
@@ -237,7 +208,7 @@ agent 可以依赖这些路由和字段；`src/app/api.ts` 里的其他路由服
 | `evals` | 最近一小时没有后续判断或忽略的不可用评估 |
 | `assessment`、`launch`、`delivery`、`relay`、`notice`、`reply` | [003 执行](003-execution.md) 里的存储工作；delivery 计等待中的工作，reply 覆盖渠道消息 |
 | `worker` | 执行器 Session 事件处理；首次失败后才出现 |
-| `github`、`feishu`、`history` | 来源轮询、事件和历史恢复 |
+| `github`、`history` | 来源轮询、事件和历史恢复 |
 | `sync:<source id>` | 白名单同步 |
 
 拒绝会带状态码和 `error`（英文原文）：
@@ -249,8 +220,8 @@ agent 可以依赖这些路由和字段；`src/app/api.ts` 里的其他路由服
 
 各块：
 
-- `source:github`、`source:feishu`（飞书仅限注册了插件的部署）：`{"enabled": true, "config": {…}}`。GitHub 的 config 有 `repository`、`cli`，以及默认关闭的 `observeIssues`、`observePulls`、`observeComments`、`observeCi`——打开后接收仓库内每个新 Issue、新 PR、评论和默认分支 CI；飞书的 config 有 `cli`、`chats`（`[{"chatId": "oc_…", "name": "…", "listen": "mentions"}]` 或 `"all"`）、`directMessages`、`otherChats`（`"none"` 或 `"mentions"`）。
-- `policy`：`{"rules": […], "sources": {"github": {"allowed": [{"id": "<login>"}], "bots": [{"id": "dependabot[bot]"}]}, "feishu": {"allowed": [{"id": "ou_…", "name": "…"}], "syncChat": "oc_…", "admission": {"oc_…": {"unlistedAddressed": "explicit"}}}}}`。`bots` 列出消息可成推断候选的机器人。`admission` 行按群 id、飞书的 `other` / `direct`、GitHub 的 `issues` / `pulls` / `comments` / `ci` 作键；没设的格取默认（见 [002 授权](002-authorization.md)）。
+- `source:github`：`{"enabled": true, "config": {…}}`。config 有 `repository`、`cli`，以及默认关闭的 `observeIssues`、`observePulls`、`observeComments`、`observeCi`——打开后接收仓库内每个新 Issue、新 PR、评论和默认分支 CI。
+- `policy`：`{"rules": […], "sources": {"github": {"allowed": [{"id": "<login>"}], "bots": [{"id": "dependabot[bot]"}]}}}`。`bots` 列出消息可成推断候选的机器人。`admission` 行按群 id、GitHub 的 `issues` / `pulls` / `comments` / `ci` 作键；没设的格取默认（见 [002 授权](002-authorization.md)）。
 - `eval`：`mode`、`timeoutSeconds`、`model`。
 - `executor`：`model`、`maxWorkers`、`directory`、`prepare`、`blockedCommands`。处理暂停是单独的设置 `paused`，由 `POST executor/pause` 设置。
 
@@ -267,18 +238,18 @@ curl -s -X PUT -H 'x-orchestrator-request: 1' -H 'content-type: application/json
 
 设置走 DeepSeek Harness 的子进程服务，和 worker 的 shell 一样；它会去掉名字里含 KEY、PASSWORD、SECRET、TOKEN 的环境变量。
 
-设置会验证 GitHub 仓库和 agent 的推权限，写 worker 环境，并检查 git 只用 agent 凭据访问 github.com。飞书设置失败只禁用飞书来源。
+设置会验证 GitHub 仓库和 agent 的推权限，写 worker 环境，并检查 git 只用 agent 凭据访问 github.com。
 
 设置写出的进程环境：
 
-- **命令 shim** 在 `<stateDir>/worker-bin`，放在 `PATH` 最前：`gh` 跑 agent 的 CLI，`lark-cli` 跑机器人的 CLI，被禁命令直接失败。shim 运行目标前会把自己的目录从 `PATH` 移除。
+- **命令 shim** 在 `<stateDir>/worker-bin`，放在 `PATH` 最前：`gh` 跑 agent 的 CLI，被禁命令直接失败。shim 运行目标前会把自己的目录从 `PATH` 移除。
 - **git 配置** 在 `<stateDir>/worker-gitconfig`：替换操作者的全局和系统 git 配置，选 agent CLI 作 github.com 凭据助手，把 GitHub SSH 地址改写成 HTTPS，定义 Git LFS 过滤器。个人 git 设置（如 HTTP 代理）不生效。这里不设提交身份，git 永不提示凭据，`GH_TOKEN` 和 `GITHUB_TOKEN` 被移除。
 
 `worker-bin` 或 `worker-gitconfig` 里不是 dsh-superagent 写的文件会让 setup 停下。工单目录所在 git 仓库若自己的配置加了凭据，该工单失败。
 
 ## 试一下
 
-用一个在白名单的 GitHub 账号，开 Issue 或发一条含 `@<agent login> <request>` 的评论。一个轮询周期内（默认一分钟），概览应出现工单。agent 确认请求，在自己的 Session 和目录里干活，并在原会话交付。飞书就在已配置的群里 @ 机器人。
+用一个在白名单的 GitHub 账号，开 Issue 或发一条含 `@<agent login> <request>` 的评论。一个轮询周期内（默认一分钟），概览应出现工单。agent 确认请求，在自己的 Session 和目录里干活，并在原会话交付。
 
 ## 升级
 
@@ -310,9 +281,6 @@ worker 和 router 预设 5 秒后把 shell 命令转后台。Session 缺预设�
 | `git does not read the github.com credential configuration dsh-superagent writes` | 装 git 2.32 或更高 |
 | 工单报 `The git configuration of the repository in … sets …` | 从克隆的 `.git/config` 里去掉点名的凭据或 `http.*.extraheader` |
 | `… was not written by dsh-superagent` | 把点名的文件移出 `<stateDir>/worker-bin` 或 `<stateDir>/worker-gitconfig`，或换 `stateDir` |
-| `The bot lark-cli allows user identities` | 把飞书来源指向仅机器人配置，见上面的飞书机器人 |
-| `The bot lark-cli does not work.` 或 `The bot identity of app … is …` | 检查配置的 app id 和 secret |
-| `The Feishu bot is not a member of the chat.` | 在群设置里把机器人拉进群；下次尝试会成功 |
 | `status` 退出 2 | 某部分报错、重启修不好：`errors` 按管理接口那节列出各部分及详情；恢复后各自清掉自己的条目 |
 | `status` 退出 3 | 设置待办：`setup` 说明缺什么，概览链到对应设置 |
 | `status` 退出 1 | 没运行、跑了两份、不应答，或 runtime 报错；输出和最新日志会说明是哪种 |

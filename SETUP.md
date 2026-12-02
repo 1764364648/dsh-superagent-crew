@@ -34,7 +34,7 @@ grep -l -E 'id: dsh-superagent\b' "${DSH_HOME:-$HOME/.dsh}"/profiles/*/cordis.pa
 
 **来源：请求从哪来。**
 
-1. **来源。** agent 只接 GitHub 的请求，还是也接聊天渠道——钉钉、电报、QQ（bundle 注册的三条；飞书、企业微信适配器未注册）？[只用 GitHub，除非团队在聊天里干活。各渠道的凭据和长连接配置见 `聊天渠道接入指南.md`。]
+1. **来源。** agent 只接 GitHub 的请求，还是也接聊天渠道——钉钉、电报、QQ？[只用 GitHub，除非团队在聊天里干活。各渠道的凭据和长连接配置见 `聊天渠道接入指南.md`。]
 2. **仓库。** agent 在哪个 github.com 仓库干活，写成 `owner/name`？
 3. **Agent 账号。** agent 用哪个 GitHub 用户账号行动？[专用账号，绝不用操作者自己的：agent 写的一切都挂在这个名字下。] 账号可能还不存在，创建它是操作者步骤。
 4. 接了聊天渠道的话：**哪个群或会话，** 按名字？机器人配好后 agent 自己去查 id。
@@ -64,7 +64,7 @@ grep -l -E 'id: dsh-superagent\b' "${DSH_HOME:-$HOME/.dsh}"/profiles/*/cordis.pa
 
 ## 4. 执行
 
-1. **先做操作者步骤。** 读 `docs/006-deployment.md` 的账号一节，自己写好 CLI 包装，然后发一条消息，只写操作者才能做的事：创建 agent 账号；要自动合并的话，登录一个能开合并的账号的 CLI；以 agent 账号接受仓库邀请；给每个包装跑 `auth login`；飞书则创建并发布机器人应用、跑带 secret 的 `config init`。等操作者说好了，再用 `<包装> api user --jq .login` 逐个检查登录。
+1. **先做操作者步骤。** 读 `docs/006-deployment.md` 的账号一节，自己写好 CLI 包装，然后发一条消息，只写操作者才能做的事：创建 agent 账号；要自动合并的话，登录一个能开合并的账号的 CLI；以 agent 账号接受仓库邀请；给每个包装跑 `auth login`。等操作者说好了，再用 `<包装> api user --jq .login` 逐个检查登录。
 2. **安装并启动。** 按 `docs/006-deployment.md` 的安装、机器配置、启动与停止三节做。跳过本仓库的 `git clone`——你就在它的检出里。第 7 题要新克隆的话，克隆第 2 题的仓库。已有 profile 时跳过 `dsh superagent --from-default-profile` 命令（它会替换 profile 并删掉它的 `cordis.patch.yml`），改成编辑那个文件而不是替换。
 3. **设置。** 通过 `docs/006-deployment.md` 的管理接口保存，顺序是：`github` 来源；用了聊天渠道就加聊天来源；`policy` 块带白名单（用平台 API 查群 id，适配器需要的就用机器人 CLI）；`executor` 块带第 7 题答案里的准备命令。然后保存提示词，把第 8 题的提交身份和第 9 题的自动合并答案写进交付要求。返回 `restarting: true` 的保存会重启 dsh-superagent：等 `scripts/dsh-superagent status` 不再退出 1 再发下一个请求，并从 `GET settings` 重读修订。
 4. **失败。** 被拒的保存会在响应体里点名设置问题。去 `docs/006-deployment.md` 的排错表里找，修好再继续。只为你自己修不了的事找操作者。

@@ -73,11 +73,10 @@ Worker 的子 agent（含嵌套）用 DeepSeek Harness 的 `standard` 预设，�
 | `DSH_SUPERAGENT_GITHUB_REPOSITORY` | GitHub | 来源监听的仓库，`owner/name` |
 | `DSH_SUPERAGENT_GITHUB_ACCOUNT`、`DSH_SUPERAGENT_GITHUB_COMMIT_EMAIL` | GitHub | agent 账号及其提交邮箱 |
 | `DSH_SUPERAGENT_GITHUB_NUMBER`、`DSH_SUPERAGENT_GITHUB_PR_HEAD` | GitHub | 起始工单的 Issue 或 PR，以及 PR 的 head ref |
-| `DSH_SUPERAGENT_FEISHU_BOT`、`DSH_SUPERAGENT_FEISHU_CHAT` | 飞书 | 机器人和起始工单的群 |
 
 工单相关的值来自它的目录和起始触发，其他值来自当前部署设置。只有面板能改执行环境设置；发给主 Session 的文本改不了已配置的 shell 命令。
 
-Worker 通过 agent 账号的 `gh` 访问 GitHub，通过机器人的 `lark-cli` 访问飞书。被禁命令按名字调用即失败。
+Worker 通过 agent 账号的 `gh` 访问 GitHub，通过机器人账号在聊天渠道上回复。被禁命令按名字调用即失败。
 
 这些包装和目录只是默认值，不是安全边界：worker 仍可以用绝对路径执行程序。
 
@@ -115,7 +114,7 @@ Worker 通过 agent 账号的 `gh` 访问 GitHub，通过机器人的 `lark-cli`
 
 仅作上下文的线程仍会投递消息，但不让工单拥有人类跟进，也不恢复已结束工单；那些消息可以独立评估。
 
-只要还有在途工单在订阅，来源就轮询订阅线程；最后一次触发与订阅工单结束这两者中较晚者之后，再轮询两周。之后消息只走普通入口：GitHub 通知或飞书实时事件。
+只要还有在途工单在订阅，来源就轮询订阅线程；最后一次触发与订阅工单结束这两者中较晚者之后，再轮询两周。之后消息只走普通入口：GitHub 通知或聊天渠道实时事件。
 
 ## 失败与恢复
 
@@ -171,9 +170,10 @@ GitHub 在 agent 失去私有仓库权限时也回 404，所以 404 要重试。
 
 读取位置保持不动，后续通知或对该线程的轮询会补读漏掉的内容。
 
-飞书事件消费每次都上报失败；订阅主题的轮询把每次失败记在对应线程上。
+聊天渠道的事件消费每次都上报失败；订阅主题的轮询把每次失败记在对应线程上。
 
-GitHub 列表或飞书分页里的畸形条目会被跳过，来源状态会计数。
+GitHub 列表或聊天渠道分页里的畸形条目会被跳过，来源状态会计数。
+
 ### 渠道故障
 
 出站消息按存储工作保存并发送，从 5 秒起退避重试，翻倍到 300 秒。
@@ -186,7 +186,7 @@ GitHub 列表或飞书分页里的畸形条目会被跳过，来源状态会计�
 
 只有当来源不再监听该会话，或来源答复该会话永远收不到时，消息才被丢弃；来源关闭期间则等待。
 
-GitHub 的已删除 Issue、锁定会话，飞书的已撤回消息或找不到的消息，都会得到这种答复。
+GitHub 的已删除 Issue、锁定会话，聊天渠道的已撤回消息或找不到的消息，都会得到这种答复。
 
 回复的评审评论已不存在时，改发到 PR 的会话。
 

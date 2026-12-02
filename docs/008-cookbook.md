@@ -16,7 +16,7 @@
 - `hookq reply --conversation <id> --to <消息 id> --key <key> --text <文本>` 在某条消息下回复，每个 key 只回一次。对话已删除时在标准错误返回 `{"error": {"code": 410, "message": "…"}}`。
 - `hookq thread --conversation <id> --root <消息 id> --json`，可带 `--after <cursor>` 翻页，打印线程的一页，旧的在前：`{"items": […], "next": "<cursor>"}`，最后一页没有 `next`。
 
-把种类和它的插件条目放进 `src/sources/webhook.ts`，照着 `src/sources/github.ts` 写。来源变大时，把翻译、渠道和轮询代码拆成独立模块，像飞书来源那样。
+把种类和它的插件条目放进 `src/sources/webhook.ts`，照着 `src/sources/github.ts` 写。来源变大时，把翻译、渠道和轮询代码拆成独立模块，像 `src/sources/github.ts` 那样。
 
 ### 1. 把事件映射到领域
 
@@ -77,7 +77,7 @@ export const webhookKind: SourceKind<WebhookConfig> = {
 - `kind` 是稳定的来源 id。它出现在触发的 `source`、线程键前缀、`source:webhook` 设置块和来源策略里。
 - `schema` 校验已存配置并给默认值。操作者保存实例之前，注册表会按这些默认值建一个启用的实例。默认值要什么都收不到；这个例子的默认是空对话列表。
 - `fields` 生成来源设置表单，不用写面板代码。`rows` 字段按第一列作键编辑条目；`advanced` 收起不常用设置。来源能把 id 解析成显示名时实现 `refreshLabels`，把名字存进 `KV.sources.labels(kind)`；带 `choose` 和 `refresh` 的列就能提供这些名字。
-- 可选的 `facts(deployment)` 显示设置推导出来的值，比如某个 CLI 背后的账号。目前 setup 只检查 `SETUP_FIELDS` 里的 GitHub 和飞书字段，所以这个例子不给 facts。
+- 可选的 `facts(deployment)` 显示设置推导出来的值，比如某个 CLI 背后的账号。目前 setup 只检查 `SETUP_FIELDS` 里的 GitHub 字段，所以这个例子不给 facts。
 - `health` 声明该来源的健康条目，初始是 `starting`。注册会占用每个名字，并拒绝与 `runtime`、`reply`、`worker` 或效果种类冲突。用种类名，`sync:<id>` 留给策略同步。`error` 会让状态脚本退出 2、每小时巡检通知操作者，所以只在可能需要人处理时才报。
 
 ### 3. 把消息翻译成触发
@@ -176,9 +176,9 @@ export async function sendWebhook(host: Pick<SourceContext, 'commands'>, message
 }
 ```
 
-- **幂等发送。** Outbox 调 `SourceRegistry.send`，后者调 `channel.send`。来源插件卸载期间消息等待。远端收到后发送才失败的情况是可能的，所以重试不能重复消息。用 `message.id` 当幂等键：`hookq` 支持 `--key`；GitHub 存隐藏评论标记；飞书接受幂等键。
+- **幂等发送。** Outbox 调 `SourceRegistry.send`，后者调 `channel.send`。来源插件卸载期间消息等待。远端收到后发送才失败的情况是可能的，所以重试不能重复消息。用 `message.id` 当幂等键：`hookq` 支持 `--key`；GitHub 存隐藏评论标记。
 - **永久失败与可重试失败。** 成功返回 `sent`；只有投递永久不可能时才返回 `gone`，比如例子里的 410。gone 消息按丢弃保留，不再排队，会出现在 `GET sources` 和来源页。其他失败直接抛，Outbox 5 秒后重试，翻倍到 300 秒。`CliError.code` 是 CLI 输出里报的码。
-- **允许的目的地。** `allowed(address, config)` 只查已存地址和当前配置。需要的事实都放进地址里，比如飞书记录该群是不是私聊。不再监听的会话被丢弃；来源关闭时消息等待。没有 `allowed` 时，来源启用期间所有地址都允许。
+- **允许的目的地。** `allowed(address, config)` 只查已存地址和当前配置。需要的事实都放进地址里，比如记录该群是不是私聊。不再监听的会话被丢弃；来源关闭时消息等待。没有 `allowed` 时，来源启用期间所有地址都允许。
 - **链接。** `link(address, links)` 返回面板通过 `SourceRegistry.link` 显示的 URL 和标签。
 
 ### 6. 研判用的线程上下文
@@ -199,9 +199,9 @@ export async function sendWebhook(host: Pick<SourceContext, 'commands'>, message
 
 主动研判需要触发周围的对话。`orchestrator_eval` 读初始窗口，`orchestrator_eval_read` 翻页、读根或父消息。实现可选的 `threadContext` 接口来提供：
 
-- `read(commands, trigger, part, cursor, config)` 返回 `ContextPart`。`messages` 用 `ContextMessage`：`{id, from, at, text}`，加适用的 `bot`、`deleted`、`reply_to`、`url`、`path`、`line`。最后一页省略 `next`。`body` 是展示给研判 Session 的内容，这里就是同一批消息。可选 `status` 描述特殊结果，比如飞书的 `chat_neighbours`。`part` 是 `thread`、`root` 或 `parent`。
+- `read(commands, trigger, part, cursor, config)` 返回 `ContextPart`。`messages` 用 `ContextMessage`：`{id, from, at, text}`，加适用的 `bot`、`deleted`、`reply_to`、`url`、`path`、`line`。最后一页省略 `next`。`body` 是展示给研判 Session 的内容，这里就是同一批消息。可选 `status` 描述特殊结果。`part` 是 `thread`、`root` 或 `parent`。
 - `messageId(trigger)` 在其中找到触发自己的那条消息。
-- `images(text)` 和 `image(…)` 给消息带图的种类用（飞书就是），本例略去。
+- `images(text)` 和 `image(…)` 给消息带图的种类用，本例略去。
 
 没有 `threadContext` 的种类，研判拿不到线程上下文；触发自己的文本仍可读。
 
@@ -230,10 +230,10 @@ export async function sendWebhook(host: Pick<SourceContext, 'commands'>, message
 ```
 
 - `schema` 校验来源策略，含 `allowed` 发送者 id。id 比较不区分大小写。准入表另做校验，跨种类共用。这部分存在 `policy.sources.webhook`，计入策略版本。
-- `fields` 在 **评估 → 各来源** 下生成表单，以 `allowed` 开头。`explicit` 解释怎么指向 agent。可选 `unnamed: {person, bot}` 给不透明 id 提供显示标签（飞书的 `ou_…` 就是）；本例省掉，因为队列 id 本来可读。
+- `fields` 在 **评估 → 各来源** 下生成表单，以 `allowed` 开头。`explicit` 解释怎么指向 agent。可选 `unnamed: {person, bot}` 给不透明 id 提供显示标签；本例省掉，因为队列 id 本来可读。
 - `rows(config)` 列准入范围和可用格。每行 id 必须和 `scope` 返回的 `row` 一致。只有来源观察未指向消息时，那些格才可用。没有 `rows` 的种类用默认格。
 - 可选 `bots` 列可成推断候选的机器人，条目形状同 `allowed`；不写就一个机器人都不准入。
-- 可选 `sync: {label, ready(part), run(host, part, signal)}` 在启动和 **立即同步** 时刷新成员。飞书用群成员。失败显示在 `sync:<id>`，一分钟后重试，翻倍到一小时直到成功。
+- 可选 `sync: {label, ready(part), run(host, part, signal)}` 在启动和 **立即同步** 时刷新成员。QQ 用群成员。失败显示在 `sync:<id>`，一分钟后重试，翻倍到一小时直到成功。
 
 ### 8. 给执行器的变量
 
@@ -337,11 +337,11 @@ export async function pollQueue(ctx: SourceContext, signal: AbortSignal): Promis
 在 `tsdown.config.ts` 里把模块建独立入口：
 
 ```ts
-entry: { index: 'src/index.ts', 'github-watch': 'src/sources/github.ts', 'feishu-watch': 'src/sources/feishu.ts',
+entry: { index: 'src/index.ts', 'github-watch': 'src/sources/github.ts',
   'webhook-watch': 'src/sources/webhook.ts' },
 ```
 
-然后在 `package.json` 的 `exports` 里加 `"./webhook-watch": "./lib/webhook-watch.js"` 导出构建产物，把插件加进 bundle 的 `cordis.patch.yml` 的 `insert` 列表，默认禁用，像飞书那样：
+然后在 `package.json` 的 `exports` 里加 `"./webhook-watch": "./lib/webhook-watch.js"` 导出构建产物，把插件加进 bundle 的 `cordis.patch.yml` 的 `insert` 列表，默认禁用：
 
 ```yaml
     - id: dsh-superagent-webhook
@@ -409,7 +409,7 @@ it('takes in what the queue holds after the cursor, once, and moves the cursor a
 - `send`：`sent`、只有 410 才 `gone`、其他失败抛错，CLI 错误用 `commandError` 构造；
 - 线程上下文：一页消息和下一页游标，按 `tests/registry.spec.ts` 通过 `SourceRegistry.threadContext` 读种类线程的方式；
 - 插件：`apply` 注册种类，setup 等待时报 `setupPending`，销毁函数注销种类，逃出循环的失败变成来源健康而不是未处理 rejection；
-- 来源在策略里的部分和准入行，按 `tests/registry.spec.ts` 和 `tests/policy.spec.ts` 检查飞书来源的方式。
+- 来源在策略里的部分和准入行，按 `tests/registry.spec.ts` 和 `tests/policy.spec.ts` 检查 GitHub 来源的方式。
 
 ### 检查清单
 
