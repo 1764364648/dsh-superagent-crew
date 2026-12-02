@@ -77,7 +77,7 @@
 页签和官方一致（`src/client/route.ts`：概览、来源、触发、评估、执行、治理、设置），差异在几个页面里装了什么：
 
 - **治理页。** 需求框 + 项目名/仓库 + **立项并编制**；立项后是 DAG（就绪/进行/受阻/完成）、门禁结论、证据和发布签名（`src/app/views/governance.ts`、`src/client/governance.tsx`）。
-- **员工与技能。** 编制阵容、岗位模型路由、技能导入与健康检查在员工页（`src/client/workforce.tsx`、`src/app/views/skills.ts`）。
+- **员工与技能。** 编制阵容、岗位模型路由、技能导入与健康检查在员工页（`src/client/workforce.tsx`、`src/app/views/skills.ts`）。员工卡同时显示 **成员名**：Agent Teams 里它以 `frontend`、`qa-build` 这类岗位代号出现，不是 `w-…` 一串 id；代号可手填，留空按岗位自动生成（`src/app/wakers.ts`）。
 - **成本与 token。** 项目成本、岗位预算用量在治理页显示，口径来自岗位档案和运行时记账（`src/app/role-budget.ts`、`src/client/governance.tsx`）。
 - **来源页六张卡片。** GitHub、本地、钉钉、电报、QQ，加飞书（默认关闭时不出现）；企业微信模块已实现但没插进 patch，所以没有卡片。
 - **记录类页面。** 待批项、改动详情、记忆与知识查看在记录页（`src/app/views/records.ts`、`src/app/memory.ts`）。
