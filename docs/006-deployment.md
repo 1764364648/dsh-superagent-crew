@@ -68,6 +68,8 @@ powershell -ExecutionPolicy Bypass -File .\repo\scripts\windows-service.ps1 rest
 
 飞书是上游自带的第二个来源，插件条目 `dsh-superagent-feishu`（`feishu-watch`）已经插在 `cordis.patch.yml` 里，带 `disabled: true`。去掉这一行再重启，来源页才出现飞书卡片；不启用时它不占卡片、也不连网。
 
+这一节写的是上游自己的配置方式。飞书的问题归上游：连不上、收不到消息、回复失败、字段对不上，都去上游仓库提 issue（https://github.com/deepseek-ai/dsh-superagent-prototype），本仓库不改飞书、也不做飞书的支持。
+
 1. 建一个带机器人能力的自建应用，授予接收消息事件、读写群消息、读群成员的权限，然后发布版本。
 2. 事件订阅选 **长连接**（不需要公网回调地址），订阅 `im.message.receive_v1`。
 3. 装 `lark-cli`（上游按 1.0.90 验证）并配成只允许机器人身份，把它的命令名或绝对路径填进飞书卡片，保存后重启一次服务。来源靠 lark-cli 读机器人、群和历史，靠长连接收事件。
