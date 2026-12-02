@@ -211,7 +211,7 @@ GitHub 的已删除 Issue、锁定会话，聊天渠道的已撤回消息或找�
 
 官方 003 描述工单怎么执行。本仓在执行链上加了六处约束：
 
-- **读侧隔离。** 工单的 shell 调用能写工作区，但读被限制，硬链接等逃逸也会被拦（`src/app/read-guard.ts`）。
+- **读侧隔离。** 工单能写工作区，但读被限制：shell 命令里点名的路径，以及 `read`/`grep`/`glob` 点名的路径，落在工作区外且已存在就拒绝；硬链接等逃逸也会被拦（`src/app/read-guard.ts`）。这是应用层策略，不是内核边界。
 - **上下文治理。** 长会话按“无损优先”压缩，先丢可重建的，再丢可重读的（`src/context/governor.ts`）。
 - **构建独立车道。** 项目 worker 的构建由宿主跑，不占工单沙箱（`src/executor/build.ts`）。
 - **出网走可选代理。** Node 的 fetch 不认 Windows 系统代理，渠道出网统一走 `src/infra/netproxy.ts`。

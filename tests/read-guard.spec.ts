@@ -40,11 +40,38 @@ describe('the read guard', () => {
     expect(within(base, worktree)).toBe(false)
   })
 
-  it('reads only the shell tools and only named paths', () => {
-    expect(forbiddenRead('read', { command: 'anything' }, worktree)).toBeUndefined()
+  it('reads the file tools by their own arguments, not by a command string', () => {
     expect(namedPaths('git -C ./somewhere status', worktree)).toEqual([join(worktree, 'somewhere')])
     // A bare word is an argument the program resolves, not a path this guard can resolve for it.
     expect(namedPaths('ls somewhere', worktree)).toEqual([])
+    // `read` names `file_path`; a stray `command` on it is not something the tool reads.
+    expect(forbiddenRead('read', { command: `cat ${join(outside, 'id_rsa')}` }, worktree)).toBeUndefined()
+  })
+
+  it('refuses a file tool that names an existing path outside the worktree', () => {
+    const secret = join(outside, 'id_rsa')
+    expect(forbiddenRead('read', { file_path: secret }, worktree)).toContain(secret)
+    expect(forbiddenRead('read', { file_path: '..\\outside\\id_rsa' }, worktree)).toContain('may read only inside')
+    expect(forbiddenRead('grep', { pattern: 'PRIVATE', path: outside }, worktree)).toContain(outside)
+    expect(forbiddenRead('glob', { pattern: '*.ts', path: outside }, worktree)).toContain(outside)
+  })
+
+  it('lets a file tool read inside its worktree and leaves a missing path alone', () => {
+    expect(forbiddenRead('read', { file_path: join(worktree, 'src.ts') }, worktree)).toBeUndefined()
+    expect(forbiddenRead('read', { file_path: 'src.ts' }, worktree)).toBeUndefined()
+    expect(forbiddenRead('grep', { pattern: 'inside' }, worktree)).toBeUndefined()
+    expect(forbiddenRead('glob', { pattern: '**/*.ts' }, worktree)).toBeUndefined()
+    expect(forbiddenRead('read', { file_path: join(outside, 'missing.txt') }, worktree)).toBeUndefined()
+  })
+
+  it('judges the absolute prefix a glob or grep pattern starts with', () => {
+    expect(forbiddenRead('glob', { pattern: `${outside}\\**\\*.key` }, worktree)).toContain(outside)
+    expect(forbiddenRead('grep', { pattern: 'x', path: worktree, include: '**/*.ts' }, worktree)).toBeUndefined()
+  })
+
+  it('leaves tools that read nothing on disk alone', () => {
+    expect(forbiddenRead('write', { file_path: join(outside, 'id_rsa'), content: 'x' }, worktree)).toBeUndefined()
+    expect(forbiddenRead('skill', { name: 'code-review' }, worktree)).toBeUndefined()
   })
 })
 

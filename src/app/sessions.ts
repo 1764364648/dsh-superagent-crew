@@ -616,7 +616,8 @@ export class Sessions {
       const gate = skillGateReason(profile, loaded, name, current.execution?.flowSkills)
       if (gate) return gate
       const policy = rolePolicyReason(profile, name, execution?.arguments)
-      // The ACL backend confines writes only; a shell call that names a file outside the worktree is refused here.
+      // The ACL backend confines writes only; a call that names a file outside the worktree — a shell command or one of
+      // the file tools that name their target in an argument — is refused here.
       const outside = current.execution?.directory
         ? forbiddenRead(name, execution?.arguments, current.execution.directory, readRoots) : undefined
       const denied = outside ?? policy ?? forbiddenCommand(name, execution?.arguments) ?? this.host.gate?.(ticketId, name, execution?.arguments)

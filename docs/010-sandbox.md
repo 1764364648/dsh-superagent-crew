@@ -27,7 +27,7 @@ if (role === 'worker') ctx.permissionPresets.set(agent.session, 'workspace-write
 
 每个 worker 的工作区就是它的工单目录（按工单切出的 git worktree）。主 Session 保持宿主默认，不放大到整盘；它的工作区是 `machine.stateDir`，控制面记账留在那个目录里。
 
-写该目录之外会被 ACL 拒绝。读在 ACL 之上一层判断：`src/app/read-guard.ts` 拒绝在工作区外 shell 读一个已存在路径，因为 Windows ACL 这一档是部分执行的后端。`src/app/role-policy.ts` 的角色策略仍然先跑，在工具输入层拒绝路径、程序和主机。
+写该目录之外会被 ACL 拒绝。读在 ACL 之上一层判断：`src/app/read-guard.ts` 拒绝在工作区外读一个已存在路径——shell 命令里点名的路径，以及 `read`（`file_path`）、`grep`/`glob`（`path` 与 `pattern` 的绝对前缀）点名的路径都算——因为 Windows ACL 这一档是部分执行的后端。`src/app/role-policy.ts` 的角色策略仍然先跑，在工具输入层拒绝路径、程序和主机。
 
 ## 为什么服务必须提权
 
@@ -100,7 +100,7 @@ Set-Content -LiteralPath 'D:\dsh-superagent\repo\sandbox-probe.txt' -Value 'insi
 
 ## 限制
 
-- Windows ACL 是 **部分** 后端。ACL 本身只限制写；仓库在 `src/app/read-guard.ts` 补了读侧：工作区外已存在路径的 shell 读会在运行前被拒，shell 自己的二进制和库根仍可读。`scripts/sandbox-probe.ts` 在这台机器上量了这三件事，运行和输出记在 `docs/sandbox-probe.md`。
+- Windows ACL 是 **部分** 后端。ACL 本身只限制写；仓库在 `src/app/read-guard.ts` 补了读侧：工作区外已存在路径的读会在运行前被拒，shell 命令与 `read`/`grep`/`glob` 三个文件工具都覆盖，shell 自己的二进制和库根仍可读。这条守卫判的是“调用点名了哪个路径”，不是内核边界：`python -c`、环境变量拼出的路径、从工作区内软链接走出去的搜索结果都绕得过。`scripts/sandbox-probe.ts` 在这台机器上量了这三件事，运行和输出记在 `docs/sandbox-probe.md`。
 - NTFS 硬链接让同一个文件对象跨路径别名，所以工作区里已存在的链接可以指向外面。`src/infra/environment.ts` 因此在 `hardLinkedPaths` 里查每个脏路径的链接数，有外部别名时执行器拒绝该 worktree，而不是悄悄提交。
 - 被别的 AppContainer 工具用包 SID 做了 ACL 的树，Low 完整性子进程读不了。
 - 服务宿主本身不在沙箱里，只有工具子进程在。宿主仍以操作者身份运行，能写状态目录。

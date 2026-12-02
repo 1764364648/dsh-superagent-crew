@@ -83,7 +83,7 @@ pnpm check
 
 - 静态岗位基线：21/21 岗位，平均 100/100，产物在 [docs/role-baseline.md](docs/role-baseline.md) 与 [docs/role-baseline.json](docs/role-baseline.json)。
 - live 行为基线：21/21 岗位，文本平均 100/100，工具轨迹平均 100/100，84 次调用（63 文本 + 21 轨迹），0 错误；产物在 [docs/role-live-baseline.md](docs/role-live-baseline.md) 与 [docs/role-live-baseline.json](docs/role-live-baseline.json)。
-- 本地 `pnpm check`：typecheck、1533 passed / 11 skipped（共 1544 个用例；跳过的 11 个都依赖 POSIX `sh`/`sleep`/`ps`、chmod 或 symlink，在 Windows 上显式跳过，Linux CI 会跑）、build。
+- 本地 `pnpm check`：typecheck、1537 passed / 11 skipped（共 1548 个用例；跳过的 11 个都依赖 POSIX `sh`/`sleep`/`ps`、chmod 或 symlink，在 Windows 上显式跳过，Linux CI 会跑）、build。
 - 许可证：最近一次 289 个组件，277 allowed，12 个 MPL-2.0 文件级 copyleft，0 forbidden，0 unknown；见 [docs/licenses.md](docs/licenses.md)。
 
 复现命令：
@@ -116,7 +116,7 @@ pnpm role:live
 
 - **上游项目**：[Super-agent（SuperAgent，官方仓库 `dsh-superagent-prototype`）](https://github.com/deepseek-ai/dsh-superagent-prototype)，由 DeepSeek Harness 团队开源。DeepSeek Harness 是它运行的宿主框架，不是项目名。
 - **本项目**：基于官方 Super-agent 原型二次开发，扩展出 21 个岗位数字员工、项目经理模型点将、任务 DAG、工具门禁、审批与链式审计。仓库名为 `dsh-superagent-crew`；DSH bundle 包名仍为 `dsh-superagent`，已有安装和配置不需要跟着改名。
-- **命名方式**：采用“上游名 + 方向后缀”的二改命名，与官方仓库的实际 fork `dsh-superagent-gamedev`、`dsh-superagent-Windows`、`dsh-superagent-practice`、`dsh-superagent-further` 一致；`crew` 取“班组、一队人”之意，对应本项目 21 个岗位各司其职、项目经理点将带队交付的方向。这样既保留上游辨识度，也不使用 Plus、Pro、Official 这类容易被误认为官方版本的词。
+- **命名方式**：采用“上游名 + 方向后缀”的二改命名，与社区二改的通行做法一致（例如 `dsh-superagent-windows`）；`crew` 取“班组、一队人”之意，对应本项目 21 个岗位各司其职、项目经理点将带队交付的方向。这样既保留上游辨识度，也不使用 Plus、Pro、Official 这类容易被误认为官方版本的词。
 - **关系声明**：本项目与 DeepSeek 官方无隶属、赞助或背书关系，不是官方发行版。上游项目的商标、版权与许可证归其权利人，使用和再分发时同时遵守上游许可证。
 
 ## 与官方原型的区别
@@ -153,14 +153,21 @@ pnpm role:live
 
 上游原样保留的部分：接单 → 开会话 → 开独立工作区 → 干活 → 回原对话答一句、通常是一个 PR，以及飞书和 GitHub 两个来源的读取实现。飞书的问题归上游，本仓库不改飞书。
 
-想自己核对到行：
+**改了什么、为什么改、升级会不会撞车**，看 [DELTA.md](DELTA.md)——那份清单是本仓库相对上游的唯一权威差量，按“改上游文件 / 纯新增 / 应用壳 / 测试与文档”四层列，逐处写“上游行为 → 我们的改动 → 为什么”。
+
+想自己核对到行，先建一次基线和 remote（标签只在本机生效，不随仓库分发，因为上游提交不在我们的历史里）：
 
 ```powershell
-git clone --depth 1 https://github.com/deepseek-ai/dsh-superagent-prototype $env:TEMP\upstream
-git -C $env:TEMP\upstream ls-files src | Sort-Object > $env:TEMP\up.txt
-git ls-files src | Sort-Object > $env:TEMP\mine.txt
-Compare-Object (Get-Content $env:TEMP\up.txt) (Get-Content $env:TEMP\mine.txt)   # 只有我方有的文件
-git diff --no-index $env:TEMP\upstream\src D:\path\to\dsh-superagent-crew\src   # 同名文件改了哪些行
+git remote add upstream https://github.com/deepseek-ai/dsh-superagent-prototype.git
+git fetch upstream main
+git tag -a upstream-base 8c32a9d -m "上游 main 基线"
+```
+
+之后随时：
+
+```powershell
+git diff upstream-base..HEAD --stat -- src              # 改了多少
+git diff upstream-base..HEAD -- src/app/sessions.ts      # 某个文件改了哪些行
 ```
 
 ## 把仓库连上 GitHub

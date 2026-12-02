@@ -353,7 +353,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/skill-files.ts` | Packaged text: `promptFile`, which joins a file's one-sentence lines into paragraphs, and the bundled skills |
 | `src/app/sessions.ts` | Sessions |
 | `src/app/command-guard.ts` | `forbiddenCommand`: the shell calls a worker may not run, the push and the pull request its dispatcher makes |
-| `src/app/read-guard.ts` | `forbiddenRead`: shell reads of an existing path outside the workspace are refused by name, while the shell's own binary and library roots stay readable |
+| `src/app/read-guard.ts` | `forbiddenRead`: a call that names an existing path outside the workspace is refused by name — the path a shell command mentions, and the target of `read` (`file_path`) or `grep`/`glob` (`path`, and an absolute `pattern` prefix) — while the shell's own binary and library roots stay readable |
 | `src/app/guardrails.ts` | `scanContent`: deterministic input/output guardrails that block prompt injection and credentials, and redact ordinary PII |
 | `src/app/command-audit.ts` | `CommandAudit`: the judged shell calls of one instance, appended as JSONL under the state directory and rotated at a size cap |
 | `src/app/worker-observation.ts` | `observeWork`: a real worker trace read back into calls, denials, verification and ready reports, with each finding classified as a note or a blocker |
@@ -580,7 +580,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/memory-knowledge.spec.ts` | Memory layering and knowledge freshness: scope isolation, TTL pruning, semantic source requirement, secret-shaped text refusal, fresh/stale/expired retrieval, and audit events |
 | `tests/memory-panel.spec.ts` | The memory panel: the route lists live rows across roles, a filter narrows them, a delete writes an audit event, and a prune drops only expired rows |
 | `tests/handoff.spec.ts` | The typed handoff: the schema refuses an empty receiver or empty artifact and evidence lists, the rule reads a report without one, and the rendered line names every field |
-| `tests/read-guard.spec.ts` | The read guard: a path inside the workspace passes, an existing path outside it is refused for shell reads, a bare word that is no path passes, and the system roots admit the shell's own binaries |
+| `tests/read-guard.spec.ts` | The read guard: a path inside the workspace passes, an existing path outside it is refused for shell reads and for `read`/`grep`/`glob`, a bare word that is no path passes, a missing path passes, and the system roots admit the shell's own binaries |
 | `tests/worker-observation.spec.ts` | The worker trace observation: gated commands, denied and outside reads, a ready report with no verification on code, one on prose, and a trace with no shell at all |
 | `tests/telegram-help.spec.ts` | The Telegram help commands: `/start`, `/help`, `/帮助` and `/菜单`, with or without the bot suffix, answer the first message a person sends |
 | `tests/role-approval.spec.ts` | Role approval thresholds: one approver for all three tiers, tier-specific expiry, policy category mapping, unknown-role fallback, and distinct signers when a checkpoint asks for two |
