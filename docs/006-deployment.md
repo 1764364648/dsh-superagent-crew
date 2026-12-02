@@ -68,7 +68,7 @@ powershell -ExecutionPolicy Bypass -File .\repo\scripts\windows-service.ps1 rest
 
 ### 飞书（可选来源，默认关闭）
 
-飞书是上游自带的第二个来源，插件条目 `dsh-superagent-feishu`（`feishu-watch`）已经插在 `cordis.patch.yml` 里，带 `disabled: true`。去掉这一行再重启，来源页才出现飞书卡片；不启用时它不占卡片、也不连网。
+飞书和 GitHub 一样默认开着：插件条目 `dsh-superagent-feishu`（`feishu-watch`）插在 `cordis.patch.yml` 里、没有 `disabled: true`，来源页直接有飞书卡片；没填 App ID / App Secret 时它不连网、不占连接，填好就起事件消费。要临时关掉就在 profile 的 patch 层写 `- id: dsh-superagent-feishu` + `disabled: true`。
 
 这一节写的是上游自己的配置方式。飞书的问题归上游：连不上、收不到消息、回复失败、字段对不上，都去上游仓库提 issue（https://github.com/deepseek-ai/dsh-superagent-prototype），本仓库不改飞书、也不做飞书的支持。
 

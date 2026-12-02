@@ -31,6 +31,8 @@ it('defines the worker preset Executor Sessions run under, with a shell that mov
   expect(rows.map(row => row.id)).toEqual(['dsh-superagent', 'dsh-superagent-github', 'dsh-superagent-feishu', 'dsh-superagent-dingtalk', 'dsh-superagent-telegram', 'dsh-superagent-qq', 'dsh-superagent-worker-preset',
     'dsh-superagent-router-preset'])
   const preset = presetOf(rows, WORKER_PRESET)
+  // Feishu ships on, like GitHub: the Source card is there without anyone editing the patch first.
+  expect(rows.find(row => row.id === 'dsh-superagent-feishu')?.disabled).toBeUndefined()
   expect(preset.id).toBe(WORKER_PRESET)
   const plugins = flat(preset.plugins)
   const named = (name: string) => plugins.filter(row => row.name === name).map(row => row.config)

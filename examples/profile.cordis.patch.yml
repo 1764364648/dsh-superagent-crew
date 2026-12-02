@@ -7,6 +7,7 @@
 - id: dsh-superagent
   config:
     stateDir: <absolute path, for example /home/me/.dsh/state/superagent>
-# Feishu is optional: uncomment to enable its Source, then set the bot's lark-cli on the Feishu Source.
+# Feishu is on by default in the bundle: the Source card appears right away, and set the bot's lark-cli there to connect.
+# To turn it off for this profile, uncomment the entry below.
 # - id: dsh-superagent-feishu
 #   disabled: false
