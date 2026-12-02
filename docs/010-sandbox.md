@@ -100,7 +100,7 @@ Set-Content -LiteralPath 'D:\dsh-superagent\repo\sandbox-probe.txt' -Value 'insi
 
 ## 限制
 
-- Windows ACL 是 **部分** 后端。ACL 本身只限制写；仓库在 `src/app/read-guard.ts` 补了读侧：工作区外已存在路径的读会在运行前被拒，shell 命令与 `read`/`grep`/`glob` 三个文件工具都覆盖，shell 自己的二进制和库根仍可读。这条守卫判的是“调用点名了哪个路径”，不是内核边界：`python -c`、环境变量拼出的路径、从工作区内软链接走出去的搜索结果都绕得过。`scripts/sandbox-probe.ts` 在这台机器上量了这三件事，运行和输出记在 `docs/sandbox-probe.md`。
+- Windows ACL 是 **部分** 后端。ACL 本身只限制写；仓库在 `src/app/read-guard.ts` 补了读侧：工作区外已存在路径的读会在运行前被拒，shell 命令与 `read`/`grep`/`glob` 三个文件工具都覆盖，shell 自己的二进制和库根、以及四层技能根（项目 `.dsh/skills`、`.agents/skills`、DSH home 的 `skills`、用户 `~/.agents/skills`）仍可读。这条守卫判的是“调用点名了哪个路径”，不是内核边界：`python -c`、环境变量拼出的路径、从工作区内软链接走出去的搜索结果都绕得过。`scripts/sandbox-probe.ts` 在这台机器上量了这三件事，运行和输出记在 `docs/sandbox-probe.md`。
 - NTFS 硬链接让同一个文件对象跨路径别名，所以工作区里已存在的链接可以指向外面。`src/infra/environment.ts` 因此在 `hardLinkedPaths` 里查每个脏路径的链接数，有外部别名时执行器拒绝该 worktree，而不是悄悄提交。
 - 被别的 AppContainer 工具用包 SID 做了 ACL 的树，Low 完整性子进程读不了。
 - 服务宿主本身不在沙箱里，只有工具子进程在。宿主仍以操作者身份运行，能写状态目录。

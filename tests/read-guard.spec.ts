@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { forbiddenRead, namedPaths, systemReadRoots, within } from '../src/app/read-guard.ts'
+import { skillRoots } from '../src/app/installed-skills.ts'
 import { hardLinkedPaths, statusPaths } from '../src/infra/environment.ts'
 
 const base = mkdtempSync(join(tmpdir(), 'dsh-read-guard-'))
@@ -38,6 +39,16 @@ describe('the read guard', () => {
     expect(forbiddenRead('bash', { command: `cat ${root}\\win.ini` }, worktree, [root])).toBeUndefined()
     expect(within(worktree.toUpperCase(), worktree)).toBe(true)
     expect(within(base, worktree)).toBe(false)
+  })
+
+  it('admits the skill roots a worker loads its skills from', () => {
+    const roots = systemReadRoots(process.env.PATH ?? '', process.execPath, worktree)
+    for (const root of skillRoots(worktree)) expect(roots).toContain(root.path)
+    // A root on the list admits an existing file under it, which is what a skill directory is: reference material
+    // outside the worktree that the worker must be able to open.
+    expect(forbiddenRead('read', { file_path: join(outside, 'id_rsa') }, worktree, [base])).toBeUndefined()
+    // Adding a skill root does not open the whole DSH home: a sibling directory of it is still refused.
+    expect(forbiddenRead('read', { file_path: join(outside, 'id_rsa') }, worktree, [worktree])).toContain(outside)
   })
 
   it('reads the file tools by their own arguments, not by a command string', () => {

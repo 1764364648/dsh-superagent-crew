@@ -83,7 +83,7 @@ pnpm check
 
 - 静态岗位基线：21/21 岗位，平均 100/100，产物在 [docs/role-baseline.md](docs/role-baseline.md) 与 [docs/role-baseline.json](docs/role-baseline.json)。
 - live 行为基线：21/21 岗位，文本平均 100/100，工具轨迹平均 100/100，84 次调用（63 文本 + 21 轨迹），0 错误；产物在 [docs/role-live-baseline.md](docs/role-live-baseline.md) 与 [docs/role-live-baseline.json](docs/role-live-baseline.json)。
-- 本地 `pnpm check`：typecheck、1537 passed / 11 skipped（共 1548 个用例；跳过的 11 个都依赖 POSIX `sh`/`sleep`/`ps`、chmod 或 symlink，在 Windows 上显式跳过，Linux CI 会跑）、build。
+- 本地 `pnpm check`：typecheck、1538 passed / 11 skipped（共 1549 个用例；跳过的 11 个都依赖 POSIX `sh`/`sleep`/`ps`、chmod 或 symlink，在 Windows 上显式跳过，Linux CI 会跑）、build。
 - 许可证：最近一次 289 个组件，277 allowed，12 个 MPL-2.0 文件级 copyleft，0 forbidden，0 unknown；见 [docs/licenses.md](docs/licenses.md)。
 
 复现命令：

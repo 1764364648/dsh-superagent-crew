@@ -18,6 +18,7 @@
 import { existsSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { commandWords } from './command-guard.ts'
+import { skillRoots } from './installed-skills.ts'
 
 /** True when `child` is `parent` or lies below it, comparing case-insensitively as Windows does. */
 export function within(child: string, parent: string): boolean {
@@ -124,10 +125,18 @@ export function forbiddenRead(name: string | undefined, input: unknown, director
   return undefined
 }
 
-/** Directories outside a ticket that a worker's own toolchain must be able to read to run at all. */
-export function systemReadRoots(path: string, nodeExecutable: string): string[] {
+/**
+ * Directories outside a ticket that a worker's own toolchain must be able to read to run at all.
+ *
+ * Skills are part of that toolchain: a worker loads a skill by reading its `SKILL.md` and the scripts beside it, and
+ * those live in the project's or the user's skill roots rather than in the worktree. They are read-only reference
+ * material, so the same roots the catalog scan uses are admitted here — one list, so a skill a person binds in the
+ * panel is a skill a worker can actually open. Nothing else under the DSH home is admitted.
+ */
+export function systemReadRoots(path: string, nodeExecutable: string, cwd = process.cwd()): string[] {
   const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
   const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files'
   return [systemRoot, programFiles, `${programFiles} (x86)`, 'C:\\ProgramData\\Microsoft\\Windows\\WER',
-    resolve(nodeExecutable, '..'), ...path.split(';').filter(entry => isAbsolute(entry))]
+    resolve(nodeExecutable, '..'), ...path.split(';').filter(entry => isAbsolute(entry)),
+    ...skillRoots(cwd).map(root => root.path)]
 }

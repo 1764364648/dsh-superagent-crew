@@ -604,7 +604,6 @@ export class Sessions {
       return next()
     })
     // One guard for both rules: the command guard, so a ticket that ended refuses even a command the worker may otherwise run.
-    const readRoots = systemReadRoots(process.env.PATH ?? '', process.execPath)
     return [agent.ctx.tools.restrict({ allow }), loadListener, agent.ctx.tools.guard(execution => {
       const current = store.tickets.get(ticketId)
       if (!current || !liveTicket(current)) return 'Ticket ended; new work needs a new authorized ticket'
@@ -617,9 +616,11 @@ export class Sessions {
       if (gate) return gate
       const policy = rolePolicyReason(profile, name, execution?.arguments)
       // The ACL backend confines writes only; a call that names a file outside the worktree — a shell command or one of
-      // the file tools that name their target in an argument — is refused here.
+      // the file tools that name their target in an argument — is refused here. The ticket's own directory is the
+      // project root for skill discovery, so a skill checked into the repository is a skill the worker can open.
       const outside = current.execution?.directory
-        ? forbiddenRead(name, execution?.arguments, current.execution.directory, readRoots) : undefined
+        ? forbiddenRead(name, execution?.arguments, current.execution.directory,
+          systemReadRoots(process.env.PATH ?? '', process.execPath, current.execution.directory)) : undefined
       const denied = outside ?? policy ?? forbiddenCommand(name, execution?.arguments) ?? this.host.gate?.(ticketId, name, execution?.arguments)
       this.record(ticketId, name, execution?.arguments, denied)
       return denied

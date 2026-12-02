@@ -87,7 +87,8 @@
 上游把读侧留给部署方，本仓库补在工具守卫里（`src/app/read-guard.ts`，挂在 `src/app/sessions.ts` 的 `tools.guard`）：
 
 - **覆盖范围**：`bash`/`pwsh` 命令里点名的路径，以及 `read`（`file_path`）、`grep`/`glob`（`path`，以及 `pattern` 的绝对前缀）点名的路径；
-- **判据**：解析成绝对路径后必须在工单工作区或系统读根（`SystemRoot`、`Program Files`、Node 安装目录、`PATH` 各项）之内，否则拒绝，并在拒绝文案里带 `Refused path:` 便于审计检索；
+- **判据**：解析成绝对路径后必须在工单工作区或读根之内，否则拒绝，并在拒绝文案里带 `Refused path:` 便于审计检索；
+- **读根白名单**：`SystemRoot`、`Program Files`、Node 安装目录、`PATH` 各项，加上四层技能根（项目 `.dsh/skills`、项目 `.agents/skills`、DSH home 的 `skills`、用户 `~/.agents/skills`）——技能是 worker 运行工具链的一部分，`SKILL.md` 和它旁边的脚本必须打不开就没法用；**只加技能根，不加整个 DSH home**；
 - **只判已存在的路径**：文件不存在时读不到东西，不拦；
 - **不是内核边界**：应用层判断，判的是路径不是内容；`python -c 'open(...)'`、`node -e`、环境变量拼出的路径、从工作区内软链接走出去的搜索结果都能绕过。要更硬的边界，只有给服务单独建 Windows 账号（换 SID 后 ACL deny-read 才有效力），或改到 Linux 用 Landlock/bwrap。
 
