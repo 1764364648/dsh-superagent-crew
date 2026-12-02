@@ -83,7 +83,7 @@ pnpm check
 
 - 静态岗位基线：21/21 岗位，平均 100/100，产物在 [docs/role-baseline.md](docs/role-baseline.md) 与 [docs/role-baseline.json](docs/role-baseline.json)。
 - live 行为基线：21/21 岗位，文本平均 100/100，工具轨迹平均 100/100，84 次调用（63 文本 + 21 轨迹），0 错误；产物在 [docs/role-live-baseline.md](docs/role-live-baseline.md) 与 [docs/role-live-baseline.json](docs/role-live-baseline.json)。
-- 本地 `pnpm check`：typecheck、1506 passed / 11 skipped（共 1517 个用例；跳过的 11 个都依赖 POSIX `sh`/`sleep`/`ps`、chmod 或 symlink，在 Windows 上显式跳过，Linux CI 会跑）、build。
+- 本地 `pnpm check`：typecheck、1533 passed / 11 skipped（共 1544 个用例；跳过的 11 个都依赖 POSIX `sh`/`sleep`/`ps`、chmod 或 symlink，在 Windows 上显式跳过，Linux CI 会跑）、build。
 - 许可证：最近一次 289 个组件，277 allowed，12 个 MPL-2.0 文件级 copyleft，0 forbidden，0 unknown；见 [docs/licenses.md](docs/licenses.md)。
 
 复现命令：
@@ -136,6 +136,72 @@ pnpm role:live
 | 交付 | 研究原型，以代码为主 | 另含 20 节使用文档、项目面板、PR 自动创建与发布执行 |
 
 两边的共同点只有一句：都坚持少占人的注意力，只在被要求或有规则允许时动手。
+
+## 哪一块是我们的，哪一块是上游的
+
+想知道“这功能是谁写的”，不用读提交历史——本仓库的历史被压平过（根提交 `6d06f52` 就是 0.2.0 基线），`git log` 分不出归属。所以按目录对文件名：下面每个数字都是拿上游 `main` 的文件清单逐个比出来的。
+
+| 目录 | 上游有没有 | 本仓库 | 一眼能看出的差别 |
+| --- | --- | --- | --- |
+| `src/core`（工单、会话、阶段、回复这些领域模型） | 15 个文件 | 15 个原样保留 + 新增 1 个 `session-id.ts` | 领域模型没动过，只补了会话 id 的生成 |
+| `src/infra`、`src/executor`（命令、环境、DSH 执行器） | 5 + 2 个文件 | 5 + 2 个原样保留 + 新增 4 个 | 新增 `netproxy.ts`、`change-image.ts`（网络代理与镜像处理），`executor/build.ts`（构建校验）、`executor/verification.ts`（验证口径） |
+| `src/sources`（谁把需求送进来） | 16 个文件：GitHub + 飞书 | 保留 + 新增 9 个 | 新增的是电报 `telegram.ts`、钉钉 `dingtalk.ts`、QQ `qq.ts`、企业微信 `wecom.ts`、面板内对话 `chat.ts`、本地收件箱 `local.ts`、审批卡 `approval.ts`、飞书 API 薄封装 `feishu-api.ts`，以及让凭据改了就重连的 `reload.ts` |
+| `src/app`（服务端：立项、派单、门禁、审计） | 39 个文件，没有项目/门禁/审计/基线 | 81 个，新增 42 个（上游文件一个没删） | 新增的都在这里：`projects.ts`（立项、DAG、六阶段）、`verification.ts`（门禁判红绿）、`governance.ts`（治理页）、`staffing.ts` + `wakers.ts`（岗位与数字员工）、`role-*.ts` 一组（岗位模型、技能、预算、路由、评测）、`knowledge*.ts` + `memory.ts`（知识库与记忆）、`flow-skills.ts`（流程节点技能）、`evidence.ts` + `command-audit.ts` + `command-guard.ts`（证据与命令审计）、`github-pr.ts` + `external-intake.ts`（PR 与外部需求） |
+| `src/client`（面板） | 27 个文件 | 34 个，新增 7 个（6 个组件 + 一套 `console.css`） | 新增 `governance.tsx`（调度台）、`workforce.tsx`（数字员工页）、`board.tsx`、`chat-settings.tsx`、`console-kit.tsx`、`follow.ts`；上游的 `app.tsx`/`source.tsx` 等保留了结构、加了导航与卡片 |
+| `src/chat-router` | 上游没有这个目录 | 4 个文件 | 主对话怎么把一句话路由成“立项 / 派单 / 闲聊”，是新增的 |
+| 根目录 8 个文件（`admission.ts`、`deployment.ts`、`policy.ts` 等） | 同名存在 | 同名保留、内容改过 | 文件名看不出差别，改了多少只能 diff |
+
+上游原样保留的部分：接单 → 开会话 → 开独立工作区 → 干活 → 回原对话答一句、通常是一个 PR，以及飞书和 GitHub 两个来源的读取实现。飞书的问题归上游，本仓库不改飞书。
+
+想自己核对到行：
+
+```powershell
+git clone --depth 1 https://github.com/deepseek-ai/dsh-superagent-prototype $env:TEMP\upstream
+git -C $env:TEMP\upstream ls-files src | Sort-Object > $env:TEMP\up.txt
+git ls-files src | Sort-Object > $env:TEMP\mine.txt
+Compare-Object (Get-Content $env:TEMP\up.txt) (Get-Content $env:TEMP\mine.txt)   # 只有我方有的文件
+git diff --no-index $env:TEMP\upstream\src D:\path\to\dsh-superagent-crew\src   # 同名文件改了哪些行
+```
+
+## 把仓库连上 GitHub
+
+这一步是上游原本就有的机制，我们只把字段说明和验证顺序写清楚。整条链路是：一个**只登录了 agent 账号**的 `gh` 包装脚本 → 面板来源卡填「CLI」和「仓库」→ agent 用它读通知、推分支、开 PR。
+
+**1. 建一个 agent 用的 GitHub 账号，给它目标仓库的写权限。** 不要用 GitHub App，也不要用你自己的常用账号：程序读的是这个账号的通知，你在 GitHub 上的一切通知都会流进它的收件箱。
+
+**2. 让那个账号登录一次 `gh`，并确认能读出身份。**
+
+```powershell
+# 如果这台机器只跑 agent，直接用 agent 账号登录即可
+gh auth login              # 浏览器登录 agent 账号
+gh api user --jq .login    # 打印 agent 账号名——面板保存时也这么读
+```
+
+- **Windows**：面板里填 `gh.exe` 的绝对路径（如 `C:\Program Files\GitHub CLI\gh.exe`）。程序是用 `execFile` 直接起进程的，不经过 shell，所以 `.cmd` / `.ps1` 包装脚本起不来（实测直接报 spawn 失败）。
+- **Linux / macOS**：可以用上游那个包装脚本，把凭据锁在单独目录里，再把它的绝对路径填进面板：
+
+  ```sh
+  mkdir -p ~/.local/bin
+  printf '#!/bin/sh\nGH_CONFIG_DIR="$HOME/.config/gh-agent" exec gh "$@"\n' > ~/.local/bin/gh-agent
+  chmod +x ~/.local/bin/gh-agent
+  ~/.local/bin/gh-agent auth login
+  ~/.local/bin/gh-agent api user --jq .login
+  ```
+
+- **想在同一台机器上把凭据彻底隔开**：给 agent 建一个独立的系统账号，用那个账号登录 `gh`、也在那个账号下跑服务（上游就是这么建议的）。
+
+**3. 在面板里填两处字段。** 打开「来源」页的 GitHub 卡片（「设置 → 来源」里是同一组字段）：
+
+- **智能体的 GitHub CLI**：填上一步那个可执行文件的绝对路径。保存时会用它跑 `gh api user` 确认身份，填了仓库就再确认“这个账号能不能推送到仓库”，检查不过会直接报错，不会假装成功。
+- **默认仓库（可选）**：`owner/name`。留空就绑定整个账号——账号下任意仓库发给它的通知都收，适合“什么仓库的活都接”；填了就是默认仓库，没点名仓库的工单落到这里。
+
+这两个字段属于部署级，保存后前端会自己在后台重载插件（保存条写「正在重启」），你不用去终端敲命令。等卡片状态变成 `ready` 就好。
+
+**4. 验证它真的通了。** 在目标仓库开一个 Issue 并 @ 这个 agent 账号（或直接打开卡片的「接收仓库里的新 Issue」开关，让不带 @ 的新 Issue 也进来）。一个轮询周期内（默认 60 秒，卡片上可调）「来源」页的“最近收到”会刷新，概览出现这一单；如果没反应，卡片上会写明缺哪个字段、哪一步没过。
+
+**5. 想让它能改代码，得让新工单的目录里真的有仓库。** 上游的做法是配一条「准备命令」：新工单的目录建好之前，在根目录下用 `sh` 跑一次，用 `git worktree` 把仓库检出到 `$DSH_SUPERAGENT_DIR`。留空就是空目录，agent 只能在空目录里从零写。只读通知、只回评论的话不需要这一步。
+
+> 权限越小越好：agent 账号只给需要的仓库，`gh auth login` 选最小 scope（`repo` 足够，不要 `admin`）。凭据留在 `gh` 自己的配置目录里，不要写进仓库、也不要写进 profile 配置——面板里只存那个可执行文件的路径。
 
 ## 文档
 
