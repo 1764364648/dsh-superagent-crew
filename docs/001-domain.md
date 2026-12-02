@@ -2,6 +2,8 @@
 
 *最后核对：2026-12-02*
 
+*本篇按本仓库实际实现核对；与上游官方文档的差异见文末「本仓库的实现差异」。*
+
 本文给 dsh-superagent 的概念命名，并写明每个概念要守的规则。代码、agent 调用的工具、面板和其他文档只用这些词，不用别的词。按 [000 设计哲学](000-philosophy.md)，模型里只保留工作真正需要的概念，业务需求变成某个概念的属性。
 
 ## 流转
@@ -112,3 +114,14 @@ flowchart LR
 | 强度 | explicit 明确 · inferred 推断 |
 | 派工 | pending 待启动 · running 执行中 · ended 已结束 |
 | 报告 | progress 进展 · waiting 等待 · ready 就绪 · blocked 受阻 · failed 失败 · dropped 无需处理 |
+
+## 本仓库的实现差异
+
+本仓在官方领域模型上多了这些对象，都落在代码里：
+
+- **项目与席位。** 项目有类型、仓库、需求、DAG 和发布签名；席位属于某个岗位，带层级（`src/app/projects.ts`）。
+- **Attempt。** 同一工单的多次尝试可以并排比较，证据挂在 Attempt 上（`src/app/views/governance.ts`）。
+- **技能包。** 分岗位技能与流程技能两类，装进 `skills/` 后由运行时校验（`src/app/skill-format.ts`、`src/app/installed-skills.ts`）。
+- **知识条目与记忆层。** 知识带来源和有效期；记忆分层，越界内容运行时拒绝（`src/app/knowledge.ts`、`src/app/memory.ts`）。
+- **审批。** 一个审批有 `ap-` 编号、改动详情和批复人；它跑在来源之上，不是新来源（`src/sources/approval.ts`）。
+- **来源。** GitHub、本地收件箱、聊天渠道（钉钉、电报、QQ），企业微信模块已实现但未注册进 patch，飞书是上游可选来源。

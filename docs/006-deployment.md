@@ -2,6 +2,8 @@
 
 *最后核对：2026-12-02*
 
+*本篇按本仓库实际实现核对；与上游官方文档的差异见文末「本仓库的实现差异」。*
+
 这份指南讲怎么安装、配置和运维 dsh-superagent，覆盖账号、启动检查、升级和排错，建立在 [001 领域模型](001-domain.md) 到 [005 面板](005-panel.md) 之上。文中引号里的报错原文保持英文，因为日志、接口和面板实际返回的就是那串文本，照抄才好搜。
 
 ## 运行着什么
@@ -304,3 +306,13 @@ worker 和 router 预设 5 秒后把 shell 命令转后台。Session 缺预设�
 | 日志说插件与运行中的 dsh 不兼容 | 装 `engines.dsh` 范围内的 DeepSeek Harness 版本 |
 | DeepSeek Harness 升级后面板显示 "Failed to load plugins" | 重启运行中的实例 |
 | @ 了没反应 | 检查作者在来源白名单、来源开着、处理没暂停。GitHub 上靠编辑 Issue 正文加的 @ 收不到；要在评论里 @ agent |
+
+## 本仓库的实现差异
+
+官方 006 讲部署 GitHub 和可选的飞书。本仓补了三条长连接渠道和一整套本机部署：
+
+- **三条渠道是加进来的。** `src/sources/dingtalk.ts`、`telegram.ts`、`qq.ts` 由本仓实现，patch 里三条都带 `disabled: true`，按需打开；上游没有这三个文件。
+- **企业微信只到代码。** `src/sources/wecom.ts` 写完了但没注册进 `cordis.patch.yml`，所以部署里看不到它的卡片。
+- **飞书按上游默认。** 卡片填 `lark-cli`，不是 App ID / App Secret，和官方一致。
+- **审批要出网。** 批复走消息渠道，机器人要能连平台网关；本机走代理时设 `HTTPS_PROXY`，代码在 `src/infra/netproxy.ts`。
+- **Windows 服务。** `scripts/windows-service.ps1` 管注册和重启，本机实测面板在 `http://127.0.0.1:3808`。

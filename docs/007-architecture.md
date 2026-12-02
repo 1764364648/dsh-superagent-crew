@@ -1,5 +1,7 @@
 # 007 Architecture
 
+*本篇按本仓库实际实现核对；与上游官方文档的差异见文末「本仓库的实现差异」。*
+
 *Last verified: 2026-12-02*
 
 This is the developer guide to the implementation. It maps the concepts in [001 Domain model](001-domain.md) through [006 Deployment](006-deployment.md), plus project verification and optional model independence, to classes, interfaces and files. Start with the runtime and Engine, then use the module and test tables as a code index.
@@ -785,3 +787,6 @@ Point `DSH_HOME` at a temporary directory and create a new profile there. Copy t
 - Trust: which Trigger fields are trusted, such as the Source's actor and Thread membership, and which are not, such as the body and quotes.
 - Deployment isolation: the agent's profile on its own pinned DeepSeek Harness installation, so upgrading DeepSeek Harness elsewhere does not break it.
 
+## 本仓库的实现差异
+
+本篇正文保留英文（上游写法），只改了模块表和测试表：本仓新增的 33 个 `src` 文件都已列进表里，包括 `src/sources/dingtalk.ts`、`telegram.ts`、`qq.ts`、`wecom.ts`、`approval.ts`、`feishu-api.ts`，以及 `src/app/role-*.ts`、`memory.ts`、`knowledge.ts`、`skills.ts` 和治理页客户端。正文描述仍是上游架构，读的时候以表格里的模块清单为准。

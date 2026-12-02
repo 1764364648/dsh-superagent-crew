@@ -2,6 +2,8 @@
 
 *最后核对：2026-12-02*
 
+*本篇按本仓库实际实现核对；与上游官方文档的差异见文末「本仓库的实现差异」。*
+
 这本手册讲怎么扩展 dsh-superagent。它用 [001 领域模型](001-domain.md) 和 [002 授权](002-authorization.md) 里的术语，以及 [007 架构](007-architecture.md) 里的组件。
 
 ## 新增一个来源
@@ -424,3 +426,13 @@ it('takes in what the queue holds after the cursor, once, and moves the cursor a
 9. 写插件入口和循环：等 setup、跟随开关、在 `receive` 之后挪游标、逐条保留错误、报健康、可中止；游标键写进 `KV`。
 10. 加构建入口、导出和 `cordis.patch.yml` 插入项，并把模块和测试列进 007 的表。
 11. 照 `tests/sources.spec.ts` 测其他来源的方式测它。
+
+## 本仓库的实现差异
+
+官方 008 给的是跑通和调试的通用做法。本仓的验证入口具体是这些：
+
+- **三步验证。** `pnpm typecheck`、`pnpm test`、`pnpm build`（`package.json` scripts），CI 跑同一套。
+- **文档一致性。** `tests/docs.spec.ts` 校验编号连续、只链更早编号、本地链接可解析、无冲突标记、007 模块表覆盖 `src`、测试表覆盖 `tests`。
+- **补丁顺序。** `tests/bundle-patch.spec.ts` 校验 `cordis.patch.yml` 里插件 id 的顺序。
+- **审批卡。** `tests/approval-card.spec.ts` 校验各渠道的卡片 JSON、按钮 payload 和批复取用。
+- **岗位评测。** `pnpm role:baseline`、`pnpm role:live`、`pnpm role:live:replay`、`pnpm role:observe`（`scripts/role-eval.ts`、`role-live-eval.ts`、`role-live-replay.ts`、`worker-observe.ts`）。
