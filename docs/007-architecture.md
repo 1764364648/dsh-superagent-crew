@@ -451,7 +451,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/sources/feishu-read.ts` | The `feishu/` reads of a Trigger's message, its root, parent and topic, and `feishuThreadContext`, which gives them to assessments with their images |
 | `src/sources/admission-context.ts` | The bounded window an assessment starts from: the first pages of a Trigger's Thread, read through its kind, and the messages around the Trigger |
 | `src/sources/feishu-image.ts` | Reads a Feishu message's image as an attachment for the assessing Session |
-| `src/sources/feishu-api.ts` | The Feishu open-platform REST client: a tenant token from App ID and App Secret alone, bot, chats, members, history, message reads, replies, sends and message resources, plus the normalizing that makes REST items validate where lark-cli output did |
+| `src/sources/feishu-api.ts` | The optional Feishu REST client the Channel uses when App ID and App Secret are configured (the default deployment replies through `lark-cli`): tenant token, bot, chats, members, history, replies, sends and message resources |
 | `src/client/index.tsx` | The client plugin entry: the sidebar entry, the main panel and the page in DeepSeek Harness's Plugin Manager |
 | `src/client/app.tsx` | The panel: header, search, glossary, tabs and the page of the current route |
 | `src/client/provider.tsx` | What every page reads from its host: copy, calls, navigation, notices, the state poll, and `restart`, which reads the state quickly while dsh-superagent restarts |
@@ -509,7 +509,6 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/chat-links.spec.ts` | Durable chat links: record before work, hydration after restart, rebuild from a chat Trigger, and only unsent briefs retried |
 | `tests/chat-review.spec.ts` | Diff review: committed and uncommitted edits against the branch point, an empty review, and a bounded patch |
 | `tests/feishu-read.spec.ts`, `tests/github-read.spec.ts` | Feishu and GitHub reads |
-| `tests/feishu-api.spec.ts` | The Feishu REST client against a stubbed open platform: one tenant token for many calls, a refused secret, paged chats and members, history and message normalization, repeated `message_ids`, topic replies with a `uuid`, message resources, the credential-only client, the long-connection event and the card button that decides an approval |
 | `tests/github-account.spec.ts` | Account-level GitHub binding: account-only resolution, CLI requirement, local fallback |
 | `tests/admission-context.spec.ts`, `tests/feishu-image.spec.ts` | The Thread window of assessments, and Feishu image reads |
 | `tests/assessment.spec.ts` | What the MasterAssessor keeps per Eval, and when it lets go |
