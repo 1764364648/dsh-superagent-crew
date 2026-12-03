@@ -4,11 +4,13 @@
 
 ## Changes
 
-<!-- Interface changes、Behavior changes、Module responsibilities and dependencies 三项；没有就写 None。 -->
+<!-- Interface changes、Behavior changes、Module responsibilities and dependencies 三项；没有就写 None。
+     同时改了 docs/、README 或聊天渠道指南的，把文档同步也列出来。 -->
 
 ## Testing
 
-<!-- 实际跑了什么、怎么复现这个验证。 -->
+<!-- 实际跑了什么、怎么复现这个验证。至少写清命中哪条命令：pnpm typecheck / pnpm exec vitest run tests/<对应>.spec.ts；
+     动了面板、渠道或沙箱的，再写实机观测（HTTP 状态、进程 PID、界面截图）。 -->
 
 - <!-- 测试条目 -->
 
