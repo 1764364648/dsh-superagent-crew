@@ -30,6 +30,8 @@ pnpm check
 
 `pnpm check` 会跑 typecheck、测试和构建。真实的 GitHub 部署步骤较多，让编码 Agent 按 [SETUP.md](SETUP.md) 一次问一个问题、先给计划再安装配置。
 
+真要把面板跑起来：本仓库是挂在 DeepSeek Harness 上的插件 bundle，不是独立应用。先 `npm install -g @deepseek-ai/dsh@0.2.1-rc.3`（npm 公共源上可查、可直接装），再用 `dsh superagent --from-default-profile web` 建 profile、`dsh plugin --profile superagent add "link:$PWD"` 把本 bundle 装进去。五条命令、机器配置与启动/停止见 [docs/006-deployment.md](docs/006-deployment.md#安装)；之后还要操作者自己的 GitHub agent 账号、模型提供商，以及可选聊天渠道凭据。
+
 ## 四张图看懂核心链路
 
 这四张都来自本地真实运行的面板，不是设计稿。完整 20 项功能截图在[使用文档](docs/USAGE.md)。
