@@ -1,7 +1,7 @@
 /** The configuration watcher: a saved credential must reach the running connection without a service restart. */
 import { describe, expect, it } from 'vitest'
 import type { SourceContext } from '../src/sources/host.ts'
-import { waitForConfig, watchConfig } from '../src/sources/reload.ts'
+import { closeOnAbort, supervise, waitForConfig, watchConfig } from '../src/sources/reload.ts'
 
 /** A context whose saved configuration the test can change the way the panel does. */
 function fakeContext(config: Record<string, unknown> | undefined) {
@@ -58,5 +58,38 @@ describe('Source configuration reload', () => {
     state.config = undefined
     await tick(60)
     expect(seen).toEqual([undefined])
+  })
+
+  it('opens one session per configuration and reopens it after a saved change', async () => {
+    const { ctx, state } = fakeContext({ token: 'one' })
+    const controller = new AbortController()
+    const seen: string[] = []
+    await supervise<{ token?: string }>(ctx, 'telegram', controller.signal,
+      (value): value is { token: string } => !!value?.token,
+      () => ({ state: 'paused', detail: 'off' }),
+      async (_signal, config) => {
+        seen.push(config.token)
+        // The panel saves a new token: the first session returns so the loop reconnects with the new one.
+        if (seen.length === 1) state.config = { token: 'two' }
+        else controller.abort()
+      })
+    expect(seen).toEqual(['one', 'two'])
+  })
+
+  it('closes at once when the signal was already aborted before the connection opened', () => {
+    const controller = new AbortController()
+    controller.abort()
+    let closed = 0
+    closeOnAbort(controller.signal, () => { closed += 1 })
+    expect(closed).toBe(1)
+  })
+
+  it('closes once when the signal aborts later', () => {
+    const controller = new AbortController()
+    let closed = 0
+    closeOnAbort(controller.signal, () => { closed += 1 })
+    expect(closed).toBe(0)
+    controller.abort()
+    expect(closed).toBe(1)
   })
 })

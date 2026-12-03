@@ -11,7 +11,7 @@ import type { OutboundCard, OutboundMessage } from '../core/ports.ts'
 import { renderChangeImage } from '../infra/change-image.ts'
 import { cardMarkdown, parseApprovalCommand, runApprovalCommand } from './approval.ts'
 import { sourceContext, type ApprovalDetail, type SourceContext } from './host.ts'
-import { waitForConfig, watchConfig } from './reload.ts'
+import { closeOnAbort, supervise, watchConfig } from './reload.ts'
 import type { SourceKind } from './kind.ts'
 
 export const SOURCE = 'wecom'
@@ -269,16 +269,13 @@ export const wecomKind: SourceKind<WeComConfig> = {
 }
 
 async function runWeCom(ctx: SourceContext, signal: AbortSignal): Promise<void> {
-  while (!signal.aborted) {
-    // Waits for the Bot ID and Secret to be saved in the panel, so the long connection opens without a restart.
-    const config = await waitForConfig<WeComConfig>(ctx, SOURCE,
-      (value): value is WeComConfig => !!value?.botId && !!value?.secret,
-      value => value
-        ? { state: 'paused', detail: 'The WeCom Source is on, and its Bot ID or Secret is not set', code: 'setupPending' }
-        : { state: 'paused', detail: 'The WeCom Source is off', code: 'sourceOff' }, signal)
-    if (!config) return
-    await wecomSession(ctx, signal, config)
-  }
+  // Parks until the Bot ID and Secret are saved in the panel, so the long connection opens without a restart.
+  await supervise<WeComConfig>(ctx, SOURCE, signal,
+    (value): value is WeComConfig => !!value?.botId && !!value?.secret,
+    value => value
+      ? { state: 'paused', detail: 'The WeCom Source is on, and its Bot ID or Secret is not set', code: 'setupPending' }
+      : { state: 'paused', detail: 'The WeCom Source is off', code: 'sourceOff' },
+    (inner, config) => wecomSession(ctx, inner, config))
 }
 
 /**
@@ -328,7 +325,7 @@ async function wecomSession(ctx: SourceContext, signal: AbortSignal, config: WeC
   active = client
   const key = configKey(config)
   const close = (): void => { try { client.disconnect() } catch { /* already closed */ } }
-  signal.addEventListener('abort', close, { once: true })
+  closeOnAbort(signal, close)
   client.on('connected', () => { ctx.report('wecom', { state: 'ready', detail: 'Long connection open, waiting for authentication', at: new Date().toISOString() }) })
   client.on('authenticated', () => {
     authenticated = key

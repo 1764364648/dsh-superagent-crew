@@ -26,6 +26,31 @@ export async function waitForConfig<C extends Record<string, unknown>>(ctx: Sour
 }
 
 /**
+ * Runs one Source for as long as its signal lives: parks until the panel holds a configuration the kind can connect
+ * with, opens exactly one session for that configuration, and reopens it when the session returns because the saved
+ * values changed. Telegram, WeCom and DingTalk share this; QQ cannot, because its gateway loop owns the backoff and
+ * the socket for the whole Source rather than one connection per configuration.
+ */
+export async function supervise<C extends Record<string, unknown>>(ctx: SourceContext, kind: string, signal: AbortSignal,
+  ready: (config: C | undefined) => config is C, paused: (config: C | undefined) => Health,
+  session: (signal: AbortSignal, config: C) => Promise<void>): Promise<void> {
+  while (!signal.aborted) {
+    const config = await waitForConfig(ctx, kind, ready, paused, signal)
+    if (!config) return
+    await session(signal, config)
+  }
+}
+
+/**
+ * Closes a connection when the Source is aborted, including when it was already aborted before the connection opened —
+ * an abort listener alone would miss that case and leave the socket running with nobody reading it.
+ */
+export function closeOnAbort(signal: AbortSignal, close: () => void): void {
+  if (signal.aborted) { close(); return }
+  signal.addEventListener('abort', () => close(), { once: true })
+}
+
+/**
  * Watches the saved configuration while one connection is open and calls `changed` when it stops matching `applied`,
  * which is what closes the socket so the loop reconnects with the new token or secret.
  */

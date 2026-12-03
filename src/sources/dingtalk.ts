@@ -10,7 +10,7 @@ import type { Trigger } from '../core/model.ts'
 import type { OutboundCard, OutboundMessage } from '../core/ports.ts'
 import { cardMarkdown, parseApprovalCommand, runApprovalCommand } from './approval.ts'
 import { sourceContext, type SourceContext } from './host.ts'
-import { waitForConfig, watchConfig } from './reload.ts'
+import { closeOnAbort, supervise, watchConfig } from './reload.ts'
 import type { SourceKind } from './kind.ts'
 
 export const SOURCE = 'dingtalk'
@@ -327,14 +327,11 @@ const HEALTH_LABELS = {
 
 /** Keeps the Stream connection open and hands every inbound message to the Engine until aborted. */
 async function runDingTalk(ctx: SourceContext, signal: AbortSignal): Promise<void> {
-  while (!signal.aborted) {
-    // Waits for the Client ID and Secret to be saved in the panel, so the Stream connects without a restart.
-    const config = await waitForConfig<DingTalkConfig>(ctx, SOURCE,
-      (value): value is DingTalkConfig => !!value?.clientId && !!value?.clientSecret,
-      value => value ? HEALTH_LABELS.noCredentials : HEALTH_LABELS.off, signal)
-    if (!config) return
-    await dingtalkSession(ctx, signal, config)
-  }
+  // Parks until the Client ID and Secret are saved in the panel, so the Stream connects without a restart.
+  await supervise<DingTalkConfig>(ctx, SOURCE, signal,
+    (value): value is DingTalkConfig => !!value?.clientId && !!value?.clientSecret,
+    value => value ? HEALTH_LABELS.noCredentials : HEALTH_LABELS.off,
+    (inner, config) => dingtalkSession(ctx, inner, config))
 }
 
 /** One Stream session for the credentials it started with; it ends when the panel saves different ones. */
@@ -344,7 +341,7 @@ async function dingtalkSession(ctx: SourceContext, signal: AbortSignal, config: 
   live = client
   auth = { clientId: config.clientId, clientSecret: config.clientSecret }
   const stop = (): void => { try { client.disconnect() } catch { /* already closed */ } if (live === client) { live = undefined; auth = undefined } }
-  signal.addEventListener('abort', stop, { once: true })
+  closeOnAbort(signal, stop)
   client.registerCallbackListener(TOPIC_ROBOT, (downstream: DWClientDownStream) => {
     // Ack fast so DingTalk does not redeliver the frame while the Engine takes it in.
     try { client.send(downstream.headers.messageId, { response: { status: 'SUCCESS' } }) } catch { /* best effort */ }

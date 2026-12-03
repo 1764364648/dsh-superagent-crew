@@ -10,7 +10,7 @@ import { postJson, postRaw, resolveProxy } from '../infra/netproxy.ts'
 import { renderChangeImage } from '../infra/change-image.ts'
 import { approvalTitle } from '../app/approval-card.ts'
 import { sourceContext, type SourceContext, type SourceHost } from './host.ts'
-import { waitForConfig } from './reload.ts'
+import { supervise } from './reload.ts'
 import type { SourceKind } from './kind.ts'
 
 export const SOURCE = 'telegram'
@@ -230,15 +230,12 @@ const healthOf = (detail: string, state: 'paused' | 'ready' | 'error', code?: 's
   code ? { state, detail, code } : { state, detail, at: new Date().toISOString() }
 
 async function runTelegram(ctx: SourceContext, signal: AbortSignal): Promise<void> {
-  while (!signal.aborted) {
-    // Waits for a token saved in the panel instead of returning, so filling it in connects without a restart.
-    const config = await waitForConfig<TelegramConfig>(ctx, SOURCE, (value): value is TelegramConfig => !!value?.token,
-      value => value
-        ? healthOf('The Telegram Source is on, and its bot token is not set', 'paused', 'setupPending')
-        : healthOf('The Telegram Source is off', 'paused', 'sourceOff'), signal)
-    if (!config) return
-    await telegramSession(ctx, signal, config)
-  }
+  // Parks until a bot token is saved in the panel, so filling it in connects without a restart.
+  await supervise<TelegramConfig>(ctx, SOURCE, signal, (value): value is TelegramConfig => !!value?.token,
+    value => value
+      ? healthOf('The Telegram Source is on, and its bot token is not set', 'paused', 'setupPending')
+      : healthOf('The Telegram Source is off', 'paused', 'sourceOff'),
+    (inner, config) => telegramSession(ctx, inner, config))
 }
 
 /** One polling session for the configuration it started with; it ends when the panel saves different values. */
