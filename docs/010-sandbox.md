@@ -128,6 +128,7 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 | 容器内 TCP `1.1.1.1:443` | `timeout` 3001ms。这是本机网络对 1.1.1.1 的既有表现，不作为沙箱结论；公网以 curl 200 为准 |
 | `fetch_page` 的 Markdown 转换（宿主，非容器） | 同一页 `https://nodejs.org/api/documentation.html` 27996 B：整页转 Markdown 14282 字符 / 48 ms；加上 Readability 抽正文后 7416 字符 / 233 ms（`new JSDOM` 158 ms + 解析 75 ms），左侧导航整列消失，`### Contributing` 等正文标题和正文里的链接全部保留 |
 | 工具真实 argv 端到端再抽取（云主机，非容器） | `curl -sSL --compressed --max-time 30 --max-filesize 3145728 --dump-header … --output … --write-out …` 抓到 200 / 27996 B，转 Markdown 7416 字符 / 338 ms，5 个 `###` 标题，`Download Node.js`、`Privacy Policy`、`Trademarks` 一个都不在；含建连的总耗时 1.057 s |
+| 依赖加载位置（云主机，`lib/index.js`） | 转换器的 `jsdom`、`@mozilla/readability`、`turndown` 改为调用时 `import()`：`node -e import('./lib/index.js')` 从 42.5 s 降到 3.8 s；只有真正读页的那次多付约 20 ms。`vitest` 的模块 runner 第一次构建 `jsdom` 的图要几十秒，所以首个转换用例单独放宽到 90 s，其余用例不受影响 |
 | 同类页的抽取耗时（宿主，`node` 24） | 每页多出约 0.2 s CPU、正文体积减半上下；抽取在宿主做，容器里仍只有一条 `curl` |
 | 容器内 `fetch_page` 的 POST（`-X POST` + `--data-binary @file` + 自定义 header，提权会话） | 45 B JSON 请求体从 `%stateDir%\.fetch-page\post.json` 发出：`https://httpbin.org/post` 200 / 477 B 回显 / 0.91 s（connect 0.337 s），服务器看到 `Content-Length: 45`、`Content-Type: application/json` 和完整 body；`https://postman-echo.com/post` 200 / 382 B，同样回显 body |
 | 容器内 POST 到内网与回环（同一 argv） | `192.168.21.235:9000` `curl (7)` / 2041 ms 被拒；`127.0.0.1:9109` 0.56 ms 建连并收到回包（豁免生效）；`169.254.169.254` 0 ms 被拒 |

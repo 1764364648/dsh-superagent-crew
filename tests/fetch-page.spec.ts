@@ -73,7 +73,7 @@ describe('fetch_page', () => {
     expect(charsetOf('content-type: text/plain; charset=iso-8859-1', '')).toBe('windows-1252')
   })
 
-  it('keeps the structure a research seat reads: headings, lists, tables, fences, links and quotes survive', () => {
+  it('keeps the structure a research seat reads: headings, lists, tables, fences, links and quotes survive', async () => {
     const markup = '<html><head><style>p{}</style><script>alert(1)</script></head><body>'
       + '<nav><a href="/">Home</a></nav><h1>标题 一</h1><h2>Section 2</h2>'
       + '<p>普通 <strong>粗</strong> 和 <em>斜</em>，链接 <a href="https://example.com/x">点我</a>。</p>'
@@ -81,7 +81,7 @@ describe('fetch_page', () => {
       + '<table><thead><tr><th>列A</th><th>列B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>'
       + '<pre><code class="language-js">const a = 1\nconsole.log(a)</code></pre>'
       + '<blockquote>引用一句</blockquote><p>末尾&nbsp;空格 &amp; 实体</p></body></html>'
-    const md = htmlToMarkdown(markup)
+    const md = await htmlToMarkdown(markup)
     expect(md).toContain('# 标题 一')
     expect(md).toContain('## Section 2')
     expect(md).toContain('**粗**')
@@ -98,29 +98,31 @@ describe('fetch_page', () => {
     expect(md).toContain('末尾 空格 & 实体')
     expect(md).not.toContain('alert(1)')
     expect(md).not.toContain('p{}')
-  })
+    // The first conversion in a run builds `jsdom`'s module graph, which takes tens of seconds under `vitest`'s
+    // module runner; later calls in the same process are cached. The tool imports it lazily so no other suite pays.
+  }, 90_000)
 
-  it('reads the article, not the navigation, once the page is long enough to have one', () => {
+  it('reads the article, not the navigation, once the page is long enough to have one', async () => {
     const body = '正文内容一段话，用来撑起文章长度。'.repeat(120)
     const markup = '<html><body><nav><a href="/a">Nav A</a><a href="/b">Nav B</a></nav>'
       + '<article><h1>真实标题</h1><p>' + body + '</p><p>第二段文字</p></article>'
       + '<footer><a href="/c">Footer C</a></footer></body></html>'
-    const md = htmlToMarkdown(markup, 'https://example.com/article')
+    const md = await htmlToMarkdown(markup, 'https://example.com/article')
     expect(md).toContain('# 真实标题')
     expect(md).toContain('第二段文字')
     expect(md).not.toContain('Nav A')
     expect(md).not.toContain('Footer C')
   })
 
-  it('keeps the whole page when the article is too short to be one', () => {
-    const md = htmlToMarkdown('<html><body><h1>面板</h1><p>ok</p><nav><a href="/n">Nav A</a></nav></body></html>')
+  it('keeps the whole page when the article is too short to be one', async () => {
+    const md = await htmlToMarkdown('<html><body><h1>面板</h1><p>ok</p><nav><a href="/n">Nav A</a></nav></body></html>')
     expect(md).toContain('# 面板')
     expect(md).toContain('Nav A')
   })
 
-  it('never throws on markup it cannot parse, and still returns the readable words', () => {
-    expect(htmlToMarkdown('<p>a &amp; b</p><b>unclosed')).toContain('a & b')
-    expect(htmlToMarkdown('')).toBe('')
+  it('never throws on markup it cannot parse, and still returns the readable words', async () => {
+    expect(await htmlToMarkdown('<p>a &amp; b</p><b>unclosed')).toContain('a & b')
+    expect(await htmlToMarkdown('')).toBe('')
   })
 
   it('fetches inside the sandbox and returns decoded text with its status', async () => {

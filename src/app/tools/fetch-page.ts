@@ -9,10 +9,6 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { JSDOM } from 'jsdom'
-import { Readability } from '@mozilla/readability'
-import TurndownService from 'turndown'
-import { gfm } from 'turndown-plugin-gfm'
 import { z } from 'zod'
 import { pageScratchDir } from '../../infra/appcontainer.ts'
 import { runAsWorker } from '../../infra/environment.ts'
@@ -94,10 +90,11 @@ const MIN_ARTICLE = 500
  * of Firefox's reader mode: it drops the navigation, the footer and the sidebars and resolves relative links against
  * `baseUrl`, so a research seat reads the page's own content instead of the site's chrome around it.
  */
-function readableArticle(markup: string, baseUrl: string | undefined): string | undefined {
+function readableArticle(markup: string, baseUrl: string | undefined, jsdom: typeof import('jsdom'),
+  readability: typeof import('@mozilla/readability')): string | undefined {
   try {
-    const dom = new JSDOM(markup, baseUrl ? { url: baseUrl } : undefined)
-    const article = new Readability(dom.window.document).parse()
+    const dom = new jsdom.JSDOM(markup, baseUrl ? { url: baseUrl } : undefined)
+    const article = new readability.Readability(dom.window.document).parse()
     if (!article || !article.content) return undefined
     return (article.textContent ?? '').length >= MIN_ARTICLE ? article.content : undefined
   } catch { return undefined }
@@ -108,14 +105,19 @@ function readableArticle(markup: string, baseUrl: string | undefined): string | 
  * keep their items, tables keep their cells and links keep their targets, so a research seat reads the same page
  * rather than a flattened copy of it. The article is extracted first so the site's navigation does not spend the
  * reader's context; a page whose article is too short, or does not parse, is converted whole.
+ *
+ * The DOM, the extractor and the converter are imported here rather than at the top of the module: `jsdom` pulls in
+ * a few hundred modules, and a process that only wires the tool up should not pay for them until it reads a page.
  */
-export function htmlToMarkdown(markup: string, baseUrl?: string): string {
+export async function htmlToMarkdown(markup: string, baseUrl?: string): Promise<string> {
   try {
-    const service = new TurndownService({ headingStyle: 'atx', hr: '---', bulletListMarker: '-',
+    const [jsdom, readability, turndown, plugin] = await Promise.all([import('jsdom'),
+      import('@mozilla/readability'), import('turndown'), import('turndown-plugin-gfm')])
+    const service = new turndown.default({ headingStyle: 'atx', hr: '---', bulletListMarker: '-',
       codeBlockStyle: 'fenced', emDelimiter: '*', strongDelimiter: '**', linkStyle: 'inlined' })
-    service.use(gfm)
+    service.use(plugin.gfm)
     service.remove(NOISE)
-    return service.turndown(readableArticle(markup, baseUrl) ?? markup)
+    return service.turndown(readableArticle(markup, baseUrl, jsdom, readability) ?? markup)
       .replace(/\u00a0/g, ' ')
       .replace(/[ \t]+\n/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
@@ -217,7 +219,7 @@ export function fetchPageTool(host: FetchPageHost): Tool {
         let text: string
         try { text = new TextDecoder(charset).decode(raw) } catch { text = raw.toString('utf8') }
         const isMarkup = /<html|<body|<!doctype|<head/i.test(text.slice(0, 2048)) || /text\/html/i.test(head)
-        if (isMarkup) text = htmlToMarkdown(text, url)
+        if (isMarkup) text = await htmlToMarkdown(text, url)
         const truncated = text.length > TEXT_LIMIT
         return { url, status, bytes: raw.length, chars: text.length, truncated, text: truncated ? text.slice(0, TEXT_LIMIT) : text }
       } finally {
