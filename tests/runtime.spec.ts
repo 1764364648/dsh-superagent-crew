@@ -33,10 +33,10 @@ import { feishuChannel } from '../src/sources/feishu-trigger.ts'
 import { commentTrigger, githubChannel } from '../src/sources/github-trigger.ts'
 import { IM_WORDS } from '../src/infra/text.ts'
 import { observePull, pullOf } from '../src/sources/github-pull.ts'
-import { BROWSER_LOCKOUT, credentialHelper, workerGitConfig } from '../src/infra/environment.ts'
+import { credentialHelper, workerGitConfig } from '../src/infra/environment.ts'
 
 // Every worker shim directory holds one refusal per browser and driver, so a listing starts from those names.
-const shims = (...own: string[]) => [...BROWSER_LOCKOUT, ...own].sort()
+const shims = (...own: string[]) => [...own].sort()
 import { policyHistory } from '../src/app/settings-history.ts'
 import { overview } from '../src/app/views/overview.ts'
 import { preview, readable } from '../src/app/views/text.ts'

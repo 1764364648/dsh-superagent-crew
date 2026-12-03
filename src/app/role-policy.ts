@@ -65,14 +65,25 @@ interface ProfileWithPolicy {
   roleProfile?: { permissions?: RolePolicyFields }
 }
 
+/**
+ * The seats a browser is a capability of. It is exactly the UI operator: `ui-operator` is the roster id, `ui 操作者` the
+ * display name a Waker persists. Slash segments are accepted because a Waker may store `技术负责人/负责人`.
+ */
+const BROWSER_ROLES = new Set(['ui-operator', 'ui 操作者', 'ui操作者'])
+
+/** True when this seat is the one role hired to drive a browser; an unnamed or unknown role is never it. */
+export function mayUseBrowser(role: string | undefined): boolean {
+  return (role ?? '').split('/').map(part => part.trim().toLowerCase()).filter(Boolean).some(part => BROWSER_ROLES.has(part))
+}
+
 const WRITE_TOOLS = new Set(['write', 'edit'])
 const SHELL_TOOLS = new Set(['bash', 'pwsh'])
 const FETCH_TOOLS = new Set(['web_fetch', 'fetch'])
 /**
- * Browsers and their automation drivers. A worker is a headless seat: it verifies through tests and screenshots of the
- * repository it built, never by driving a GUI browser, so starting one from a shell is refused whatever the role's
- * command whitelist says. The orchestrator itself still renders change images with Chrome; that runs in the service
- * process, not through a worker tool call.
+ * Browsers and their automation drivers. One role is hired to drive a browser — the UI operator runs Playwright against
+ * the system Chrome, and the panel's own change images render in the service process, never through a worker tool call —
+ * and every other seat is headless: it verifies through tests and screenshots of the repository it built. The refusal is
+ * a capability of the role, so it does not consult the role's command whitelist; only the UI operator skips it.
  */
 const BROWSER_PROGRAMS = new Set(['chrome', 'google-chrome', 'google-chrome-stable', 'chromium',
   'chromium-browser', 'msedge', 'microsoft-edge', 'microsoft-edge-stable', 'firefox', 'iexplore', 'safari', 'opera',
@@ -150,9 +161,10 @@ const programOf = (segment: string): string | undefined => {
     ?.replace(/\.(exe|cmd|bat|ps1)$/i, '').toLowerCase()
 }
 
-const deniedProgram = (program: string, segment: string): string | undefined => {
+const deniedProgram = (program: string, segment: string, browserAllowed = false): string | undefined => {
   if (BROWSER_PROGRAMS.has(program)) {
-    return `"${program}" is a browser or a driver that starts one; a worker seat has no browser, so verify with tests and repository screenshots`
+    if (browserAllowed) return undefined
+    return `"${program}" is a browser or a driver that starts one; only the UI operator drives a browser, so verify with tests and repository screenshots`
   }
   if (NEVER.has(program)) return `program "${program}" is not allowed`
   const lower = segment.toLowerCase()
@@ -170,7 +182,7 @@ const deniedProgram = (program: string, segment: string): string | undefined => 
   return undefined
 }
 
-const shellReason = (allow: string[] | undefined, command: string, domains?: string[]): string | undefined => {
+const shellReason = (allow: string[] | undefined, command: string, domains?: string[], browserAllowed = false): string | undefined => {
   if (allow === undefined) return undefined
   if (allow.length === 0) return 'this role has no shell command whitelist'
   if (/\$\(|`/.test(command)) return 'command substitution is not allowed'
@@ -182,7 +194,7 @@ const shellReason = (allow: string[] | undefined, command: string, domains?: str
     const program = programOf(segment)
     if (!program) continue
     if (!allowed.has(program)) return `program "${program}" is not in this role's command whitelist`
-    const denied = deniedProgram(program, segment)
+    const denied = deniedProgram(program, segment, browserAllowed)
     if (denied) return denied
     // A whitelisted curl still may not dial the machine or the private network it sits on.
     const network = segmentRefusal(segment, domains)
@@ -200,7 +212,9 @@ const firstWord = (segment: string): string | undefined => {
   return trimmed.split(/\s+/)[0]?.replace(/^["']|["']$/g, '')
 }
 const programName = (word: string): string => word.replace(/\\/g, '/').split('/').pop()
-  ?.replace(/\.(exe|cmd|bat|ps1|js|mjs|cjs)$/i, '').toLowerCase() ?? ''
+  ?.replace(/\.(exe|cmd|bat|ps1|js|mjs|cjs)$/i, '').replace(/@[^/]*$/, '').toLowerCase() ?? ''
+/** A browser package named inside a script, which is how `node -e "require('playwright')"` starts one without a CLI. */
+const BROWSER_MODULE = /(?:^|[^a-z0-9_.-])(playwright|puppeteer|chromedriver|selenium-webdriver|webdriverio|chrome-launcher)(?:[^a-z0-9_.-]|$)/i
 
 /** The browser or driver one shell command starts, or `undefined` when the command names none. */
 export function browserAttempt(command: string): string | undefined {
@@ -216,6 +230,12 @@ export function browserAttempt(command: string): string | undefined {
       const name = programName(item.replace(/^["']|["']$/g, ''))
       if (name && BROWSER_PROGRAMS.has(name)) return name
     }
+    // A runner that loads the driver as a module rather than as its CLI: `node -e "require('playwright')"`. Only node and
+    // deno are scanned this way, so `pnpm add @playwright/test` (installing the package) is left to the download lockout.
+    if (program === 'node' || program === 'deno') {
+      const module = BROWSER_MODULE.exec(segment.toLowerCase())
+      if (module) return module[1]!
+    }
   }
   return undefined
 }
@@ -224,7 +244,7 @@ export function browserAttempt(command: string): string | undefined {
  * Why this tool call violates the role's path/command/domain policy, or `undefined` when it may run.
  * Missing policy fields keep legacy behavior; an explicit empty list denies.
  */
-export function rolePolicyReason(profile: ProfileWithPolicy | undefined, tool: string | undefined, input: unknown): string | undefined {
+export function rolePolicyReason(profile: ProfileWithPolicy | undefined, tool: string | undefined, input: unknown, role?: string): string | undefined {
   const policy = profile?.roleProfile?.permissions
   if (!policy || !tool) return undefined
   if (WRITE_TOOLS.has(tool)) {
@@ -241,10 +261,12 @@ export function rolePolicyReason(profile: ProfileWithPolicy | undefined, tool: s
   if (SHELL_TOOLS.has(tool)) {
     const command = commandOf(input)
     if (!command) return undefined
-    // A browser is refused for every role, whitelisted or not: it is a capability this installation does not grant a seat.
+    // A browser is refused for every seat but the UI operator, whitelisted or not: it is a capability of a role, not a
+    // program someone allowed. The UI operator still has to pass its own command whitelist below, which names `playwright`.
+    const browserAllowed = mayUseBrowser(role)
     const browser = browserAttempt(command)
-    if (browser) return deniedProgram(browser, command)
-    return shellReason(policy.allowCommands, command, policy.allowDomains)
+    if (browser && !browserAllowed) return deniedProgram(browser, command)
+    return shellReason(policy.allowCommands, command, policy.allowDomains, browserAllowed)
   }
   if (FETCH_TOOLS.has(tool)) {
     if (!input || typeof input !== 'object') return undefined

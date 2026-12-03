@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Store } from '../src/app/store.ts'
+import type { Ticket } from '../src/core/index.ts'
 import { Governance } from '../src/app/governance.ts'
 import { domainRefusal, outboundRefusal, privateHostReason, segmentHosts, segmentRefusal } from '../src/infra/outbound.ts'
 
@@ -46,9 +47,34 @@ beforeEach(() => {
 })
 afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
 
+const ticket = (id: string, role: string): Ticket => ({
+  id, title: `ticket ${id}`, decisionId: `d-${id}`,
+  mandate: { strength: 'explicit', policyVersion: 'mandate-v3', basis: { via: 'listed' },
+    actor: { source: 'chat', id: 'Admin' }, scope: '' },
+  channels: [], assignments: [], inputs: [], undelivered: [], createdAt: '2026-12-03T00:00:00Z',
+  updatedAt: '2026-12-03T00:00:00Z', origin: { triggerId: `tr-${id}`, triggerIds: [`tr-${id}`] },
+  execution: { name: `worker-${id}`, directory: 'D:\\work', assignment: 'do work',
+    waker: { kind: 'waker', id: `w-${id}`, name: role, role } },
+})
+
+it('gives a browser only to the UI operator, and journals the start it allows', () => {
+  store.tickets.save(ticket('ui', 'UI 操作者'))
+  expect(governance.commandGate('ui', 'bash', { command: 'npx playwright test' })).toBeUndefined()
+  expect(governance.auditLog(5).some(event => event.action === 'browser-allowed')).toBe(true)
+  // A start the operator's seat is allowed to make is traced at `warn`, not raised as a high alert.
+  expect(governance.alerts()).toEqual([])
+  // The same command from a seat that is not the operator is refused and raised.
+  store.tickets.save(ticket('fe', '前端工程师'))
+  expect(governance.commandGate('fe', 'bash', { command: 'npx playwright test' })).toContain('only the UI operator')
+  expect(governance.alerts()).toEqual([expect.objectContaining({ action: 'browser-attempt', severity: 'high' })])
+  // A designer's title is not the operator's.
+  store.tickets.save(ticket('ux', 'UI/UX 设计师'))
+  expect(governance.commandGate('ux', 'bash', { command: 'npx playwright test' })).toContain('only the UI operator')
+})
+
 it('refuses a browser start at the tool gate and keeps the attempt in the alert list', () => {
   const refusal = governance.commandGate('t1', 'bash', { command: 'npx playwright screenshot https://example.com a.png' })
-  expect(refusal).toContain('no browser')
+  expect(refusal).toContain('only the UI operator')
   expect(governance.auditLog(5).some(event => event.action === 'browser-attempt')).toBe(true)
   expect(governance.alerts()).toEqual([expect.objectContaining({ action: 'browser-attempt', severity: 'high' })])
   // The comment in an ordinary command is not an attempt.

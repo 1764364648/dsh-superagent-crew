@@ -47,17 +47,39 @@ describe('role policy', () => {
     expect(rolePolicyReason(profile({ allowDomains: ['*'] }), 'web_fetch', { url: 'https://example.com/a' })).toBeUndefined()
   })
 
-  it('refuses a browser start for every role, whitelisted or not, by name and by path', () => {
+  it('refuses a browser start for every role but the UI operator, by name and by path', () => {
     const p = profile({ allowCommands: ['node', 'pnpm', 'google-chrome', 'chromium'] })
     expect(rolePolicyReason(p, 'bash', { command: 'google-chrome --headless --print-to-pdf=x.pdf https://example.com' }))
-      .toContain('no browser')
-    expect(rolePolicyReason(p, 'bash', { command: 'chromium --version' })).toContain('no browser')
-    expect(rolePolicyReason(p, 'bash', { command: '/opt/google/chrome/chrome --headless' })).toContain('no browser')
-    expect(rolePolicyReason(p, 'bash', { command: 'npx playwright screenshot https://example.com x.png' })).toContain('no browser')
+      .toContain('only the UI operator')
+    expect(rolePolicyReason(p, 'bash', { command: 'chromium --version' })).toContain('only the UI operator')
+    expect(rolePolicyReason(p, 'bash', { command: '/opt/google/chrome/chrome --headless' })).toContain('only the UI operator')
+    expect(rolePolicyReason(p, 'bash', { command: 'npx playwright screenshot https://example.com x.png' })).toContain('only the UI operator')
     expect(rolePolicyReason(p, 'pwsh', { command: '& "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"' }))
-      .toContain('no browser')
+      .toContain('only the UI operator')
+    // A driver loaded as a module is a start too, and so is the CLI under a version tag.
+    expect(rolePolicyReason(p, 'bash', { command: 'node -e "require(\'playwright\').chromium.launch()"' })).toContain('only the UI operator')
+    expect(rolePolicyReason(p, 'bash', { command: 'npx playwright@1.40.0 test' })).toContain('only the UI operator')
     // Nothing else is tarred by the browser rule.
     expect(rolePolicyReason(p, 'bash', { command: 'node check.mjs' })).toBeUndefined()
+  })
+
+  it('lets the UI operator start the browser it is hired to drive, and under its whitelist only', () => {
+    const qa = profile({ allowCommands: ['node', 'pnpm', 'npx', 'playwright'] })
+    // By roster id and by the display name a Waker persists: both are the same seat.
+    expect(rolePolicyReason(qa, 'bash', { command: 'npx playwright test' }, 'ui-operator')).toBeUndefined()
+    expect(rolePolicyReason(qa, 'bash', { command: 'npx playwright test' }, 'UI 操作者')).toBeUndefined()
+    expect(rolePolicyReason(qa, 'bash', { command: 'playwright test --project=chrome' }, 'UI 操作者/负责人')).toBeUndefined()
+    // A browser is a capability of the role, not a free program: a browser the whitelist omits is still refused.
+    expect(rolePolicyReason(profile({ allowCommands: ['playwright'] }), 'bash', { command: 'google-chrome --headless' }, 'UI 操作者'))
+      .toContain("not in this role's command whitelist")
+    // The other roles stay refused even with the same whitelist, and a designer is not the operator.
+    expect(rolePolicyReason(profile({ allowCommands: ['playwright'] }), 'bash', { command: 'npx playwright test' }, '前端工程师'))
+      .toContain('only the UI operator')
+    expect(rolePolicyReason(qa, 'bash', { command: 'chromium --version' }, 'UI/UX 设计师')).toContain('only the UI operator')
+    // An unnamed seat is never the operator.
+    expect(rolePolicyReason(qa, 'bash', { command: 'npx playwright test' })).toContain('only the UI operator')
+    // The operator may load the driver as a module, which is the same capability without the CLI.
+    expect(rolePolicyReason(qa, 'bash', { command: 'node -e "require(\'playwright\').chromium.launch()"' }, 'UI 操作者')).toBeUndefined()
   })
 
   it('refuses a fetch of the machine or its private network even when the whitelist is a wildcard', () => {

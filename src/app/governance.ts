@@ -6,7 +6,7 @@
  * Ticket, and a denied command is refused before the shell sees it.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { approvalPolicyFor, approvalQuorumFor, browserAttempt, type RoleApprovalPolicy } from './role-policy.ts'
+import { approvalPolicyFor, approvalQuorumFor, browserAttempt, mayUseBrowser, type RoleApprovalPolicy } from './role-policy.ts'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { commandWords } from './command-guard.ts'
 import { scanContent } from './guardrails.ts'
@@ -321,12 +321,13 @@ const auditHashOf = (event: Pick<AuditEvent, 'seq' | 'at' | 'kind' | 'actor' | '
 const challengeOf = (): string => randomUUID().replace(/-/g, '').slice(0, 10).replace(/[aeiou]/g, '0').toUpperCase()
 /**
  * How loud one audit row is. Only the events a person must look at immediately are `high`: a decision that arrived
- * without its card's one-time code, a worker reaching for a browser, an attempt to dial the machine or its private
- * network, and a kill-switch flip. Ordinary denials stay at `warn`, everything else is `info`.
+ * without its card's one-time code, a seat that is not the UI operator reaching for a browser, an attempt to dial the
+ * machine or its private network, and a kill-switch flip. A browser the UI operator did start stays at `warn`, because
+ * it is that seat's job and only the fact of it needs tracing. Ordinary denials stay at `warn`, everything else `info`.
  */
 const severityOf = (kind: AuditEvent['kind'], action: string, detail: string): NonNullable<AuditEvent['severity']> => {
   if (kind === 'approval' && (action === 'challenge-mismatch' || action === 'endpoint-refused')) return 'high'
-  if (kind === 'guard' && /browser/i.test(action)) return 'high'
+  if (kind === 'guard' && /browser/i.test(action)) return /allowed/i.test(action) ? 'warn' : 'high'
   if (kind === 'system' && /kill-switch/i.test(action)) return 'high'
   if (kind === 'policy' && action === 'deny' && /private|loopback|local service|metadata/i.test(detail)) return 'high'
   if (kind === 'policy' && action === 'deny') return 'warn'
@@ -684,16 +685,25 @@ export class Governance {
       if (ticket) this.recordSpan(ticket, 'tool.blocked', { tool: name ?? 'unknown', reason: 'kill-switch' })
       return `Global kill switch is active (${brake.reason || 'operator stop'}); every worker tool is refused. Do not retry.`
     }
-    // A worker seat has no browser. Refuse a start by name and record it as a high-risk event, so an attempt shows up
-    // in the alert list instead of reading like an ordinary policy denial.
+    // A browser is a capability of the UI operator alone. Every other seat is refused by name and the attempt is
+    // recorded as a high-risk event, so it shows up in the alert list instead of reading like an ordinary policy denial.
+    // The seat that is hired to drive one is let through, but the start is still journalled, so a browser window that
+    // appears on the host can always be traced to the ticket that opened it.
     const browserCommand = (input as { command?: unknown } | undefined)?.command
     const browser = (name === 'bash' || name === 'pwsh') && typeof browserCommand === 'string' ? browserAttempt(browserCommand) : undefined
     if (browser) {
-      if (ticket) this.recordSpan(ticket, 'guard.browser', { tool: name ?? 'unknown', program: browser })
-      this.audit({ kind: 'guard', actor: 'executor', action: 'browser-attempt', ticket,
-        detail: `${browser}: ${String(browserCommand).slice(0, 200)}` })
-      return `"${browser}" is a browser or a driver that starts one, and a worker seat has no browser. `
-        + 'It has NOT run. Verify with tests and repository screenshots instead. Do not retry or work around this gate.'
+      const role = ticket ? this.store.tickets.get(ticket)?.execution?.waker?.role : undefined
+      if (mayUseBrowser(role)) {
+        if (ticket) this.recordSpan(ticket, 'guard.browser-allowed', { tool: name ?? 'unknown', program: browser })
+        this.audit({ kind: 'guard', actor: 'executor', action: 'browser-allowed', ticket,
+          detail: `${browser} by ${role}: ${String(browserCommand).slice(0, 200)}` })
+      } else {
+        if (ticket) this.recordSpan(ticket, 'guard.browser', { tool: name ?? 'unknown', program: browser })
+        this.audit({ kind: 'guard', actor: 'executor', action: 'browser-attempt', ticket,
+          detail: `${browser}: ${String(browserCommand).slice(0, 200)}` })
+        return `"${browser}" is a browser or a driver that starts one, and only the UI operator drives a browser. `
+          + 'It has NOT run. Verify with tests and repository screenshots instead. Do not retry or work around this gate.'
+      }
     }
     const policy = this.policyGate(ticket, name, input)
     if (policy.action !== 'allow') {

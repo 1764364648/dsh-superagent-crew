@@ -614,7 +614,7 @@ export class Sessions {
       const name = execution?.name
       const gate = skillGateReason(profile, loaded, name, current.execution?.flowSkills)
       if (gate) return gate
-      const policy = rolePolicyReason(profile, name, execution?.arguments)
+      const policy = rolePolicyReason(profile, name, execution?.arguments, current.execution?.waker?.role)
       // The ACL backend confines writes only; a call that names a file outside the worktree — a shell command or one of
       // the file tools that name their target in an argument — is refused here. The ticket's own directory is the
       // project root for skill discovery, so a skill checked into the repository is a skill the worker can open.
