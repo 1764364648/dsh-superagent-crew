@@ -12,6 +12,7 @@
  */
 import { join, dirname, win32 } from 'node:path'
 import { existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 
 const WINDOWS = process.platform === 'win32'
@@ -32,6 +33,15 @@ export class SandboxUnavailableError extends Error {}
 export function sandboxOptOut(environment: NodeJS.ProcessEnv = process.env): boolean {
   const value = (environment.DSH_SANDBOX ?? '').trim().toLowerCase()
   return value === 'off' || value === 'disabled'
+}
+
+/**
+ * A short fingerprint of the launcher source, stored in `ready.json` beside the SID. A launcher compiled from an older
+ * source keeps running the older behaviour — its own elevation check, its own diagnostics — until something rebuilds it,
+ * so a source change must invalidate the proof instead of trusting a binary that answers the smoke test.
+ */
+export function launcherFingerprint(): string {
+  return createHash('sha256').update(LAUNCHER_SOURCE).digest('hex').slice(0, 16)
 }
 /** Capability SID Windows defines for outbound Internet access without local network access. */
 export const INTERNET_CLIENT = 'S-1-15-3-1'
@@ -442,8 +452,11 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
   const reuse = async (): Promise<PreparedSandbox | undefined> => {
     if (!existsSync(launcher)) return undefined
     const sid = await readFile(sidFile, 'utf8').then(text => text.trim(), () => '')
-    const proven = await readFile(readyFile, 'utf8').then(text => (JSON.parse(text) as { sid?: string }).sid, () => undefined)
-    if (!sid || proven !== sid) return undefined
+    const proven = await readFile(readyFile, 'utf8')
+      .then(text => JSON.parse(text) as { sid?: string; source?: string }, () => undefined)
+    // The fingerprint is what keeps a source change from trusting the previous compile: the smoke test would pass on a
+    // launcher that still carries the old behaviour, so the proof covers the source it was built from.
+    if (!sid || proven?.sid !== sid || proven.source !== launcherFingerprint()) return undefined
     try {
       await run([launcher, 'git', '--version'])
       const listing = await run([launcher, join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'), '/d', '/c', `dir /b "${stateDir}"`])
@@ -556,6 +569,6 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
   }
   // Written last, and only after the smoke test and the exemption list passed: the next setup trusts this file plus
   // one live check, so it must never describe a sandbox that was not seen working.
-  await writeFile(readyFile, `${JSON.stringify({ sid, provenAt: new Date().toISOString() })}\n`)
+  await writeFile(readyFile, `${JSON.stringify({ sid, source: launcherFingerprint(), provenAt: new Date().toISOString() })}\n`)
   return { launcher, sid }
 }

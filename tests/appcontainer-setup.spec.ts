@@ -148,13 +148,13 @@ it('reuses a launcher a previous setup proved, without re-applying a single gran
   process.env.SystemRoot = root
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
   vi.resetModules()
-  const { prepareAppContainer, sandboxLauncher, sandboxSidFile } = await import('../src/infra/appcontainer.ts')
+  const { prepareAppContainer, launcherFingerprint, sandboxLauncher, sandboxSidFile } = await import('../src/infra/appcontainer.ts')
 
   const state = join(root, 'state')
   mkdirSync(dirname(sandboxLauncher(state)), { recursive: true })
   writeFileSync(sandboxLauncher(state), '')
   writeFileSync(sandboxSidFile(state), `${SID}\n`)
-  writeFileSync(join(dirname(sandboxLauncher(state)), 'ready.json'), `${JSON.stringify({ sid: SID, provenAt: '2026-12-03T13:55:00.000Z' })}\n`)
+  writeFileSync(join(dirname(sandboxLauncher(state)), 'ready.json'), `${JSON.stringify({ sid: SID, source: launcherFingerprint(), provenAt: '2026-12-03T13:55:00.000Z' })}\n`)
 
   const calls: string[][] = []
   const run = async (argv: string[]): Promise<string> => {
@@ -177,6 +177,47 @@ it('reuses a launcher a previous setup proved, without re-applying a single gran
   expect(calls.filter(argv => argv[0] === sandboxLauncher(state)).length).toBe(2)
 })
 
+it('rebuilds a launcher whose ready marker was proved against an older source, instead of trusting a stale binary', async () => {
+  root = mkdtempSync(join(tmpdir(), 'dsh-appcontainer-'))
+  const compiler = join(root, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+  mkdirSync(dirname(compiler), { recursive: true })
+  writeFileSync(compiler, '')
+  process.env.SystemRoot = root
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+  vi.resetModules()
+  const { prepareAppContainer, launcherFingerprint, sandboxLauncher, sandboxSidFile } = await import('../src/infra/appcontainer.ts')
+
+  const state = join(root, 'state')
+  mkdirSync(dirname(sandboxLauncher(state)), { recursive: true })
+  writeFileSync(sandboxLauncher(state), '')
+  writeFileSync(sandboxSidFile(state), `${SID}\n`)
+  writeFileSync(join(dirname(sandboxLauncher(state)), 'ready.json'),
+    `${JSON.stringify({ sid: SID, source: '0000000000000000', provenAt: '2026-12-03T13:55:00.000Z' })}\n`)
+
+  let compiled = false
+  const run = async (argv: string[]): Promise<string> => {
+    const program = (argv[0] ?? '').toLowerCase()
+    if (program === 'powershell.exe') return 'True'
+    if (program === compiler.toLowerCase()) {
+      compiled = true
+      const out = argv.find(argument => argument.startsWith('/out:'))?.slice('/out:'.length)
+      if (out) writeFileSync(out, '')
+      return ''
+    }
+    if (/\.tmp\.exe$/.test(program)) return SID
+    if (program.endsWith('checknetisolation.exe')) return 'dsh-superagent-worker : S-1-15-2-1'
+    if (argv[1] === 'git') return 'git version 2.55.0'
+    if (argv.includes('/c')) return 'worker-gitconfig'
+    return ''
+  }
+  const prepared = await prepareAppContainer(state, run, () => {})
+
+  expect(compiled).toBe(true)
+  expect(prepared?.sid).toBe(SID)
+  const marker = JSON.parse(readFileSync(join(dirname(sandboxLauncher(state)), 'ready.json'), 'utf8')) as { source?: string }
+  expect(marker.source).toBe(launcherFingerprint())
+})
+
 it('rebuilds instead of trusting a ready marker when the launcher no longer starts anything', async () => {
   root = mkdtempSync(join(tmpdir(), 'dsh-appcontainer-'))
   const compiler = join(root, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
@@ -185,13 +226,14 @@ it('rebuilds instead of trusting a ready marker when the launcher no longer star
   process.env.SystemRoot = root
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
   vi.resetModules()
-  const { prepareAppContainer, sandboxLauncher, sandboxSidFile } = await import('../src/infra/appcontainer.ts')
+  const { prepareAppContainer, launcherFingerprint, sandboxLauncher, sandboxSidFile } = await import('../src/infra/appcontainer.ts')
 
   const state = join(root, 'state')
   mkdirSync(dirname(sandboxLauncher(state)), { recursive: true })
   writeFileSync(sandboxLauncher(state), '')
   writeFileSync(sandboxSidFile(state), `${SID}\n`)
-  writeFileSync(join(dirname(sandboxLauncher(state)), 'ready.json'), `${JSON.stringify({ sid: SID })}\n`)
+  // The marker matches the source here: only the smoke test can say the binary stopped working.
+  writeFileSync(join(dirname(sandboxLauncher(state)), 'ready.json'), `${JSON.stringify({ sid: SID, source: launcherFingerprint() })}\n`)
 
   let compiled = false
   let smoke = 0
