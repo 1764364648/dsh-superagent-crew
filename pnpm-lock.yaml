@@ -10,7 +10,10 @@ importers:
     dependencies:
       '@larksuiteoapi/node-sdk':
         specifier: ^1.77.0
-        version: 1.77.0
+        version: 1.77.0(debug@4.4.3)
+      '@mozilla/readability':
+        specifier: 0.6.0
+        version: 0.6.0
       '@wecom/aibot-node-sdk':
         specifier: ^1.0.7
         version: 1.0.7
@@ -20,6 +23,9 @@ importers:
       jpeg-js:
         specifier: 0.4.4
         version: 0.4.4
+      jsdom:
+        specifier: 29.1.1
+        version: 29.1.1
       proper-lockfile:
         specifier: 4.1.2
         version: 4.1.2
@@ -138,9 +144,6 @@ importers:
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
-      jsdom:
-        specifier: 29.1.1
-        version: 29.1.1
       react:
         specifier: 18.3.1
         version: 18.3.1
@@ -849,6 +852,10 @@ packages:
 
   '@mixmark-io/domino@2.2.0':
     resolution: {integrity: sha512-Y28PR25bHXUg88kCV7nivXrP2Nj2RueZ3/l/jdx6J9f8J4nsEGcgX0Qe6lt7Pa+J79+kPiJU3LguR6O/6zrLOw==}
+
+  '@mozilla/readability@0.6.0':
+    resolution: {integrity: sha512-juG5VWh4qAivzTAeMzvY9xs9HY5rAcr2E4I7tiSSCokRFi7XIZCAu92ZkSTsIj1OPceCifL3cpfteP3pDT9/QQ==}
+    engines: {node: '>=14.0.0'}
 
   '@oxc-project/types@0.148.0':
     resolution: {integrity: sha512-Nm4s/jB+4FpFsPhWGEC4h7rzksesmtnMXomo6rCMcg/b8zLQuOziRgkCS1fxDCXOlJB/6Q8oABOZ/OP6RIPj9A==}
@@ -2809,7 +2816,7 @@ snapshots:
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
-  '@larksuiteoapi/node-sdk@1.77.0':
+  '@larksuiteoapi/node-sdk@1.77.0(debug@4.4.3)':
     dependencies:
       axios: 1.21.1(debug@4.4.3)
       lodash.identity: 3.0.0
@@ -2825,6 +2832,8 @@ snapshots:
       - utf-8-validate
 
   '@mixmark-io/domino@2.2.0': {}
+
+  '@mozilla/readability@0.6.0': {}
 
   '@oxc-project/types@0.148.0': {}
 

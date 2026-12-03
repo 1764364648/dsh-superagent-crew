@@ -100,6 +100,24 @@ describe('fetch_page', () => {
     expect(md).not.toContain('p{}')
   })
 
+  it('reads the article, not the navigation, once the page is long enough to have one', () => {
+    const body = '正文内容一段话，用来撑起文章长度。'.repeat(120)
+    const markup = '<html><body><nav><a href="/a">Nav A</a><a href="/b">Nav B</a></nav>'
+      + '<article><h1>真实标题</h1><p>' + body + '</p><p>第二段文字</p></article>'
+      + '<footer><a href="/c">Footer C</a></footer></body></html>'
+    const md = htmlToMarkdown(markup, 'https://example.com/article')
+    expect(md).toContain('# 真实标题')
+    expect(md).toContain('第二段文字')
+    expect(md).not.toContain('Nav A')
+    expect(md).not.toContain('Footer C')
+  })
+
+  it('keeps the whole page when the article is too short to be one', () => {
+    const md = htmlToMarkdown('<html><body><h1>面板</h1><p>ok</p><nav><a href="/n">Nav A</a></nav></body></html>')
+    expect(md).toContain('# 面板')
+    expect(md).toContain('Nav A')
+  })
+
   it('never throws on markup it cannot parse, and still returns the readable words', () => {
     expect(htmlToMarkdown('<p>a &amp; b</p><b>unclosed')).toContain('a & b')
     expect(htmlToMarkdown('')).toBe('')

@@ -126,7 +126,12 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 | 容器内 curl `127.0.0.1:9109`（宿主 node 监听，已加环回豁免） | `time_connect=0.000722`，即 0.7 ms 建连；假服务器不是 HTTP，所以紧接着报 HTTP/0.9 |
 | 非提权令牌用同一 launcher 起进程 | `CreateProcess` 返回 `ERROR_ACCESS_DENIED(5)`；launcher 改为直连并打一行警告 |
 | 容器内 TCP `1.1.1.1:443` | `timeout` 3001ms。这是本机网络对 1.1.1.1 的既有表现，不作为沙箱结论；公网以 curl 200 为准 |
-| `fetch_page` 的 Markdown 转换（宿主 vitest，非容器） | `https://nodejs.org/api/documentation.html` 27994 B → 14282 字符，48 ms；标题 `#`/`##`/`###`、GFM 表格（含单元格内链接）、代码围栏、引用、嵌套列表都在，`<script>`/`<style>` 被剥掉 |
+| `fetch_page` 的 Markdown 转换（宿主，非容器） | 同一页 `https://nodejs.org/api/documentation.html` 27996 B：整页转 Markdown 14282 字符 / 48 ms；加上 Readability 抽正文后 7416 字符 / 233 ms（`new JSDOM` 158 ms + 解析 75 ms），左侧导航整列消失，`### Contributing` 等正文标题和正文里的链接全部保留 |
+| 同类页的抽取耗时（宿主，`node` 24） | 每页多出约 0.2 s CPU、正文体积减半上下；抽取在宿主做，容器里仍只有一条 `curl` |
+| 容器内 `fetch_page` 的 POST（`-X POST` + `--data-binary @file` + 自定义 header，提权会话） | 45 B JSON 请求体从 `%stateDir%\.fetch-page\post.json` 发出：`https://httpbin.org/post` 200 / 477 B 回显 / 0.91 s（connect 0.337 s），服务器看到 `Content-Length: 45`、`Content-Type: application/json` 和完整 body；`https://postman-echo.com/post` 200 / 382 B，同样回显 body |
+| 容器内 POST 到内网与回环（同一 argv） | `192.168.21.235:9000` `curl (7)` / 2041 ms 被拒；`127.0.0.1:9109` 0.56 ms 建连并收到回包（豁免生效）；`169.254.169.254` 0 ms 被拒 |
+| 容器内 POST 到本机自己的网卡地址（`172.29.157.1:9110`，宿主 0.0.0.0 监听） | 0.50 ms 建连、收到 6 B 回包。Windows 把指向本机自身地址的路由走 loopback 接口，所以豁免按接口生效，本机 IP 也跟着放行；真实他机地址仍然被拒 |
+| 容器内 curl 写宿主任意目录（`-o %TEMP%\x.body`） | `curl: (23) client returned ERROR on write`，响应已收到但落盘失败——`.fetch-page` 单独授 `(OI)(CI)(M)` 是必需的，不是保险 |
 
 这台机器上提权会话能拿到（`Start-Process -Verb RunAs` 配合 `cmd /c` 重定向可用），所以启用路径这次是端到端跑通的：注册 profile → 授 `stateDir` → 逐层授祖先 `(RX)` → 加环回豁免 → 容器内 `git --version` 与 `dir /b` 都过 → 容器内能连回环、连不上内网与元数据、公网 200。两次失败都不是设计问题，是第一次手动授权时 `(OI|CI)` 写错（icacls 返回 87），以及先前没授祖先目录导致 `Permission denied`。
 
@@ -136,12 +141,13 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 
 上游的 `web_fetch` 在编排器自己的进程里发请求，网关只能按 URL 里的 host 字符串判定，`src/infra/outbound.ts` 的注释写明了它不解析 DNS。一个解析到回环或内网的域名因此能过网关，而 `research`、`compliance`、`ui-operator` 三个岗位的域名白名单是 `*`。
 
-worker 的网页读取现在走 `fetch_page`（`src/app/tools/fetch-page.ts`）：`curl` 经 `runAsWorker` 在沙箱里跑，`--dump-header` 与 `--output` 把响应头和正文落到 `stateDir\.fetch-page`，宿主只读回文件、按响应头或 `<meta>` 里的 charset 解码、用 `turndown` + GFM 插件转成 Markdown（标题层级、列表、表格、链接、代码围栏都保留）。入参是 `url`、可选的 `method`（`GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`，有 body 时默认 `POST`）、`headers` 和 `body`（上限 64 KiB，写在 `.fetch-page` 的临时文件里用 `--data-binary @file` 发出去）；带换行的 header 值直接被拒，因为那等于让调用方追加一个 curl 没打算发的头。DNS 解析与 TCP 连接都发生在 AppContainer 里，名字指向哪里都由内核判定，网关的 `privateHostReason` 保留为第二道。
+worker 的网页读取现在走 `fetch_page`（`src/app/tools/fetch-page.ts`）：`curl` 经 `runAsWorker` 在沙箱里跑，`--dump-header` 与 `--output` 把响应头和正文落到 `stateDir\.fetch-page`，宿主只读回文件、按响应头或 `<meta>` 里的 charset 解码、先用 `@mozilla/readability` 抽出页面正文（导航、页脚、侧栏不进正文），再用 `turndown` + GFM 插件转成 Markdown（标题层级、列表、表格、链接、代码围栏都保留）。正文短于 500 字符、或 `jsdom` 解析失败时，退回整页转换，正文不会因为抽取失败而丢掉。入参是 `url`、可选的 `method`（`GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`，有 body 时默认 `POST`）、`headers` 和 `body`（上限 64 KiB，写在 `.fetch-page` 的临时文件里用 `--data-binary @file` 发出去）；带换行的 header 值直接被拒，因为那等于让调用方追加一个 curl 没打算发的头。DNS 解析与 TCP 连接都发生在 AppContainer 里，名字指向哪里都由内核判定，网关的 `privateHostReason` 保留为第二道。
 
 代价与取舍：
 
 - 只拿文本。图片、PDF、二进制不解析；靠 JS 渲染的页面拿到的是静态 HTML。
-- 不做正文抽取：导航、页脚、侧栏会一起进 Markdown，由模型自己分辨，上游 `web_fetch` 同样不做。
+- 正文抽取是启发式的：Readability 靠 HTML 结构判断，个别站点（正文与导航混排、纯 JS 渲染、列表型首页）会抽偏或少抽；抽不到够长的正文就退回整页，代价是那类页面仍带导航。
+- 抽取与转 Markdown 都在宿主进程做（容器里只有 `curl`），每页多约 0.2 s CPU；连抽 5 次 28 KB 页面的 RSS 峰值增量 16 MB（159 MB → 175 MB），页面越大越高。
 - 每页正文上限 3 MiB，返回文本上限 200k 字符，超出分别报错和截断。
 - 请求体上限 64 KiB：这是读 API 用的，不是上传文件的通道。
 - `toolsForRole` 已把岗位清单里的 `web_fetch` 换成 `fetch_page`，模型看不到前者；网关的私网 deny 仍列着 `web_fetch`，防的是旧清单或自定义 profile 把它放回来。

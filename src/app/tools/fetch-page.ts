@@ -9,6 +9,8 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { JSDOM } from 'jsdom'
+import { Readability } from '@mozilla/readability'
 import TurndownService from 'turndown'
 import { gfm } from 'turndown-plugin-gfm'
 import { z } from 'zod'
@@ -84,19 +86,36 @@ export function htmlToText(markup: string): string {
 
 /** Elements whose text is never part of the page a reader asked for. */
 const NOISE: Array<keyof HTMLElementTagNameMap> = ['script', 'style', 'noscript', 'template', 'iframe']
+/** Below this much article text Readability has picked a fragment, not the page, so the whole page is kept instead. */
+const MIN_ARTICLE = 500
+
+/**
+ * The page's article when Readability finds one long enough to be the page rather than a fragment, or nothing. A copy
+ * of Firefox's reader mode: it drops the navigation, the footer and the sidebars and resolves relative links against
+ * `baseUrl`, so a research seat reads the page's own content instead of the site's chrome around it.
+ */
+function readableArticle(markup: string, baseUrl: string | undefined): string | undefined {
+  try {
+    const dom = new JSDOM(markup, baseUrl ? { url: baseUrl } : undefined)
+    const article = new Readability(dom.window.document).parse()
+    if (!article || !article.content) return undefined
+    return (article.textContent ?? '').length >= MIN_ARTICLE ? article.content : undefined
+  } catch { return undefined }
+}
 
 /**
  * One page as Markdown, which is the shape the upstream `web_fetch` handed a worker: headings keep their level, lists
  * keep their items, tables keep their cells and links keep their targets, so a research seat reads the same page
- * rather than a flattened copy of it.
+ * rather than a flattened copy of it. The article is extracted first so the site's navigation does not spend the
+ * reader's context; a page whose article is too short, or does not parse, is converted whole.
  */
-export function htmlToMarkdown(markup: string): string {
+export function htmlToMarkdown(markup: string, baseUrl?: string): string {
   try {
     const service = new TurndownService({ headingStyle: 'atx', hr: '---', bulletListMarker: '-',
       codeBlockStyle: 'fenced', emDelimiter: '*', strongDelimiter: '**', linkStyle: 'inlined' })
     service.use(gfm)
     service.remove(NOISE)
-    return service.turndown(markup)
+    return service.turndown(readableArticle(markup, baseUrl) ?? markup)
       .replace(/\u00a0/g, ' ')
       .replace(/[ \t]+\n/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
@@ -198,7 +217,7 @@ export function fetchPageTool(host: FetchPageHost): Tool {
         let text: string
         try { text = new TextDecoder(charset).decode(raw) } catch { text = raw.toString('utf8') }
         const isMarkup = /<html|<body|<!doctype|<head/i.test(text.slice(0, 2048)) || /text\/html/i.test(head)
-        if (isMarkup) text = htmlToMarkdown(text)
+        if (isMarkup) text = htmlToMarkdown(text, url)
         const truncated = text.length > TEXT_LIMIT
         return { url, status, bytes: raw.length, chars: text.length, truncated, text: truncated ? text.slice(0, TEXT_LIMIT) : text }
       } finally {
