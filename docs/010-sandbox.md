@@ -200,6 +200,48 @@ Set-Content -LiteralPath 'D:\dsh-superagent\repo\sandbox-probe.txt' -Value 'insi
 
 这一次同时证明三件事：官方后端初始化了、工作区授权有效、限制是真的执行了而不只是配置了。
 
+## `pwsh` 工具的满权命令也进容器
+
+`@deepseek-ai/dsh-pwsh-sandbox` 把 `danger-full-access` 当成「不设边界」：直接调本地执行器，命令在服务令牌下 spawn，没有沙箱。ACL 后端只在 `read-only` / `workspace-write` 里生效，而它限制的是写——工作区外的文件用调用者自己的令牌本来就读得到。
+
+2026-12-04 在这台机器上的四组对照，都是让 DSH 自己的模型用 `pwsh` 工具跑同一条 `Copy-Item` / `Test-Path`：
+
+| 配置 | 读 `...\Chrome\User Data\Default\Network\Cookies` |
+| --- | --- |
+| headless 默认 `danger-full-access` | 成功复制，262144 B |
+| `workspace-write`，非提权 | 命令未执行：`SetNamedSecurityInfoW` Win32 5，沙箱准备失败（fail closed） |
+| `workspace-write`，提权 | 仍然成功复制，262144 B |
+| `pwsh` 工具经 AppContainer launcher | `Access is denied`，`False` |
+
+第三行是关键：收紧档位对读没有作用，只有 AppContainer 这一层的 SID 不在用户 profile 的 ACL 里。所以补丁把满权分支也接进去。
+
+`scripts/patch-pwsh-sandbox.mjs` 在 `SandboxPwshExecutor` 上加一个 `argv` override：`DSH_APPCONTAINER_LAUNCHER` 指向 launcher 且该次调用解析为 `danger-full-access` 时，argv 变成 `launcher --cwd <workdir> pwsh ...`。另两个档位不动，免得把 ACL runner 套在 launcher 外面。
+
+默认关，不设环境变量就是上游行为：
+
+```powershell
+$env:DSH_APPCONTAINER_LAUNCHER = 'D:\dsh-superagent\home\state\superagent\worker-sandbox\dsh-worker-sandbox.exe'
+```
+
+代价：
+
+- 非提权进程里 launcher 直接退 125，命令全失败。`headless` / `web` 默认非提权，所以只在提权会话里开。
+- 容器默认只有 `stateDir` 的读权，写要单独授。要让它在某个目录写代码，得 `icacls` 授 `(OI)(CI)(M)`。
+- `npm i` / `dsh plugin install` 会把补丁冲掉，升级后重跑 `node scripts/patch-pwsh-sandbox.mjs`；`--check` 返回 1 即表示当前未打。
+
+launcher 本身的两处修正（`src/infra/appcontainer.ts`）：
+
+- `CREATE_NEW_CONSOLE` → `CREATE_NO_WINDOW`。带新控制台时 PowerShell 的 ConsoleHost 挂到那个控制台上，继承的管道再也收不到 stdout（`2+2` 返回空、`-Version` 直接 NullReference 崩）。`cmd /c echo` 不受影响，所以这个坑只在 PowerShell 上露出来。
+- 新增 `--cwd <path>`。原先 `CreateProcess` 的 cwd 传 `null`，任何命令都只在服务自己的目录里跑。
+
+实测（2026-12-04，提权 + 上述环境变量，headless profile，模型自己发起）：
+
+```
+2+2                        → 4                exit 0
+whoami                     → desktop-93plj4i\admin   exit 0
+Test-Path '<chrome cookies>'→ False            exit 1  Access is denied
+```
+
 ## 限制
 
 - Windows ACL 是 **部分** 后端。ACL 本身只限制写；仓库在 `src/app/read-guard.ts` 补了读侧：工作区外已存在路径的读会在运行前被拒，shell 命令与 `read`/`grep`/`glob` 三个文件工具都覆盖，shell 自己的二进制和库根、以及四层技能根（项目 `.dsh/skills`、`.agents/skills`、DSH home 的 `skills`、用户 `~/.agents/skills`）仍可读。这条守卫判的是“调用点名了哪个路径”，不是内核边界：`python -c`、环境变量拼出的路径、从工作区内软链接走出去的搜索结果都绕得过。`scripts/sandbox-probe.ts` 在这台机器上量了这三件事，运行和输出记在 `docs/sandbox-probe.md`。

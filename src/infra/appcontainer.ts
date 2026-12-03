@@ -83,7 +83,8 @@ export function sandboxCompiler(env: Record<string, string | undefined> = proces
 }
 
 /** The argv a sandboxed run becomes: the launcher, then the program and its arguments unchanged. */
-export const sandboxedArgv = (launcher: string, argv: readonly string[]): string[] => [launcher, ...argv]
+export const sandboxedArgv = (launcher: string, argv: readonly string[], cwd?: string): string[] =>
+  cwd === undefined ? [launcher, ...argv] : [launcher, '--cwd', cwd, ...argv]
 
 /**
  * The launcher source. '--sid' prints the profile SID so setup can name it in grants; every other invocation runs the
@@ -308,7 +309,17 @@ public class DshWorkerSandbox
             Console.WriteLine(Marshal.PtrToStringUni(rendered));
             return 0;
         }
-        if (args.Length == 0) return Fail("no program given");
+        // A shell executor needs the caller's working directory, which an inherited one cannot supply: the service runs
+        // from its own directory, so every command would otherwise start in the wrong place. The option is consumed
+        // before the program so that a program literally named "--cwd" is still reachable after a "--" free argv.
+        string workingDirectory = null;
+        int first = 0;
+        while (first + 1 < args.Length && String.Equals(args[first], "--cwd", StringComparison.OrdinalIgnoreCase))
+        {
+            workingDirectory = args[first + 1];
+            first += 2;
+        }
+        if (first >= args.Length) return Fail("no program given");
 
         bool elevated = Elevated();
         IntPtr profile = IntPtr.Zero;
@@ -327,13 +338,13 @@ public class DshWorkerSandbox
                 return Fail("the host process is not elevated, so this command cannot run inside the AppContainer; start the service with administrator rights, or set DSH_SANDBOX=off to run it unconfined on purpose");
             Console.Error.WriteLine("dsh-worker-sandbox: DSH_SANDBOX=off, so this command runs outside the AppContainer");
         }
-        string program = SearchPath(args[0]);
+        string program = SearchPath(args[first]);
         bool throughShell = program.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || program.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
         string application = throughShell ? Path.Combine(Environment.GetEnvironmentVariable("SystemRoot"), "System32", "cmd.exe") : program;
         StringBuilder command = new StringBuilder();
         if (throughShell) command.Append(Quote(application)).Append(" /d /c ").Append(Quote(program));
         else command.Append(Quote(program));
-        for (int i = 1; i < args.Length; i++) command.Append(' ').Append(Quote(args[i]));
+        for (int i = first + 1; i < args.Length; i++) command.Append(' ').Append(Quote(args[i]));
 
         SECURITY_CAPABILITIES sandbox = new SECURITY_CAPABILITIES();
         IntPtr size = IntPtr.Zero;
@@ -363,9 +374,12 @@ public class DshWorkerSandbox
         info.si.hStdError = MakeInheritable(GetStdHandle(STD_ERROR));
 
         PROCESS_INFORMATION process;
-        uint flags = 0x00000400 | 0x00000008;
+        // A new console is the wrong parent for a shell: the console-hosted interpreters attach to it instead of the
+        // inherited handles, so their output never reaches the caller. CREATE_NO_WINDOW keeps the inherited pipes in
+        // charge, which is what makes a confined pwsh return its stdout at all.
+        uint flags = 0x00000400 | 0x08000000;
         if (elevated) flags |= EXTENDED_STARTUPINFO_PRESENT;
-        if (!CreateProcess(application, command, IntPtr.Zero, IntPtr.Zero, true, flags, IntPtr.Zero, null, ref info, out process))
+        if (!CreateProcess(application, command, IntPtr.Zero, IntPtr.Zero, true, flags, IntPtr.Zero, workingDirectory, ref info, out process))
         {
             int error = Marshal.GetLastWin32Error();
             string detail = new Win32Exception(error).Message;
