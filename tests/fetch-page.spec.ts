@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { charsetOf, fetchPageArgv, fetchPageRefusal, fetchPageStatus, fetchPageTool, htmlToText } from '../src/app/tools/fetch-page.ts'
+import { charsetOf, fetchPageArgv, fetchPageRefusal, fetchPageRequest, fetchPageStatus, fetchPageTool, htmlToMarkdown } from '../src/app/tools/fetch-page.ts'
 
 const CURL = process.platform === 'win32' ? 'curl.exe' : 'curl'
 let dir: string
@@ -11,13 +11,43 @@ afterEach(() => { rmSync(dir, { recursive: true, force: true }); vi.restoreAllMo
 
 describe('fetch_page', () => {
   it('dials with curl, keeps the response on disk, and prints only the status on stdout', () => {
-    const argv = fetchPageArgv('https://example.com/a', join(dir, 'h'), join(dir, 'b'), 4096)
+    const argv = fetchPageArgv({ url: 'https://example.com/a', method: 'GET', headers: {},
+      responseHead: join(dir, 'h'), responseBody: join(dir, 'b'), maxBytes: 4096 })
     expect(argv[0]).toBe(CURL)
     expect(argv).toContain('--dump-header')
     expect(argv.slice(argv.indexOf('--dump-header') + 1, argv.indexOf('--dump-header') + 3)).toEqual([join(dir, 'h'), '--output'])
     expect(argv.slice(argv.indexOf('--max-filesize') + 1, argv.indexOf('--max-filesize') + 2)).toEqual(['4096'])
     expect(argv[argv.length - 1]).toBe('https://example.com/a')
     expect(argv).toContain('<<dsh:status:%{http_code}>>')
+    expect(argv).not.toContain('-X')
+  })
+
+  it('sends a named method, custom headers and a body file when the caller asks for one', () => {
+    const plan = { url: 'https://example.com/api', method: 'POST' as const, headers: { Accept: 'application/json', 'X-Trace': 'a' },
+      requestBody: join(dir, 'req'), responseHead: join(dir, 'h'), responseBody: join(dir, 'b'), maxBytes: 4096 }
+    const argv = fetchPageArgv(plan)
+    expect(argv.slice(argv.indexOf('-X') + 1, argv.indexOf('-X') + 2)).toEqual(['POST'])
+    expect(argv.slice(argv.indexOf('-H') + 1, argv.indexOf('-H') + 3)).toEqual(['Accept: application/json', '-H'])
+    expect(argv).toContain('@' + join(dir, 'req'))
+    const head = fetchPageArgv({ ...plan, method: 'HEAD' })
+    expect(head).toContain('-I')
+  })
+
+  it('resolves the method a request means, and refuses the shapes curl would silently rewrite', () => {
+    const get = fetchPageRequest({ url: 'https://example.com/' })
+    expect(get).toEqual({ method: 'GET' })
+    expect(fetchPageRequest({ url: 'https://example.com/', body: 'a=1' })).toEqual({ method: 'POST' })
+    expect(fetchPageRequest({ url: 'https://example.com/', method: 'get' })).toEqual({ method: 'GET' })
+    expect(fetchPageRequest({ url: 'https://example.com/', method: 'GET', body: 'a=1' })).toMatchObject({ refusal: expect.stringContaining('cannot send a body with GET') })
+    expect(fetchPageRequest({ url: 'https://example.com/', method: 'TRACE' })).toMatchObject({ refusal: expect.stringContaining('cannot use TRACE') })
+    expect(fetchPageRequest({ url: 'https://example.com/', headers: { 'X-A': 'a\r\nHost: evil' } }))
+      .toMatchObject({ refusal: expect.stringContaining('line break') })
+    expect(fetchPageRequest({ url: 'https://example.com/', headers: { 'bad name': 'a' } }))
+      .toMatchObject({ refusal: expect.stringContaining('not a valid HTTP header name') })
+    expect(fetchPageRequest({ url: 'https://example.com/', body: 'x'.repeat(65_537) }))
+      .toMatchObject({ refusal: expect.stringContaining('capped at') })
+    expect(fetchPageRequest({ url: 'http://192.168.21.1/', body: 'a=1' }))
+      .toMatchObject({ refusal: expect.stringContaining('private') })
   })
 
   it('reads the status curl printed, and reports none when the transfer failed first', () => {
@@ -43,10 +73,36 @@ describe('fetch_page', () => {
     expect(charsetOf('content-type: text/plain; charset=iso-8859-1', '')).toBe('windows-1252')
   })
 
-  it('turns markup into text: scripts, styles and tags go, entities come back, blank lines collapse', () => {
-    const text = htmlToText('<html><head><style>p{}</style><script>alert(1)</script></head>'
-      + '<body><!-- note --><h1>Title</h1><p>one&nbsp;two &amp; three</p><br><div>  </div><p>&#39;q&#39;</p></body></html>')
-    expect(text).toBe("Title\none two & three\n'q'")
+  it('keeps the structure a research seat reads: headings, lists, tables, fences, links and quotes survive', () => {
+    const markup = '<html><head><style>p{}</style><script>alert(1)</script></head><body>'
+      + '<nav><a href="/">Home</a></nav><h1>标题 一</h1><h2>Section 2</h2>'
+      + '<p>普通 <strong>粗</strong> 和 <em>斜</em>，链接 <a href="https://example.com/x">点我</a>。</p>'
+      + '<ul><li>甲</li><li>乙<ul><li>乙-1</li></ul></li></ul><ol><li>第一</li><li>第二</li></ol>'
+      + '<table><thead><tr><th>列A</th><th>列B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>'
+      + '<pre><code class="language-js">const a = 1\nconsole.log(a)</code></pre>'
+      + '<blockquote>引用一句</blockquote><p>末尾&nbsp;空格 &amp; 实体</p></body></html>'
+    const md = htmlToMarkdown(markup)
+    expect(md).toContain('# 标题 一')
+    expect(md).toContain('## Section 2')
+    expect(md).toContain('**粗**')
+    expect(md).toContain('*斜*')
+    expect(md).toContain('[点我](https://example.com/x)')
+    expect(md).toContain('-   甲')
+    expect(md).toContain('-   乙-1')
+    expect(md).toContain('1.  第一')
+    expect(md).toContain('| 列A | 列B |')
+    expect(md).toContain('| --- | --- |')
+    expect(md).toContain('| 1 | 2 |')
+    expect(md).toContain('```js\nconst a = 1\nconsole.log(a)\n```')
+    expect(md).toContain('> 引用一句')
+    expect(md).toContain('末尾 空格 & 实体')
+    expect(md).not.toContain('alert(1)')
+    expect(md).not.toContain('p{}')
+  })
+
+  it('never throws on markup it cannot parse, and still returns the readable words', () => {
+    expect(htmlToMarkdown('<p>a &amp; b</p><b>unclosed')).toContain('a & b')
+    expect(htmlToMarkdown('')).toBe('')
   })
 
   it('fetches inside the sandbox and returns decoded text with its status', async () => {
@@ -65,7 +121,27 @@ describe('fetch_page', () => {
       status: number; bytes: number; text: string }
     expect(runner).toHaveBeenCalledTimes(1)
     expect(result.status).toBe(200)
-    expect(result.text).toBe('面板\nok')
+    expect(result.text).toBe('# 面板\n\nok')
+  })
+
+  it('sends a POST body from a scratch file and removes it afterwards', async () => {
+    const environment = await import('../src/infra/environment.ts')
+    let argv: string[] = []
+    vi.spyOn(environment, 'runAsWorker').mockImplementation(async (_subprocess, sent) => {
+      argv = sent
+      const request = argv[argv.indexOf('--data-binary') + 1]!
+      expect(request.startsWith('@')).toBe(true)
+      expect(readFileSync(request.slice(1), 'utf8')).toBe('q=1')
+      writeFileSync(argv[argv.indexOf('--dump-header') + 1]!, 'content-type: text/plain\r\n')
+      writeFileSync(argv[argv.indexOf('--output') + 1]!, 'ok')
+      return '<<dsh:status:201>>'
+    })
+    const tool = fetchPageTool({ stateDir: dir, subprocess: {} } as never)
+    const result = await tool.execute({ url: 'https://example.com/api', method: 'POST', body: 'q=1' } as never,
+      new AbortController().signal) as { status: number; text: string }
+    expect(argv.slice(argv.indexOf('-X') + 1, argv.indexOf('-X') + 2)).toEqual(['POST'])
+    expect(result).toEqual(expect.objectContaining({ status: 201, text: 'ok' }))
+    expect(existsSync(argv[argv.indexOf('--data-binary') + 1]!.slice(1))).toBe(false)
   })
 
   it('refuses a private URL without running curl at all', async () => {

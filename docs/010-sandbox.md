@@ -126,6 +126,7 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 | 容器内 curl `127.0.0.1:9109`（宿主 node 监听，已加环回豁免） | `time_connect=0.000722`，即 0.7 ms 建连；假服务器不是 HTTP，所以紧接着报 HTTP/0.9 |
 | 非提权令牌用同一 launcher 起进程 | `CreateProcess` 返回 `ERROR_ACCESS_DENIED(5)`；launcher 改为直连并打一行警告 |
 | 容器内 TCP `1.1.1.1:443` | `timeout` 3001ms。这是本机网络对 1.1.1.1 的既有表现，不作为沙箱结论；公网以 curl 200 为准 |
+| `fetch_page` 的 Markdown 转换（宿主 vitest，非容器） | `https://nodejs.org/api/documentation.html` 27994 B → 14282 字符，48 ms；标题 `#`/`##`/`###`、GFM 表格（含单元格内链接）、代码围栏、引用、嵌套列表都在，`<script>`/`<style>` 被剥掉 |
 
 这台机器上提权会话能拿到（`Start-Process -Verb RunAs` 配合 `cmd /c` 重定向可用），所以启用路径这次是端到端跑通的：注册 profile → 授 `stateDir` → 逐层授祖先 `(RX)` → 加环回豁免 → 容器内 `git --version` 与 `dir /b` 都过 → 容器内能连回环、连不上内网与元数据、公网 200。两次失败都不是设计问题，是第一次手动授权时 `(OI|CI)` 写错（icacls 返回 87），以及先前没授祖先目录导致 `Permission denied`。
 
@@ -135,13 +136,14 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 
 上游的 `web_fetch` 在编排器自己的进程里发请求，网关只能按 URL 里的 host 字符串判定，`src/infra/outbound.ts` 的注释写明了它不解析 DNS。一个解析到回环或内网的域名因此能过网关，而 `research`、`compliance`、`ui-operator` 三个岗位的域名白名单是 `*`。
 
-worker 的网页读取现在走 `fetch_page`（`src/app/tools/fetch-page.ts`）：`curl` 经 `runAsWorker` 在沙箱里跑，`--dump-header` 与 `--output` 把响应头和正文落到 `stateDir\.fetch-page`，宿主只读回文件、按响应头或 `<meta>` 里的 charset 解码、去标签成文本。DNS 解析与 TCP 连接都发生在 AppContainer 里，名字指向哪里都由内核判定，网关的 `privateHostReason` 保留为第二道。
+worker 的网页读取现在走 `fetch_page`（`src/app/tools/fetch-page.ts`）：`curl` 经 `runAsWorker` 在沙箱里跑，`--dump-header` 与 `--output` 把响应头和正文落到 `stateDir\.fetch-page`，宿主只读回文件、按响应头或 `<meta>` 里的 charset 解码、用 `turndown` + GFM 插件转成 Markdown（标题层级、列表、表格、链接、代码围栏都保留）。入参是 `url`、可选的 `method`（`GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`，有 body 时默认 `POST`）、`headers` 和 `body`（上限 64 KiB，写在 `.fetch-page` 的临时文件里用 `--data-binary @file` 发出去）；带换行的 header 值直接被拒，因为那等于让调用方追加一个 curl 没打算发的头。DNS 解析与 TCP 连接都发生在 AppContainer 里，名字指向哪里都由内核判定，网关的 `privateHostReason` 保留为第二道。
 
 代价与取舍：
 
 - 只拿文本。图片、PDF、二进制不解析；靠 JS 渲染的页面拿到的是静态 HTML。
-- 上游 `web_fetch` 会把网页转成 markdown，这里是自行去标签，表格与列表层级会丢一部分。
+- 不做正文抽取：导航、页脚、侧栏会一起进 Markdown，由模型自己分辨，上游 `web_fetch` 同样不做。
 - 每页正文上限 3 MiB，返回文本上限 200k 字符，超出分别报错和截断。
+- 请求体上限 64 KiB：这是读 API 用的，不是上传文件的通道。
 - `toolsForRole` 已把岗位清单里的 `web_fetch` 换成 `fetch_page`，模型看不到前者；网关的私网 deny 仍列着 `web_fetch`，防的是旧清单或自定义 profile 把它放回来。
 
 ### 覆盖边界

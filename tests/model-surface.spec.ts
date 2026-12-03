@@ -40,10 +40,11 @@ interface Skill { name: string; description: string; content: string }
  * stale report from being recorded on the next assignment, which is worth the budget.
  * Both limits carry the typed handoff (D1): a required five-field object on `orchestrator_report` adds a fixed 1.4k of
  * schema to every role that reports, which is a deliberate contract change rather than prompt growth.
- * The worker limit is 44_000: `fetch_page` is a tenth tool on the worker surface (about 700 characters of description
- * and schema) because the host's `web_fetch` resolves names outside the sandbox; the rest of the surface is unchanged.
+ * The worker limit is 44_400: `fetch_page` is a tenth tool on the worker surface (about 700 characters of description
+ * and schema) because the host's `web_fetch` resolves names outside the sandbox, and its method/headers/body fields
+ * add another 400 so an API can be read too; the rest of the surface is unchanged.
  */
-const BUDGET: Record<Role, number> = { orchestrator: 59_300, worker: 44_000 }
+const BUDGET: Record<Role, number> = { orchestrator: 59_300, worker: 44_400 }
 const PROMPTS = 'prompts/, skills/', TOOLS = 'src/app/tools/', SESSIONS = 'src/app/sessions.ts'
 const NOTICES = 'src/app/notices.ts', LINKS = 'src/app/links.ts', ASSESSMENT = 'src/app/assessment.ts'
 const EXECUTOR = 'src/executor/dsh.ts', ERRORS = 'src/core/errors.ts'
