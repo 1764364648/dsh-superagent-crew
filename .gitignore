@@ -18,7 +18,10 @@ lib.bak-*/
 coverage/
 sbom.json
 .tmp*
+# 测试报告：vitest --reporter=json 的产物（test-results*.json、rt.json 等）一律不进仓库
 test-results*.json
+/rt.json
+/rt-*.json
 *.log
 .DS_Store
 Thumbs.db
