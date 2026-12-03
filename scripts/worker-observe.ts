@@ -14,6 +14,9 @@ const flags = new Map<string, string>()
 const positional: string[] = []
 for (let index = 0; index < args.length; index++) {
   const value = args[index]!
+  // `pnpm role:observe -- trace.jsonl` passes a literal `--`. It separates the script from its arguments, so it is
+  // not a flag and must not consume the argument after it.
+  if (value === '--') continue
   if (value.startsWith('--')) { flags.set(value.slice(2), args[index + 1] ?? ''); index++ } else positional.push(value)
 }
 const home = process.env.DSH_HOME ?? join(process.env.USERPROFILE ?? process.env.HOME ?? '.', '.dsh')
