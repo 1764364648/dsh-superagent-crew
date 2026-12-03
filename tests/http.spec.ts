@@ -199,3 +199,36 @@ it('refuses an approval sent without the panel cookie, and takes one that carrie
   // A decision without a code is a bad request before any bookkeeping runs.
   expect((await call('POST', 'governance/approvals/ap-1', { state: 'approved' }, { cookie })).status).toBe(400)
 })
+
+it('refuses a gate, a release and the brake without the panel cookie, while a machine review still writes', async () => {
+  const audits: { action?: string; detail?: string }[] = []
+  const gates: unknown[][] = []
+  const reviews: unknown[][] = []
+  const brakes: unknown[][] = []
+  const call = serve({
+    governance: { audit: (event: { action: string; detail?: string }) => { audits.push(event); return event },
+      setKillSwitch: (...args: unknown[]) => { brakes.push(args); return { active: args[0] } } },
+    decideProjectGate: (...args: unknown[]) => { gates.push(args); return { id: args[0] } },
+    recordReview: (...args: unknown[]) => { reviews.push(args); return { id: args[0] } },
+  })
+  // A worker holds the shared token and the two management headers; it never holds this run's HttpOnly cookie.
+  for (const [path, body] of [['governance/projects/p1/gates/release', { state: 'approved', evidence: 'looks fine' }],
+    ['governance/projects/p1/release', { state: 'approved' }], ['governance/kill-switch', { active: true, reason: 'x' }]] as const) {
+    expect(await call('POST', path, body), path).toEqual({ status: 403,
+      body: { error: '这项决定必须由人在本机面板上确认：这次请求没有面板会话，程序不能代替人批准' } })
+  }
+  expect(gates).toHaveLength(0)
+  expect(brakes).toHaveLength(0)
+  // The refusal names the route, so an alert says which verdict a program tried to sign.
+  expect(audits.map(item => item.action)).toEqual(['endpoint-refused', 'endpoint-refused', 'endpoint-refused'])
+  expect(audits[0]!.detail).toContain('governance/projects/:id/gates/:gateId')
+  // A machine review is not a person's verdict: a reviewer model submits it through the same header, so it stays open.
+  expect((await call('POST', 'governance/projects/p1/reviews/1', { verdict: 'passed', summary: 'ok' })).status).toBe(200)
+  expect(reviews).toHaveLength(1)
+  // The panel page's first request gets the cookie; the browser replays it and may actually sign.
+  await call('GET', 'state')
+  const cookie = call.setCookies.at(-1)!.split(';')[0]!
+  const signed = await call('POST', 'governance/projects/p1/gates/release', { state: 'approved', evidence: 'looks fine' }, { cookie })
+  expect(signed.status).toBe(200)
+  expect(gates).toEqual([['p1', 'release', 'approved', 'looks fine', 'panel']])
+})

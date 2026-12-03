@@ -411,7 +411,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/tools/fetch-page.ts` | `fetch_page`: a worker's page read dialled by the sandboxed `curl`, so a name that resolves to the LAN meets the kernel rule instead of only the policy gate; the response is decoded, its article extracted (`@mozilla/readability` over `jsdom`, falling back to the whole page when the article is too short) and turned into Markdown (`turndown` + GFM) so the reader keeps the page's structure without the site's navigation; the converter's three dependencies are imported when a page is converted, not when the module loads |
 | `src/types/turndown-plugin-gfm.d.ts` | Declarations for `turndown-plugin-gfm`, which ships none: the five plugins `fetch_page` builds its converter from |
 | `src/app/wakers.ts` | Executor profiles: Wakers and Groups, their storage, validation and deletion rules, default executor, match-word routing, `profilePrompt` and `executorUse` |
-| `src/app/http.ts` | The `/orchestrator/api` routes: the same-origin check, request limits and one status per kind of failure |
+| `src/app/http.ts` | The `/orchestrator/api` routes: the same-origin check, request limits, one status per kind of failure, and the panel cookie a verdict on a gate, a release, a risk, the brake or the policy must carry |
 | `src/app/api.ts` | `Api`, every route with its parameters, query, body and response, and the filters of the lists; it imports only types, so the panel bundles it |
 | `src/app/views/text.ts` | The two forms of a view's text: `preview`, plain text on one line, and `markdown` without HTML; `plain` and `readable` |
 | `src/app/views/records.ts` | The rows the views share: Triggers, Tickets, Threads, Decisions and Channel links, and `ownersOf`, the owners of follow-ups as one request reads them |
@@ -534,7 +534,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/runtime.spec.ts` | The whole application on a simulated DeepSeek Harness host, through tools and HTTP |
 | `tests/tools.spec.ts` | The Sessions' tools: what `orchestrator_read` reads for each role, and the shapes and checks of the other main Session tools |
 | `tests/runtime-concurrency.spec.ts` | Work that overlaps: Triggers during a pass, Tickets that change during deliveries and launches |
-| `tests/http.spec.ts` | The same-origin and loopback checks, the status of each kind of failure, the body limit, path parameters and queries |
+| `tests/http.spec.ts` | The same-origin and loopback checks, the status of each kind of failure, the body limit, path parameters and queries, and the panel cookie a gate, a release or the brake needs before a program's token is not enough |
 | `tests/settings.spec.ts` | Settings saves that race a model or account check, a Policy sync that a save outran, and the refusals of the pause, a sync and a block |
 | `tests/views.spec.ts` | What the management views derive from the Store, such as the Thread a dropped message belongs to |
 | `tests/timeline.spec.ts` | A Thread's pages and a Trigger's neighbours by time and then id, with every received Trigger's time in one form |

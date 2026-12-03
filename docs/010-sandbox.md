@@ -164,6 +164,12 @@ worker 的网页读取现在走 `fetch_page`（`src/app/tools/fetch-page.ts`）�
 
 `gitconfig` 的告警不是缺口：`agentVariables` 给 worker 设了 `GIT_CONFIG_GLOBAL=<stateDir>\worker-gitconfig` 与 `GIT_CONFIG_NOSYSTEM=1`。2026-12-03 在本机对照过：不设这两个变量时 `git config --list --show-origin` 读到 `file:C:/Users/Admin/.gitconfig`（safe.directory、credential.helper、user.name 都来自它）；设上之后没有任何 `.gitconfig` 被读。那条警告只出现在手写探针里。
 
+### 哪些写操作必须有人会话
+
+沙箱管不到编排器进程，但编排器对外只有一条回路：`127.0.0.1` 上的面板接口。共用 token 加两个管理头任何进程都能抄，所以 `src/app/http.ts` 把「结论型写操作」单列成 `HUMAN_ONLY`：审批卡（`governance/approvals/:id`）、项目门（`governance/projects/:id/gates/:gateId`）、发布结论与执行（`…/release`、`…/release/run`、`…/release/rollback`）、评审发现的处置（`…/reviews/:pass/findings/:findingId`）、风险接受（`…/risk-acceptance`）、配置回滚（`governance/config/restore`）、全局刹车与策略（`governance/kill-switch`、`PUT governance/policy`）。这些请求必须带本次服务启动时发给浏览器的那枚 HttpOnly cookie（`dsh_panel`）；没有就 403，并以 `endpoint-refused`（high）记进审计，条目里写明是哪个路由。
+
+这条守卫挡的是「持有 token 的程序替人签字」，不是「程序调用接口」：读接口、创建工单、机器评审（`…/reviews/:pass`）都不受影响。审批卡本身还有第二道——卡上一次性的挑战码，只出现在面板与聊天里，不进 worker 的工具结果。
+
 ## 探针证据（2026-11-29）
 
 在提权令牌下运行，`DSH_PERMISSION_MODE=workspace-write`，cwd `D:\dsh-superagent\repo`，profile `headless`，session `session-3c27d2b5-e590-4dde-9e42-df763e4c9b05`：

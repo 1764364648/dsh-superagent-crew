@@ -503,16 +503,12 @@ function routes(runtime: HttpHost): Routes {
       runtime.governance.restore(request.revision, actor)
       return { restored: request.revision }
     },
-    'POST governance/approvals/:id': async ({ actor, params, body, human }) => {
+    'POST governance/approvals/:id': async ({ actor, params, body }) => {
       const request = z.object({ state: z.enum(['approved', 'denied']), note: z.string().trim().max(400).optional(),
         challenge: z.string().trim().min(4).max(32) }).strict().parse(await body())
-      // A decision needs a person: the panel's own session and the one-time code printed on the card. A worker can send
-      // both headers it likes, but it has no cookie and never sees the code, so its request dies here and is recorded.
-      if (!human) {
-        runtime.governance.audit({ kind: 'approval', actor, action: 'endpoint-refused',
-          detail: `${params.id}: a decision arrived without a panel session and was refused` })
-        throw new RouteError(403, '审批必须由人在本机面板上确认：这次请求没有面板会话，程序不能代替人批准')
-      }
+      // A decision needs a person: the panel's own session (refused earlier, by HUMAN_ONLY) and the one-time code printed
+      // on the card. A worker can send every header it likes but never sees the code, so it cannot sign off even if it
+      // somehow held a session.
       // A denial without a reason cannot trigger a rework: it used to leave the card denied and skip the loop with
       // only an audit note. Refuse it at the boundary instead of accepting a silent denial.
       if (request.state === 'denied' && !request.note) throw new RouteError(400, '拒绝必须写明理由；没有理由就不会派返工，审批也不会生效')
@@ -647,6 +643,25 @@ function routes(runtime: HttpHost): Routes {
 function decoded(segment: string): string {
   try { return decodeURIComponent(segment) } catch { throw new RouteError(400, 'A path segment has a malformed escape') }
 }
+/**
+ * Routes whose body is a person's verdict rather than an operation a program may perform: a gate, a release, a review
+ * triage, a risk acceptance, the brake, the policy that decides what needs a person at all, or a config rollback.
+ * They need this service run's panel cookie, which only a browser on this machine holds. A token plus the two management
+ * headers are copyable by any process, so a token alone must not sign off work — otherwise whatever sits in the
+ * sandbox could clear its own gates and the gate would only be decoration.
+ */
+const HUMAN_ONLY = new Set([
+  'POST governance/approvals/:id',
+  'POST governance/projects/:id/gates/:gateId',
+  'POST governance/projects/:id/release',
+  'POST governance/projects/:id/release/run',
+  'POST governance/projects/:id/release/rollback',
+  'POST governance/projects/:id/reviews/:pass/findings/:findingId',
+  'POST governance/projects/:id/risk-acceptance',
+  'POST governance/config/restore',
+  'POST governance/kill-switch',
+  'PUT governance/policy',
+])
 function match(table: Routes, method: string, segments: string[]) {
   for (const [route, run] of Object.entries(table)) {
     const [verb, path] = route.split(' ') as [string, string]
@@ -655,7 +670,7 @@ function match(table: Routes, method: string, segments: string[]) {
     if (verb !== method || !fits) continue
     const params: Record<string, string> = {}
     pattern.forEach((part, index) => { if (part.startsWith(':')) params[part.slice(1)] = decoded(segments[index]!) })
-    return { run: run as (input: Input<keyof Api>) => unknown, params }
+    return { run: run as (input: Input<keyof Api>) => unknown, params, pattern: route }
   }
   return undefined
 }
@@ -709,6 +724,14 @@ export function registerHttp(ctx: Context, runtime: HttpHost): () => void {
         const cookie = String(req.headers.cookie ?? '').split(';').map(part => part.trim())
           .find(part => part.startsWith(`${PANEL_COOKIE}=`))?.slice(PANEL_COOKIE.length + 1) ?? ''
         const human = cookie === panelSession
+        // A verdict on a gate, a release, a risk, or the brake itself is a person's signature, not a program's operation.
+        // The shared token and the two management headers are copyable by any process; this run's panel cookie is not,
+        // so a sandboxed worker holding a token still cannot clear its own gates. The refusal is audited as `high`.
+        if (HUMAN_ONLY.has(route.pattern) && !human) {
+          runtime.governance.audit({ kind: 'approval', actor, action: 'endpoint-refused',
+            detail: `${route.pattern.slice(route.pattern.indexOf(' ') + 1)}: a decision arrived without a panel session and was refused` })
+          throw new RouteError(403, '这项决定必须由人在本机面板上确认：这次请求没有面板会话，程序不能代替人批准')
+        }
         // The first request of a panel page carries no cookie yet, so this is where a browser gets one. A response double
         // that only records a status and a body has no header surface, hence the conditional write.
         if (!cookie && typeof res.setHeader === 'function')
