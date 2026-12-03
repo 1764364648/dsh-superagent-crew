@@ -1075,7 +1075,7 @@ describe('feishu event consumer', () => {
    * A bot CLI whose `event consume` behaves as `mode` says: `never` gets ready, `warn` warns once ready, `ready` stays up,
    * and `flaky` exits after its first ready. It records each run and the PID of the latest.
    */
-  function cli(mode: 'never' | 'warn' | 'ready' | 'flaky' | 'events' | 'late'): string {
+  function cli(mode: 'never' | 'warn' | 'ready' | 'flaky' | 'events' | 'late' | 'lateReady'): string {
     const path = join(dir, 'lark-bot')
     writeFileSync(path, `#!/bin/sh
   [ "$1" = event ] || { echo '{"ok":true,"data":{}}'; exit 0; }
@@ -1087,6 +1087,7 @@ describe('feishu event consumer', () => {
     flaky) echo '[event] ready' >&2; [ "$n" -gt 1 ] && exec sleep 60; exit 1 ;;
     events) echo '[event] ready' >&2; cat '${dir}/events'; touch '${dir}/printed'; exec sleep 60 ;;
     late) echo '[event] ready' >&2; sleep 1; cat '${dir}/events'; touch '${dir}/printed'; exec sleep 60 ;;
+    lateReady) cat '${dir}/events'; sleep 0.5; echo '[event] ready' >&2; exec sleep 60 ;;
   esac
   `, { mode: 0o755 })
     return path
@@ -1130,6 +1131,16 @@ describe('feishu event consumer', () => {
     // The last event is stored just before the health entry turns to the malformed line, so waiting on the trigger alone
     // still catches that entry on its previous tick; wait for the entry itself instead of asserting once.
     await vi.waitFor(() => expect(health.feishu).toMatchObject({ state: 'error', detail: expect.stringContaining('JSON') }), until)
+    controller.abort(); await running; store.close()
+  }, 20_000)
+  it('keeps a failure on screen when the ready greeting only arrives after it', async () => {
+    writeFileSync(join(dir, 'events'), [event('om_1', 'oc_group', 'group'), 'not json'].join('\n') + '\n')
+    const { ctx, health, store } = consumerSource(cli('lateReady'))
+    running = runFeishu(ctx, controller.signal)
+    await vi.waitFor(() => expect(health.feishu).toMatchObject({ state: 'error', detail: expect.stringContaining('JSON') }), until)
+    // The fake CLI prints its greeting half a second after the lines; a late greeting must not repaint the failure.
+    await new Promise(resolve => setTimeout(resolve, 1_500))
+    expect(health.feishu).toMatchObject({ state: 'error', detail: expect.stringContaining('JSON') })
     controller.abort(); await running; store.close()
   }, 20_000)
   it('drops the events it reads once the Source is off', async () => {
