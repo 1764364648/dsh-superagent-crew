@@ -24,6 +24,13 @@ export const INTERNET_CLIENT = 'S-1-15-3-1'
 export const sandboxLauncher = (stateDir: string): string => join(stateDir, 'worker-sandbox', 'dsh-worker-sandbox.exe')
 
 /**
+ * The argument list that puts the profile on Windows' loopback exemption list, which is what a sandboxed worker needs
+ * to reach the panel and the model proxy on 127.0.0.1. Exported so a test pins the profile it names.
+ */
+export const loopbackExemptArgv = (profile: string = APP_CONTAINER_PROFILE): string[] =>
+  ['LoopbackExempt', '-a', `-n=${profile}`]
+
+/**
  * The csc.exe that ships with .NET Framework 4, which every Windows install carries. `setup` compiles the launcher
  * with it so a deployment needs no SDK, no compiler install, and no network fetch.
  */
@@ -295,10 +302,10 @@ const SID_PATTERN = /^S-1-15-2-\d+(-\d+)+$/
  * Builds the AppContainer launcher and makes the deployment state directory readable to it.
  *
  * Returns `undefined` — and leaves no launcher on disk, so `runAsWorker` spawns directly — when the machine cannot
- * support the sandbox yet: no csc.exe to compile with, a compile that fails, or a profile that is not yet on the
+ * support the sandbox yet: no csc.exe to compile with, a compile that fails, or a profile that cannot be put on the
  * loopback exemption list. The last one matters because a worker reaches the panel and the model proxy over
- * 127.0.0.1, which AppContainer withholds unless an administrator exempts the profile once; enabling the sandbox
- * without that exemption would cut every worker off from the model. Failing closed here keeps a deployment usable.
+ * 127.0.0.1, which AppContainer withholds unless the profile is exempted; setup adds that exemption itself and
+ * re-reads the list, and enables the sandbox only when the list shows it. Failing closed here keeps a deployment usable.
  */
 export async function prepareAppContainer(stateDir: string, run: SandboxRun, log: (message: string) => void): Promise<PreparedSandbox | undefined> {
   if (!WINDOWS) return undefined
@@ -361,9 +368,21 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
     return undefined
   }
   const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
-  const listing = await run([join(systemRoot, 'System32', 'CheckNetIsolation.exe'), 'LoopbackExempt', '-s']).catch(() => '')
-  if (!listing.includes(APP_CONTAINER_PROFILE) && !listing.includes(sid)) {
-    log(`the AppContainer profile is not loopback-exempt, so workers run without the sandbox; an administrator enables it once with: ` +
+  const isolation = join(systemRoot, 'System32', 'CheckNetIsolation.exe')
+  const listed = async (): Promise<boolean> => {
+    const listing = await run([isolation, 'LoopbackExempt', '-s']).catch(() => '')
+    return listing.includes(APP_CONTAINER_PROFILE) || listing.includes(sid)
+  }
+  // A worker reaches the panel and the model proxy over 127.0.0.1, which an AppContainer withholds until its profile
+  // is on the loopback exemption list. setup already holds the rights, so it adds the entry once rather than leaving
+  // every deployment to an operator's manual step; when that does not take, the sandbox stays off below.
+  if (!await listed()) {
+    await run([isolation, ...loopbackExemptArgv()]).catch((error: unknown) => {
+      log(`the loopback exemption did not apply: ${error instanceof Error ? error.message : String(error)}`)
+    })
+  }
+  if (!await listed()) {
+    log(`the AppContainer profile is still not loopback-exempt, so workers run without the sandbox; an administrator enables it once with: ` +
       `CheckNetIsolation.exe LoopbackExempt -a -n=${APP_CONTAINER_PROFILE}`)
     await rm(launcher, { force: true })
     return undefined

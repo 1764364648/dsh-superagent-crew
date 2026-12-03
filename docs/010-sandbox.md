@@ -89,7 +89,7 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 4. 跑 `--sid` 取 profile SID，正则校验。
 5. `icacls <stateDir> /grant *<sid>:(OI)(CI)(RX) /T /C`：容器要读 git 配置、shim、仓库缓存和工单目录。
 6. 容器内跑一次 `git --version`。注册没成功、路径上有目录拒绝容器、AppModel 拒绝令牌，这一条就挂。
-7. `CheckNetIsolation LoopbackExempt -s` 的名单里要有 profile 名或 SID。没有就删 exe 不启用——worker 连不上 127.0.0.1 的面板和模型代理，整套会瘫。
+7. `CheckNetIsolation LoopbackExempt -a -n=dsh-superagent-worker` 加环回豁免，再加一次 `-s` 复查名单里有 profile 名或 SID。复查不过就删 exe 不启用——worker 连不上 127.0.0.1 的面板和模型代理，整套会瘫。
 
 ### 工单目录
 
@@ -97,8 +97,7 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 
 ### 代价
 
-- 一次管理员操作：profile 的第一次注册。
-- 一次环回豁免：`CheckNetIsolation.exe LoopbackExempt -a -n=dsh-superagent-worker`。
+- 一次管理员操作：profile 的第一次注册，以及 `CheckNetIsolation.exe LoopbackExempt -a -n=dsh-superagent-worker` 这条环回豁免。两条都由 setup 在提权会话里自动完成，复查不过就不启用沙箱。
 - 之后每条命令多一层启动器。它不加载 .NET 运行时，只有 Win32 调用和一次 `CreateProcess`。
 
 ### 实测（2026-12-03，Win11 家庭版 build 26200）
@@ -107,13 +106,14 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 | --- | --- |
 | 内嵌 C# 用 `Framework64\v4.0.30319\csc.exe` 编译 | 通过，9728 字节 exe，无警告 |
 | `CheckNetIsolation LoopbackExempt -s` 非管理员读 | 通，退出 0，输出是中文「名称/SID」，名字与 SID 都可匹配 |
+| 非管理员跑 `CheckNetIsolation LoopbackExempt -a` | 退出 5，stdout「错误: 访问被拒绝，请以管理员身份运行该命令」 |
 | `C:\Program Files\Git` 的 ACL | 含 `ALL APPLICATION PACKAGES: ReadAndExecute`，所以不需要额外授权 git 安装目录 |
 | 容器内 `CreateProcess` 与 cwd | cwd 未授权时返回 `ERROR_ACCESS_DENIED(5)`；把 cwd 授给 profile 后不再报 5 |
 | 非管理员跑 `CreateAppContainerProfile` | **阻塞**（20s 未返回），事件日志 `Microsoft-Windows-AppModel-Runtime/Admin` 记 `0x80070005` |
 | 拿未注册的 profile SID 起进程 | 阻塞在 AppModel，不返回错误。名字是哈希派生的，`Derive` 对一个从没注册过的 profile 也会成功，所以启动器只对 `0x800700B7`（已存在）回退到 `Derive` |
 | 本机启用路径（elevated 注册 → 环回豁免 → 容器内跑 git） | **未验证**。本会话拿不到管理员，UAC 提权在这个会话里不可用 |
 
-最后一行是缺口：启用路径只在 elevated 的部署服务里跑得通，本机只能验证「失败就不启用」。网络行为本身上一轮在管理员会话里量过：容器内 `curl https://registry.npmjs.org/` = 200，`192.168.21.235:9000`（宿主秒连）4s 超时，`127.0.0.1:9000` 连不上，`169.254.169.254` 立即失败。
+最后一行是缺口：启用路径只在 elevated 的部署服务里跑得通，本机只能验证「失败就不启用」。setup 现在自己执行 `LoopbackExempt -a`，非提权下这一条实测得退出 5 并报「访问被拒绝」，setup 据此打日志、复查名单、放弃启用；提权下 `-a` 是否返回 0 本机仍未量到，没量到的后果按「复查不过就不启用」兜住，不会静默带着半开状态跑。网络行为本身上一轮在管理员会话里量过：容器内 `curl https://registry.npmjs.org/` = 200，`192.168.21.235:9000`（宿主秒连）4s 超时，`127.0.0.1:9000` 连不上，`169.254.169.254` 立即失败。
 
 ### 覆盖边界
 
