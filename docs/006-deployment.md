@@ -46,8 +46,32 @@ powershell -ExecutionPolicy Bypass -File .\repo\scripts\windows-service.ps1 rest
 
 ### Agent 的 GitHub 账号
 
-1. 给 agent 建一个 GitHub 用户账号，授予仓库写权限。GitHub App 不能当 agent，因为 dsh-superagent 读的是账号通知。
-2. 给它一个只用自己凭据的 GitHub CLI：
+1. 建一个 GitHub 用户账号给 agent 用。GitHub App 不能当 agent，因为 dsh-superagent 读的是账号通知，App 没有通知。
+2. **把你的仓库权限授给它。** GitHub 的访问是**按仓库**授的，不是把仓库挪进 agent 账号：仓库留在你名下，agent 这个账号被加成协作者，克隆、推分支、开 PR 都成立，而它碰不到你没加的仓库。
+   - 网页：在你的仓库里打开 **Settings → Collaborators and teams → Add people**，填 agent 账号的用户名，权限选 **Write**，点 **Add collaborator**。这条动作要仓库的 admin 权限，仓库在你名下，所以你自己就能做。
+   - 命令行（用你的账号，等价于上面那次点击）：
+
+     ```sh
+     gh api -X PUT repos/<owner>/<repo>/collaborators/<agent-login> -f permission=push
+     ```
+
+     `permission` 只有 `pull`（Read）、`push`（Write）、`admin`（Admin）三档。
+   - **必须让 agent 账号接受邀请**，否则邀请一直挂着、权限不生效，`gh repo clone` 一律返回 404（GitHub 对没有权限的账号统一回 “Repository not found”，不区分仓库不存在还是没授权）。接受入口：邀请邮件里的 **Accept invitation**，或打开 `https://github.com/<owner>/<repo>/invitations`；也可以用它自己的 gh：
+
+     ```sh
+     gh api user/repository_invitations --jq '.[] | [.id, .repository.full_name] | @tsv'
+     gh api -X PATCH user/repository_invitations/<id>
+     ```
+
+   - **只给 Read 不够。** Read 能克隆、能读 Issue，但 dsh-superagent 保存 GitHub 卡时会确认“这个账号能推送到仓库”，Read 直接被拒；它还要推分支、开 PR，所以是 Write。
+   - 授权完校验一次，打印 `true` 才算生效：
+
+     ```sh
+     gh api repos/<owner>/<repo> --jq .permissions.push
+     ```
+
+   - 顺手做两件收口的事：默认分支加分支保护、要求你自己的 review（agent 就只能开 PR，不能自己合），并且别给它 Admin、别把它加进别的仓库——这正是双账号比单账号强的地方。
+3. 给它一个只用自己凭据的 GitHub CLI，凭据不和你自己的 `gh` 混在一起：
 
    ```sh
    mkdir -p ~/.local/bin
@@ -61,6 +85,9 @@ powershell -ExecutionPolicy Bypass -File .\repo\scripts\windows-service.ps1 rest
    ```
 
    用 agent 账号登录；最后一条命令打印它的 login，dsh-superagent 也这么读。
+
+   **Windows 不能照抄这段。** dsh-superagent 用 `CreateProcess` 直接起这个可执行文件、不经过 shell，`.cmd` / `.ps1` 包装脚本能过路径检查但在读账号那步就失败，这个字段必须是 `.exe`。两条可行路：编一个 `.exe` shim（内部设 `GH_CONFIG_DIR` 再拉起 `gh.exe`，参数和 stdin/stdout 原样透传），或者给 agent 单独开一个系统账号、在那个账号下登录 `gh` 并跑服务，字段直接填 `C:\Program Files\GitHub CLI\gh.exe`。
+4. **不建第二个账号也行，代价要认。** 面板直接填你自己登录的 `gh`：克隆和推送立刻可用（仓库本来就在你的权限里），但所有 commit、PR、评论都挂你的 ID，人和 agent 在时间线上分不开，而且它对你名下每个仓库都有权。上游推荐专用账号就是为这两点。
 
 ### 聊天渠道：公司用的飞书 / 钉钉，个人用的电报 / QQ
 

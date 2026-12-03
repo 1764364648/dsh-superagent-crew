@@ -178,7 +178,7 @@ git diff upstream-base..HEAD -- src/app/sessions.ts      # 某个文件改了哪
 
 这一步是上游原本就有的机制，我们只把字段说明和验证顺序写清楚。整条链路是：一个**只登录了 agent 账号**的 `gh` 包装脚本 → 面板来源卡填「CLI」和「仓库」→ agent 用它读通知、推分支、开 PR。下面是最短路径；逐条命令、面板字段截图、以及每句报错原话对应怎么修，见[使用文档第 1.1 节](docs/USAGE.md)。
 
-**1. 建一个 agent 用的 GitHub 账号，给它目标仓库的写权限。** 不要用 GitHub App，也不要用你自己的常用账号：程序读的是这个账号的通知，你在 GitHub 上的一切通知都会流进它的收件箱。
+**1. 建一个 agent 用的 GitHub 账号，给它目标仓库的写权限。** 不要用 GitHub App，也不要用你自己的常用账号：程序读的是这个账号的通知，你在 GitHub 上的一切通知都会流进它的收件箱。权限是**按仓库**授的：在仓库 Settings → Collaborators 里把它加成 Write，再用它接受邀请——邀请没接受，克隆一律 404。网页和命令行两条路、邀请的接受方式、`permissions.push` 的校验、以及只给 Read 为什么不够，见[006 部署](docs/006-deployment.md#agent-的-github-账号)。
 
 **2. 让那个账号登录一次 `gh`，并确认能读出身份。**
 
