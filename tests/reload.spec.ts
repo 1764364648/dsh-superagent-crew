@@ -64,7 +64,7 @@ describe('Source configuration reload', () => {
     const { ctx, state } = fakeContext({ token: 'one' })
     const controller = new AbortController()
     const seen: string[] = []
-    await supervise<{ token?: string }>(ctx, 'telegram', controller.signal,
+    await supervise<{ token: string }>(ctx, 'telegram', controller.signal,
       (value): value is { token: string } => !!value?.token,
       () => ({ state: 'paused', detail: 'off' }),
       async (_signal, config) => {
