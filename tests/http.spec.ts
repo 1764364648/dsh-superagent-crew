@@ -18,15 +18,19 @@ function serve(runtime: Partial<Record<keyof HttpHost, unknown>>, host = '127.0.
   let handler: Handler = async () => {}
   const ctx = { webServer: { host, port: 3082, register: (route: { handler: Handler }) => { handler = route.handler; return () => {} } } }
   registerHttp(ctx as never, { ready: Promise.resolve(), ...runtime } as unknown as HttpHost)
-  return async (method: string, path: string, body?: unknown, headers: Headers = {}) => {
+  // A response that can also record a header, so the panel cookie the handler hands out can be replayed by this helper.
+  const setCookies: string[] = []
+  const call = async (method: string, path: string, body?: unknown, headers: Headers = {}) => {
     let status = 0, text = ''
     const chunks = body === undefined ? [] : [Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]
     const sent = Object.fromEntries(Object.entries({ host: '127.0.0.1:3082', 'x-orchestrator-request': '1', ...headers }).filter(([,
       value]) => value !== undefined))
     const req = { method, url: `/orchestrator/api/${path}`, headers: sent, async *[Symbol.asyncIterator]() { yield* chunks } }
-    await handler(req, { writeHead: (code: number) => { status = code }, end: (data: string) => { text = data } })
+    await handler(req, { writeHead: (code: number) => { status = code }, end: (data: string) => { text = data },
+      setHeader: (name: string, value: string) => { if (name === 'set-cookie') setCookies.push(value) } })
     return { status, body: JSON.parse(text) as Record<string, unknown> }
   }
+  return Object.assign(call, { setCookies })
 }
 
 it('accepts the verification block the panel sends when creating a project', async () => {
@@ -172,4 +176,26 @@ it('creates, refuses duplicate names and deletes permission presets over HTTP wi
       expect.objectContaining({ action: 'save-permission-preset' }),
       expect.objectContaining({ action: 'delete-permission-preset' })])
   } finally { store.close(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+it('refuses an approval sent without the panel cookie, and takes one that carries it', async () => {
+  const audits: { action?: string }[] = []
+  const decisions: unknown[][] = []
+  const call = serve({ governance: {
+    audit: (event: { action: string }) => { audits.push(event); return event },
+    decideApproval: (...args: unknown[]) => { decisions.push(args); return { id: args[0], state: args[1] } },
+  } })
+  const anonymous = await call('POST', 'governance/approvals/ap-1', { state: 'approved', challenge: 'AAAAAAAAAA' })
+  expect(anonymous.status).toBe(403)
+  expect(decisions).toHaveLength(0)
+  expect(audits.map(item => item.action)).toEqual(['endpoint-refused'])
+  // The panel page's first request gets the cookie; a later request from the same browser carries it and may sign.
+  await call('GET', 'state')
+  const cookie = call.setCookies.at(-1)!.split(';')[0]!
+  expect(cookie).toMatch(/^dsh_panel=[0-9a-f]{32}$/)
+  const signed = await call('POST', 'governance/approvals/ap-1', { state: 'approved', challenge: 'ABCDEF1234' }, { cookie })
+  expect(signed.status).toBe(200)
+  expect(decisions).toEqual([['ap-1', 'approved', 'panel', undefined, 'ABCDEF1234']])
+  // A decision without a code is a bad request before any bookkeeping runs.
+  expect((await call('POST', 'governance/approvals/ap-1', { state: 'approved' }, { cookie })).status).toBe(400)
 })

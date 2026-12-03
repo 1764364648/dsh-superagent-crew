@@ -15,7 +15,7 @@ it('calls the rework hook only for a denied checkpoint', async () => {
     detail: 'Merge the fix', minutes: 60 })
   const rework = vi.spyOn(h.runtime, 'reworkFromApproval').mockResolvedValue({ ticket_id: ticket.id,
     trigger_id: 'test', resumed: true })
-  h.runtime.governance.decideApproval(approval.id, 'denied', 'qq:test', '按钮位置不对，改成右上角')
+  h.runtime.governance.decideApproval(approval.id, 'denied', 'qq:test', '按钮位置不对，改成右上角', approval.challenge)
   expect(rework).toHaveBeenCalledWith(expect.objectContaining({ id: approval.id, state: 'denied',
     kind: 'checkpoint', note: '按钮位置不对，改成右上角' }))
   rework.mockRestore()

@@ -17,6 +17,15 @@ const MARKER = '# Written by dsh-superagent on every start; edits are lost.'
 const LEGACY_MARKERS = ['dsh-tag', 'dsh-go', 'dsh-freelancer'].map(name => `# Written by ${name} on every start; edits are lost.`)
 /** Commands workers need, which `blockedCommands` cannot block: the shims and git. */
 export const WORKER_COMMANDS: readonly string[] = ['gh', 'git', 'lark-cli']
+/**
+ * Programs a worker never runs, whatever the operator's command list says: a worker seat has no browser and no driver
+ * that starts one, so verification happens through tests and repository screenshots. These join `blockedCommands`
+ * when the shims are written, which makes a GUI start fail by name instead of launching a window on the host.
+ */
+export const BROWSER_LOCKOUT: readonly string[] = ['chrome', 'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser',
+  'msedge', 'microsoft-edge', 'microsoft-edge-stable', 'firefox', 'iexplore', 'safari', 'opera', 'playwright', 'puppeteer',
+  'chromedriver', 'msedgedriver', 'geckodriver', 'selenium', 'selenium-server', 'headless_shell', 'chrome-headless-shell',
+  'wkhtmltopdf', 'wkhtmltoimage']
 export const workerBin = (stateDir: string): string => join(stateDir, 'worker-bin')
 export const workerGitConfig = (stateDir: string): string => join(stateDir, 'worker-gitconfig')
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
@@ -146,6 +155,11 @@ export function agentVariables(stateDir: string): Record<string, string | undefi
     GIT_ASKPASS: '', SSH_ASKPASS: undefined, GIT_TERMINAL_PROMPT: '0',
     // Clear operator commit identity variables; prompts specify commit identity and operator env vars would override what a worker sets.
     GIT_AUTHOR_NAME: undefined, GIT_COMMITTER_NAME: undefined, GIT_AUTHOR_EMAIL: undefined, GIT_COMMITTER_EMAIL: undefined,
+    // A worker has no browser: keep toolchains from downloading one or pointing at the host's installation, so a
+    // dependency install cannot smuggle a Chromium into the seat and a browser start fails instead of opening a window.
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1', PUPPETEER_SKIP_DOWNLOAD: '1', PLAYWRIGHT_BROWSERS_PATH: '0',
+    BROWSER: undefined, BROWSER_PATH: undefined, CHROME_PATH: undefined, CHROME_BIN: undefined, CHROMIUM_PATH: undefined,
+    EDGE_PATH: undefined, WEBDRIVER_HOME: undefined, SELENIUM_JAR_PATH: undefined,
   }
 }
 
@@ -205,7 +219,7 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
   const fail = (message: string): string => WINDOWS ? failWindows(message) : `echo ${shellQuote(message)} >&2\nexit 1`
   await shim('gh', github.cli ? run(github.cli) : fail('gh is unavailable: this installation names no agent GitHub account.'))
   await shim('lark-cli', feishu ? run(feishu.cli) : fail('lark-cli is unavailable: this installation has no Feishu bot.'))
-  for (const name of new Set(blockedCommands.filter(name => !WORKER_COMMANDS.includes(name)))) {
+  for (const name of new Set([...BROWSER_LOCKOUT, ...blockedCommands.filter(name => !WORKER_COMMANDS.includes(name))])) {
     await shim(name, fail(`${name} is blocked in this installation; use gh, which acts as ${github.login}.`))
   }
   for (const name of before) if (!kept.has(name)) await unlink(join(dir, name))

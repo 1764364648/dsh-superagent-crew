@@ -36,7 +36,7 @@ describe('role approval thresholds', () => {
     const pending = governance.approvals().find(item => item.ticket === 'rel' && item.state === 'pending')!
     expect(pending).toMatchObject({ category: 'tag', requiredApprovals: 1 })
     expect(pending.expiresAt).toBeUndefined()
-    governance.decideApproval(pending.id, 'approved', 'alice')
+    governance.decideVerified(pending.id, 'approved', 'alice')
     expect(governance.commandGate('rel', 'pwsh', { command: 'git tag v1.0' })).toBeUndefined()
   })
 
@@ -46,7 +46,7 @@ describe('role approval thresholds', () => {
     const pending = governance.approvals().find(item => item.ticket === 'doc')!
     expect(pending.requiredApprovals).toBe(1)
     expect(pending.expiresAt).toBeUndefined()
-    governance.decideApproval(pending.id, 'approved', 'alice')
+    governance.decideVerified(pending.id, 'approved', 'alice')
     expect(governance.commandGate('doc', 'pwsh', { command: 'git tag v1.0' })).toBeUndefined()
   })
 
@@ -69,8 +69,8 @@ describe('role approval thresholds', () => {
   it('still refuses a duplicate signer when a checkpoint genuinely asks for two', () => {
     const checkpoint = governance.requestCheckpoint({ ticket: 'dup', subject: 'merge', detail: 'two-person merge gate',
       requiredApprovals: 2, minutes: 30 })
-    governance.decideApproval(checkpoint.id, 'approved', 'alice')
-    expect(() => governance.decideApproval(checkpoint.id, 'approved', 'ALICE')).toThrow(/换一个人来签/)
+    governance.decideVerified(checkpoint.id, 'approved', 'alice')
+    expect(() => governance.decideVerified(checkpoint.id, 'approved', 'ALICE')).toThrow(/换一个人来签/)
     expect(governance.approvedCheckpoint('dup', 'merge')).toBeUndefined()
   })
 
@@ -98,6 +98,6 @@ describe('role approval thresholds', () => {
     governance.commandGate('late', 'pwsh', { command: 'git tag v1.0' })
     const pending = governance.approvals().find(item => item.ticket === 'late')!
     store.set(KV.governance.approval(pending.id), { ...pending, expiresAt: new Date(Date.now() - 60_000).toISOString() })
-    expect(() => governance.decideApproval(pending.id, 'approved', 'alice')).toThrow(/已经过期/)
+    expect(() => governance.decideVerified(pending.id, 'approved', 'alice')).toThrow(/已经过期/)
   })
 })

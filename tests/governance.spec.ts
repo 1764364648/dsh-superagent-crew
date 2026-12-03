@@ -41,7 +41,10 @@ it('holds a sensitive command for one approval, then consumes it so a second run
   expect(refusal).toContain('approval gate')
   const pending = governance.approvals().find(item => item.state === 'pending')!
   expect(pending).toMatchObject({ ticket: 't1', category: 'tag' })
-  governance.decideApproval(pending.id, 'approved', 'test')
+  // A signature carries the one-time code shown on the card, and the same card cannot be signed twice.
+  expect(() => governance.decideApproval(pending.id, 'approved', 'test', undefined, 'ZZZZZZZZZZ')).toThrow('挑战码不对')
+  expect(governance.alerts().some(event => event.action === 'challenge-mismatch')).toBe(true)
+  governance.decideApproval(pending.id, 'approved', 'test', undefined, pending.challenge!)
   expect(governance.commandGate('t1', 'bash', { command: 'git tag v1.0' })).toBeUndefined()
   expect(governance.approvals().find(item => item.id === pending.id)?.usedAt).toBeTruthy()
   expect(governance.commandGate('t1', 'bash', { command: 'git tag v1.0' })).toContain('approval gate')

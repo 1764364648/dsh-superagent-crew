@@ -49,7 +49,7 @@ it('shows the runtime merge gate, project check included, and raises nothing on 
   // Reading the board after a diff changed must not deny the old approved card or dispatch rework; it only stops counting
   // that card as valid. The real merge action is the only caller allowed to revoke it.
   const checkpoint = h.runtime.governance.approvals().find(item => item.ticket === ticketId)!
-  h.runtime.governance.decideApproval(checkpoint.id, 'approved', 'Admin')
+  h.runtime.governance.decideVerified(checkpoint.id, 'approved', 'Admin')
   const changedPatch = patch.replace('0.06', '0.09')
   h.runtime.store.set(KV.chat.review(ticketId), { at: '2026-11-30T00:00:00Z', stat: ' src/tax.js | 2 +-',
     patch: changedPatch, files: [{ path: 'src/tax.js', additions: 1, deletions: 1 }], truncated: false })

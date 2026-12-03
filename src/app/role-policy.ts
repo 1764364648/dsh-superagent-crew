@@ -5,6 +5,7 @@
  * a write must stay inside the role's path globs, a shell call must start with an allowed program, and a fetch must
  * resolve to an allowed host. It is intentionally pure so the policy can be tested without a DSH runtime.
  */
+import { outboundRefusal, segmentRefusal } from '../infra/outbound.ts'
 
 export interface RolePolicyFields {
   allowPaths?: string[]
@@ -67,6 +68,18 @@ interface ProfileWithPolicy {
 const WRITE_TOOLS = new Set(['write', 'edit'])
 const SHELL_TOOLS = new Set(['bash', 'pwsh'])
 const FETCH_TOOLS = new Set(['web_fetch', 'fetch'])
+/**
+ * Browsers and their automation drivers. A worker is a headless seat: it verifies through tests and screenshots of the
+ * repository it built, never by driving a GUI browser, so starting one from a shell is refused whatever the role's
+ * command whitelist says. The orchestrator itself still renders change images with Chrome; that runs in the service
+ * process, not through a worker tool call.
+ */
+const BROWSER_PROGRAMS = new Set(['chrome', 'google-chrome', 'google-chrome-stable', 'chromium',
+  'chromium-browser', 'msedge', 'microsoft-edge', 'microsoft-edge-stable', 'firefox', 'iexplore', 'safari', 'opera',
+  'playwright', 'puppeteer', 'chromedriver', 'msedgedriver', 'geckodriver', 'selenium', 'selenium-server', 'headless_shell',
+  'chrome-headless-shell', 'wkhtmltopdf', 'wkhtmltoimage'])
+/** Programs that start another package by name, which is how a browser arrives when it is not the program itself. */
+const RUNNERS = new Set(['npx', 'pnpx', 'bunx', 'yarn', 'pnpm', 'npm', 'node', 'deno'])
 /** Programs that can spawn another shell or destroy state; never allowed even if a profile lists them by mistake. */
 const NEVER = new Set(['bash', 'sh', 'zsh', 'fish', 'pwsh', 'powershell', 'cmd', 'env', 'xargs', 'sudo', 'runas',
   'rm', 'del', 'rmdir', 'format', 'shutdown', 'taskkill', 'reg', 'bcdedit', 'diskpart', 'set-executionpolicy',
@@ -138,6 +151,9 @@ const programOf = (segment: string): string | undefined => {
 }
 
 const deniedProgram = (program: string, segment: string): string | undefined => {
+  if (BROWSER_PROGRAMS.has(program)) {
+    return `"${program}" is a browser or a driver that starts one; a worker seat has no browser, so verify with tests and repository screenshots`
+  }
   if (NEVER.has(program)) return `program "${program}" is not allowed`
   const lower = segment.toLowerCase()
   if (program === 'git') {
@@ -154,7 +170,7 @@ const deniedProgram = (program: string, segment: string): string | undefined => 
   return undefined
 }
 
-const shellReason = (allow: string[] | undefined, command: string): string | undefined => {
+const shellReason = (allow: string[] | undefined, command: string, domains?: string[]): string | undefined => {
   if (allow === undefined) return undefined
   if (allow.length === 0) return 'this role has no shell command whitelist'
   if (/\$\(|`/.test(command)) return 'command substitution is not allowed'
@@ -168,21 +184,40 @@ const shellReason = (allow: string[] | undefined, command: string): string | und
     if (!allowed.has(program)) return `program "${program}" is not in this role's command whitelist`
     const denied = deniedProgram(program, segment)
     if (denied) return denied
+    // A whitelisted curl still may not dial the machine or the private network it sits on.
+    const network = segmentRefusal(segment, domains)
+    if (network) return network
   }
   return undefined
 }
 
-const domainAllowed = (allow: string[] | undefined, raw: string): string | undefined => {
-  if (allow === undefined) return undefined
-  if (allow.length === 0) return 'this role has no network domain whitelist'
-  let host: string
-  try { host = new URL(raw).hostname.toLowerCase() } catch { return 'web_fetch needs a valid absolute URL' }
-  if (allow.includes('*')) return undefined
-  const ok = allow.some(item => {
-    const domain = item.toLowerCase()
-    return domain === host || (domain.startsWith('*.') && host.endsWith(domain.slice(1)))
-  })
-  return ok ? undefined : `host "${host}" is not in this role's domain whitelist`
+/** The browser or driver one shell command starts, or `undefined` when the command names none. */
+/** The word that names the program, unwrapping a pwsh call operator and a quoted path such as `& "C:\x y\chrome.exe"`. */
+const firstWord = (segment: string): string | undefined => {
+  const trimmed = segment.trim().replace(/^&\s+/, '')
+  const quoted = trimmed.match(/^["']([^"']+)["']/)
+  if (quoted) return quoted[1]
+  return trimmed.split(/\s+/)[0]?.replace(/^["']|["']$/g, '')
+}
+const programName = (word: string): string => word.replace(/\\/g, '/').split('/').pop()
+  ?.replace(/\.(exe|cmd|bat|ps1|js|mjs|cjs)$/i, '').toLowerCase() ?? ''
+
+/** The browser or driver one shell command starts, or `undefined` when the command names none. */
+export function browserAttempt(command: string): string | undefined {
+  for (const segment of commandSegments(command)) {
+    const word = firstWord(segment)
+    const program = word ? programName(word) : ''
+    if (program && BROWSER_PROGRAMS.has(program)) return program
+    // A runner starts the browser as a package rather than as the program: `npx playwright`, `pnpm exec puppeteer`,
+    // `node node_modules/playwright/cli.js`. Only runners are scanned word by word, so `grep safari notes.md` is left alone.
+    if (!RUNNERS.has(program)) continue
+    for (const item of (segment.trim().replace(/^&\s+/, '').split(/\s+/).slice(1))) {
+      if (item.startsWith('-')) continue
+      const name = programName(item.replace(/^["']|["']$/g, ''))
+      if (name && BROWSER_PROGRAMS.has(name)) return name
+    }
+  }
+  return undefined
 }
 
 /**
@@ -205,13 +240,17 @@ export function rolePolicyReason(profile: ProfileWithPolicy | undefined, tool: s
   }
   if (SHELL_TOOLS.has(tool)) {
     const command = commandOf(input)
-    return command ? shellReason(policy.allowCommands, command) : undefined
+    if (!command) return undefined
+    // A browser is refused for every role, whitelisted or not: it is a capability this installation does not grant a seat.
+    const browser = browserAttempt(command)
+    if (browser) return deniedProgram(browser, command)
+    return shellReason(policy.allowCommands, command, policy.allowDomains)
   }
   if (FETCH_TOOLS.has(tool)) {
     if (!input || typeof input !== 'object') return undefined
     const raw = (input as { url?: unknown; href?: unknown }).url ?? (input as { href?: unknown }).href
     if (typeof raw !== 'string' || !raw.trim()) return undefined
-    return domainAllowed(policy.allowDomains, raw)
+    return outboundRefusal(raw, policy.allowDomains)
   }
   return undefined
 }

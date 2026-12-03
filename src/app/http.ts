@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { z } from 'zod'
 import { THREAD_FILTERS, TICKET_FILTERS, type Api, type ApiResponse, type RouteParams } from './api.ts'
@@ -80,7 +81,7 @@ export interface HttpHost {
   readonly governance: Pick<Governance, 'snapshot' | 'snapshots' | 'restore' | 'approvals' | 'decideApproval' | 'knowledge' | 'saveKnowledge'
     | 'deleteKnowledge' | 'searchKnowledge' | 'audit' | 'auditExport' | 'verifyAudit' | 'resealAudit' | 'confirmKnowledge' | 'evalCases' | 'saveEval'
     | 'deleteEval' | 'sweepAgents' | 'retireAgent' | 'policyConfig' | 'savePolicy' | 'killSwitch' | 'setKillSwitch'
-    | 'metricsText' | 'otlpTrace' | 'trace' | 'promoteEval' | 'screenshots'>
+    | 'metricsText' | 'otlpTrace' | 'trace' | 'promoteEval' | 'screenshots' | 'alerts'>
   governanceView(actor?: string): Promise<GovernanceView>
   /** The layered-memory inventory the operator can inspect and prune; a filter narrows it, never widens a role's access. */
   memoryPanel(filter?: { role?: string; scope?: MemoryLayer; q?: string }): GovernanceView['memory']
@@ -127,7 +128,7 @@ export interface HttpHost {
  * Represents a client-facing 400 or 404 error raised during management route parsing or lookup.
  * Route handlers throw it when request bodies are malformed or target records are missing, and registerHttp serializes its status and message in the HTTP response.
  */
-class RouteError extends Error { constructor(readonly status: 400 | 404 | 409, message: string) { super(message) } }
+class RouteError extends Error { constructor(readonly status: 400 | 403 | 404 | 409, message: string) { super(message) } }
 async function readBody(req: IncomingMessage, maxBytes = 128 * 1024): Promise<unknown> {
   let size = 0; const chunks: Buffer[] = []
   for await (const chunk of req) {
@@ -207,7 +208,10 @@ function promptsView(runtime: HttpHost, revision: number | undefined, offset: nu
 export type PromptsView = ReturnType<typeof promptsView>
 
 interface Input<K extends keyof Api> {
-  params: RouteParams<K>; query: Record<string, string>; actor: string; body: (maxBytes?: number) => Promise<unknown>
+  params: RouteParams<K>; query: Record<string, string>; actor: string
+  /** True only when the request carried this service run's panel cookie, which a browser gets and a worker's curl does not. */
+  human: boolean
+  body: (maxBytes?: number) => Promise<unknown>
 }
 type Routes = { [K in keyof Api]: (input: Input<K>) => ApiResponse<K> | Promise<ApiResponse<K>> }
 const offset = z.coerce.number().int().nonnegative().catch(0)
@@ -499,12 +503,20 @@ function routes(runtime: HttpHost): Routes {
       runtime.governance.restore(request.revision, actor)
       return { restored: request.revision }
     },
-    'POST governance/approvals/:id': async ({ actor, params, body }) => {
-      const request = z.object({ state: z.enum(['approved', 'denied']), note: z.string().trim().max(400).optional() }).strict().parse(await body())
+    'POST governance/approvals/:id': async ({ actor, params, body, human }) => {
+      const request = z.object({ state: z.enum(['approved', 'denied']), note: z.string().trim().max(400).optional(),
+        challenge: z.string().trim().min(4).max(32) }).strict().parse(await body())
+      // A decision needs a person: the panel's own session and the one-time code printed on the card. A worker can send
+      // both headers it likes, but it has no cookie and never sees the code, so its request dies here and is recorded.
+      if (!human) {
+        runtime.governance.audit({ kind: 'approval', actor, action: 'endpoint-refused',
+          detail: `${params.id}: a decision arrived without a panel session and was refused` })
+        throw new RouteError(403, '审批必须由人在本机面板上确认：这次请求没有面板会话，程序不能代替人批准')
+      }
       // A denial without a reason cannot trigger a rework: it used to leave the card denied and skip the loop with
       // only an audit note. Refuse it at the boundary instead of accepting a silent denial.
       if (request.state === 'denied' && !request.note) throw new RouteError(400, '拒绝必须写明理由；没有理由就不会派返工，审批也不会生效')
-      return runtime.governance.decideApproval(params.id, request.state, actor, request.note)
+      return runtime.governance.decideApproval(params.id, request.state, actor, request.note, request.challenge)
     },
     'GET governance/knowledge': ({ query }) => ({ items: runtime.governance.searchKnowledge(query.q ?? '') }),
     'POST governance/knowledge': async ({ body }) => {
@@ -515,6 +527,7 @@ function routes(runtime: HttpHost): Routes {
     'POST governance/knowledge/:id/confirm': ({ actor, params }) => runtime.governance.confirmKnowledge(params.id, actor),
     'DELETE governance/knowledge/:id': ({ params }) => { runtime.governance.deleteKnowledge(params.id); return { deleted: params.id } },
     'GET governance/audit': ({ query }) => runtime.governance.auditExport(AuditQuery.parse(query).limit),
+    'GET governance/alerts': ({ query }) => ({ items: runtime.governance.alerts(AuditQuery.parse(query).limit) }),
     'GET governance/memory': ({ query }) => runtime.memoryPanel(MemoryQuery.parse(query)),
     'DELETE governance/memory/:id': ({ params, actor }) => ({ removed: runtime.deleteMemory(params.id, actor) }),
     'POST governance/memory/prune': ({ actor }) => ({ removed: runtime.pruneMemory(actor) }),
@@ -649,6 +662,9 @@ function match(table: Routes, method: string, segments: string[]) {
 export function registerHttp(ctx: Context, runtime: HttpHost): () => void {
   if (ctx.webServer.host !== '127.0.0.1') throw new Error('Orchestrator management requires a loopback Web server')
   const table = routes(runtime)
+  /** One panel session per service start: a browser keeps it as an HttpOnly cookie, a worker's shell tool never gets one. */
+  const panelSession = randomUUID().replace(/-/g, '')
+  const PANEL_COOKIE = 'dsh_panel'
   const disposers = [
     // Screenshots an approver must look at: a plain <img> cannot send the management header, so this read-only route is
     // reachable from the loopback panel and serves only paths a worker already submitted for that ticket.
@@ -688,7 +704,16 @@ export function registerHttp(ctx: Context, runtime: HttpHost): () => void {
         const query = Object.fromEntries(url.searchParams)
         const rawActor = req.headers['x-orchestrator-actor']
         const actor = typeof rawActor === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,63}$/.test(rawActor.trim()) ? rawActor.trim() : 'panel'
-        json(res, 200, await route.run({ params: route.params as never, query, actor, body: maxBytes => readBody(req, maxBytes) }))
+        // A person's browser proves itself with the HttpOnly cookie this service run handed out; a worker's curl has the
+        // header but not the cookie, so a decision it sends is refused before any approval bookkeeping happens.
+        const cookie = String(req.headers.cookie ?? '').split(';').map(part => part.trim())
+          .find(part => part.startsWith(`${PANEL_COOKIE}=`))?.slice(PANEL_COOKIE.length + 1) ?? ''
+        const human = cookie === panelSession
+        // The first request of a panel page carries no cookie yet, so this is where a browser gets one. A response double
+        // that only records a status and a body has no header surface, hence the conditional write.
+        if (!cookie && typeof res.setHeader === 'function')
+          res.setHeader('set-cookie', `${PANEL_COOKIE}=${panelSession}; Path=/orchestrator; HttpOnly; SameSite=Strict; Max-Age=86400`)
+        json(res, 200, await route.run({ params: route.params as never, query, actor, human, body: maxBytes => readBody(req, maxBytes) }))
       } catch (error) { json(res, ...failure(error)) }
     } })]
   return () => { for (const dispose of disposers) dispose() }

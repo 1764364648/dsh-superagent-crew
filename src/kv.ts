@@ -56,6 +56,8 @@ export const KV = {
     staffing: record<TokenUsage>('gov-staffing'),
     snapshot: family<ConfigSnapshot, [revision: number]>('gov-config-snapshot:'), snapshotRevision: record<number>('gov-config-revision'),
     audit: family<AuditEvent, [seq: number]>('gov-audit:', seq => String(seq).padStart(12, '0')), auditSequence: record<number>('gov-audit-sequence'),
+    /** High-severity audit rows copied here so an alert list survives even when the audit window is trimmed. */
+    alert: family<AuditEvent, [seq: number]>('gov-alert:', seq => String(seq).padStart(12, '0')),
     approval: family<Approval, [id: string]>('gov-approval:'), knowledge: family<KnowledgeEntry, [id: string]>('gov-knowledge:'),
     attempt: family<AttemptEvidence, [ticket: string, assignment: string]>('gov-attempt:'),
     attemptUsage: family<TokenUsage, [ticket: string, assignment: string]>('gov-attempt-usage:'),

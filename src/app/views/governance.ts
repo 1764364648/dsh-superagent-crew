@@ -81,6 +81,8 @@ export interface GovernanceView {
   traces: TraceView[]
   killSwitch: KillSwitch
   audit: AuditEvent[]
+  /** The loud events alone — a browser attempt, a private fetch, a wrong code — so a page never buries them in the log. */
+  alerts: AuditEvent[]
   auditIntegrity: { ok: boolean; checked: number; brokenAt?: number; reason?: string }
   capabilities: CapabilityView
   /** Layered memory: what each role wrote, how long it lives, and what the operator pruned. */
@@ -110,6 +112,8 @@ export const KNOWN_WORKER_TOOLS = ['read', 'write', 'edit', 'read_image', 'glob'
 export function governanceView(input: {
   store: Store; actor: string; doctor: DoctorReport; models: ModelCatalog; circuits: GovernanceView['circuits']; snapshots: ConfigSnapshot[]; approvals: Approval[];
   audit: AuditEvent[]; auditIntegrity: GovernanceView['auditIntegrity']; knowledge: KnowledgeEntry[]; usage: TokenUsage;
+  /** High-severity audit rows the alert queue holds; the audit window itself is enough when it still contains them. */
+  alerts?: AuditEvent[];
   ticketLimit: number; monthLimit: number; inputPrice: number; outputPrice: number; policy: PolicyConfig
   /** Live memory rows across every role; the runtime reads them through the same service the memory tool uses. */
   layeredMemory?: MemoryRecord[]
@@ -118,7 +122,7 @@ export function governanceView(input: {
   merge?: ReadonlyMap<string, { allowed: boolean; reason: string; checks: MergeCheck[] }>
 }): GovernanceView {
   const { store, actor, doctor, models, circuits, snapshots, approvals, audit, auditIntegrity, knowledge, usage, ticketLimit, monthLimit,
-    inputPrice, outputPrice, policy, layeredMemory = [] } = input
+    inputPrice, outputPrice, policy, layeredMemory = [], alerts = audit.filter(event => event.severity === 'high') } = input
   const tickets = store.tickets.list()
   const rates = { input: inputPrice, output: outputPrice }
   const rows = new Map<string, ScoreRow>()
@@ -310,7 +314,8 @@ export function governanceView(input: {
 
   return { at: now(), actor, doctor, models, circuits, config: { revision: snapshots[0]?.revision ?? 0, snapshots },
     scores: { rows: scoreRows, totals: { ...totals, successRate: totalSuccessRate, costPerSuccess: totalCostPerSuccess } },
-    attempts, evals, approvals, agents, policy, traces: traceViews, killSwitch, audit, auditIntegrity, capabilities, memory: memoryView,
+    attempts, evals, approvals, agents, policy, traces: traceViews, killSwitch, audit, alerts: alerts.slice(-40).reverse(),
+    auditIntegrity, capabilities, memory: memoryView,
     flows, flowSkills,
     projects: listProjects(store).map(project => {
       // Gate state is stored, but who decides a gate is a rule, not a stored fact: a saved `awaiting-review` may predate

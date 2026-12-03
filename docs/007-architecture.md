@@ -432,6 +432,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/infra/health.ts` | The `HealthBoard`, every part's health entry, each claimed by its one writer |
 | `src/infra/change-image.ts` | The long change picture a chat gets on `/详情`: `renderChangeImage` draws `changePage`'s HTML through `tools/change-image.py`, so no browser is needed |
 | `src/infra/netproxy.ts` | `proxyUrl`, `resolveProxy` and `postJson`: one POST through the configured proxy or directly, whichever answers, so a Source behind a blocked network still reaches its API |
+| `src/infra/outbound.ts` | Where a worker may go on the network: `privateHostReason` refuses loopback, link-local, the cloud metadata address and every private range, `domainRefusal` holds a call to its allowlist, and `segmentRefusal` judges the network target of each shell segment, so `allowDomains: ['*']` still cannot reach this machine |
 | `src/sources/kind.ts` | The `SourceKind` protocol |
 | `src/sources/local.ts` | The local inbox kind: files in a watched directory become Triggers once they stop changing, with their reply files in `done/` |
 | `src/sources/chat.ts` | The virtual `chat` kind: the sender identity of tasks a chief-of-staff chat dispatches, with no inbox and no network |
@@ -586,6 +587,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/telegram-help.spec.ts` | The Telegram help commands: `/start`, `/help`, `/帮助` and `/菜单`, with or without the bot suffix, answer the first message a person sends |
 | `tests/role-approval.spec.ts` | Role approval thresholds: one approver for all three tiers, tier-specific expiry, policy category mapping, unknown-role fallback, and distinct signers when a checkpoint asks for two |
 | `tests/role-policy.spec.ts` | Role path, command and domain policy: allow/deny paths, empty-list denial, chained commands, substitution and redirection refusal, destructive git/docker/kubectl/npm refusal, domain whitelist, and legacy compatibility |
+| `tests/outbound.spec.ts` | Outbound 收口: loopback/private/link-local/metadata literals, a wildcard whitelist that still cannot reach the machine, shell target extraction, a browser start refused at the tool gate with a high-severity alert, and a private fetch refused at the policy gate |
 | `tests/review-context.spec.ts` | Review context collector: changed-file/import/mentioner priority, size and file caps, skipped dependency/generated/lock paths, and path-escape refusal |
 | `tests/github-pr.spec.ts` | GitHub pull requests: URL parsing, `gh pr view` JSON, and CheckRun and StatusContext rollup normalization |
 | `tests/external-intake.spec.ts` | Jira webhook and ADF normalization, Linear AgentSession normalization, and rejection of an empty provider payload |

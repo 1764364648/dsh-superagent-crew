@@ -440,7 +440,9 @@ export class Runtime extends Service implements SourceHost {
         get deployment() { return setup.deployment }, configured: () => setup.configured(),
         get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem }, receive: trigger => passes.receive(trigger),
         decide: (id, decision, actor, note) => {
-          const approval = this.governance.decideApproval(id, decision, actor, note)
+          // A chat message carries no one-time code, so this path rests on the sender the Source admitted; the HTTP
+          // endpoint is the one that also demands the code, and the two share the same decision.
+          const approval = this.governance.decideVerified(id, decision, actor, note)
           return { state: approval.state, by: approval.decidedBy ?? actor }
         },
         pendingApprovals: () => this.governance.approvals()

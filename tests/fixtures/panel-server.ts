@@ -417,6 +417,7 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET governance/audit': { query: ['limit'], answer: () => ({ schema: 'dsh.audit.v1',
     exportedAt: '2026-09-22T00:00:00Z', verification: { ok: true, checked: 0 }, events: [] }) },
   'POST governance/audit/reseal': { answer: () => ({ sealed: 0 }) },
+  'GET governance/alerts': { query: ['limit'], answer: () => ({ items: [] }) },
   'GET governance/memory': { query: ['role', 'scope', 'q'], answer: () => ({ at: '2026-09-22T00:00:00Z',
     entries: [{ id: 'mem-1', scope: 'working', role: 'frontend', ticket: 't-1', text: 'Half the migration is done.',
       tags: ['migration'], createdAt: '2026-09-22T00:00:00Z', expiresAt: '2026-09-23T00:00:00Z' }],

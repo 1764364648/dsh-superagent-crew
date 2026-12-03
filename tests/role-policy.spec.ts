@@ -47,6 +47,29 @@ describe('role policy', () => {
     expect(rolePolicyReason(profile({ allowDomains: ['*'] }), 'web_fetch', { url: 'https://example.com/a' })).toBeUndefined()
   })
 
+  it('refuses a browser start for every role, whitelisted or not, by name and by path', () => {
+    const p = profile({ allowCommands: ['node', 'pnpm', 'google-chrome', 'chromium'] })
+    expect(rolePolicyReason(p, 'bash', { command: 'google-chrome --headless --print-to-pdf=x.pdf https://example.com' }))
+      .toContain('no browser')
+    expect(rolePolicyReason(p, 'bash', { command: 'chromium --version' })).toContain('no browser')
+    expect(rolePolicyReason(p, 'bash', { command: '/opt/google/chrome/chrome --headless' })).toContain('no browser')
+    expect(rolePolicyReason(p, 'bash', { command: 'npx playwright screenshot https://example.com x.png' })).toContain('no browser')
+    expect(rolePolicyReason(p, 'pwsh', { command: '& "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"' }))
+      .toContain('no browser')
+    // Nothing else is tarred by the browser rule.
+    expect(rolePolicyReason(p, 'bash', { command: 'node check.mjs' })).toBeUndefined()
+  })
+
+  it('refuses a fetch of the machine or its private network even when the whitelist is a wildcard', () => {
+    const wildcard = profile({ allowDomains: ['*'] })
+    expect(rolePolicyReason(wildcard, 'web_fetch', { url: 'http://127.0.0.1:3082/orchestrator/api/state' })).toContain('loopback')
+    expect(rolePolicyReason(wildcard, 'web_fetch', { url: 'http://[::1]:3082/' })).toContain('loopback')
+    expect(rolePolicyReason(wildcard, 'web_fetch', { url: 'http://169.254.169.254/latest/meta-data' })).toContain('link-local')
+    expect(rolePolicyReason(wildcard, 'web_fetch', { url: 'http://10.1.2.3/admin' })).toContain('private')
+    expect(rolePolicyReason(profile({ allowCommands: ['curl'] }), 'bash', { command: 'curl http://127.0.0.1:3082/x' }))
+      .toContain('loopback')
+  })
+
   it('leaves legacy profiles without policy fields unchanged', () => {
     expect(rolePolicyReason(profile({}), 'write', { path: 'anything' })).toBeUndefined()
     expect(rolePolicyReason(profile({}), 'bash', { command: 'rm -rf /' })).toBeUndefined()

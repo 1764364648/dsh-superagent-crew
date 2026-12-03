@@ -6,10 +6,11 @@
  * Ticket, and a denied command is refused before the shell sees it.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { approvalPolicyFor, approvalQuorumFor, type RoleApprovalPolicy } from './role-policy.ts'
+import { approvalPolicyFor, approvalQuorumFor, browserAttempt, type RoleApprovalPolicy } from './role-policy.ts'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { commandWords } from './command-guard.ts'
 import { scanContent } from './guardrails.ts'
+import { privateHostReason } from '../infra/outbound.ts'
 import { KV } from '../kv.ts'
 import type { Ticket } from '../core/index.ts'
 import type { ChatReviewRecord } from './chat-review.ts'
@@ -64,6 +65,13 @@ export interface Approval {
   binding?: string
   /** The attempt whose screenshots this card carries, so a newer screen is not attached to an older diff. */
   attemptId?: string
+  /**
+   * One-time code a person reads from the panel or chat card and types into the decision. A worker that can reach the
+   * management API still cannot approve without it, because the code never enters a worker's tool result.
+   */
+  challenge?: string
+  /** Set when the challenge was spent; a second decision with the same code is refused. */
+  challengeUsedAt?: string
 }
 /** Real screenshots a ticket's worker submitted; copies kept outside the worktree so a merge or prune cannot lose them. */
 export interface ScreenshotEvidence {
@@ -149,6 +157,8 @@ export interface AuditEvent {
   action: string
   detail: string
   ticket?: string
+  /** How loudly this row reads: `high` rows are also copied to the alert queue and pushed to a person. */
+  severity?: 'info' | 'warn' | 'high'
   /** SHA-256 of this event chained to `prevHash`; absent only on legacy rows written before the chain existed. */
   hash?: string
   prevHash?: string
@@ -267,6 +277,10 @@ export function sensitiveCategory(name: string | undefined, input: unknown): { c
   return rule ? { category: rule.category, command: command.trim().slice(0, 4000) } : undefined
 }
 const emptyUsage = (): TokenUsage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0, updatedAt: now() })
+/** Loopback, private ranges, link-local and cloud-metadata hosts: no worker has a reason to reach any of them. */
+export const PRIVATE_NETWORK_RULE: PolicyRule = { id: 'private-network', effect: 'deny', tools: ['web_fetch', 'fetch'],
+  domain: '(?:^|\\.)(?:localhost|localdomain)\\.?$|^(?:0\\.0\\.0\\.0|10\\.\\d+|127\\.\\d+|169\\.254\\.\\d+|172\\.(?:1[6-9]|2\\d|3[01])\\.\\d+|192\\.168\\.\\d+|100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d)\\.\\d+|::1|::ffff:127\\.\\d+|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)',
+  reason: 'Workers may not reach loopback, private ranges, link-local or cloud metadata addresses, even when a domain rule allows the host' }
 /** The shipped policy: denies writes outside the ticket workspace and credential files, and holds publishing for a person. */
 export const DEFAULT_POLICY_RULES: readonly PolicyRule[] = [
   { id: 'workspace-write', effect: 'deny', tools: ['write', 'edit'], workspaceOnly: true, reason: 'Worker writes must stay inside the ticket execution directory' },
@@ -274,6 +288,7 @@ export const DEFAULT_POLICY_RULES: readonly PolicyRule[] = [
   { id: 'private-key-material', effect: 'deny', match: 'BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY', reason: 'Private key material must not enter a tool call' },
   { id: 'publish-approval', effect: 'approval', tools: ['bash', 'pwsh'], match: '(?:npm|pnpm|yarn|docker|gh)\\s+(?:publish|release|push)', reason: 'Publishing or pushing needs a person' },
   { id: 'local-network', effect: 'deny', tools: ['web_fetch', 'fetch'], domain: '^(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|::1)$', reason: 'Workers may not fetch the orchestrator or another local service' },
+  PRIVATE_NETWORK_RULE,
 ]
 const policyVersionOf = (rules: readonly PolicyRule[]): string => createHash('sha256').update(JSON.stringify(rules)).digest('hex').slice(0, 12)
 const traceIdOf = (): string => randomUUID().replace(/-/g, '')
@@ -302,6 +317,23 @@ const regexTest = (pattern: string, value: string): boolean => {
 const auditHashOf = (event: Pick<AuditEvent, 'seq' | 'at' | 'kind' | 'actor' | 'action' | 'detail' | 'ticket'>, prevHash: string): string =>
   createHash('sha256').update(JSON.stringify([prevHash, event.seq, event.at, event.kind, event.actor, event.action, event.detail, event.ticket ?? '']))
     .digest('hex')
+/** A short, unambiguous challenge: no vowels, so it cannot be read as a word or confused with a ticket id. */
+const challengeOf = (): string => randomUUID().replace(/-/g, '').slice(0, 10).replace(/[aeiou]/g, '0').toUpperCase()
+/**
+ * How loud one audit row is. Only the events a person must look at immediately are `high`: a decision that arrived
+ * without its card's one-time code, a worker reaching for a browser, an attempt to dial the machine or its private
+ * network, and a kill-switch flip. Ordinary denials stay at `warn`, everything else is `info`.
+ */
+const severityOf = (kind: AuditEvent['kind'], action: string, detail: string): NonNullable<AuditEvent['severity']> => {
+  if (kind === 'approval' && (action === 'challenge-mismatch' || action === 'endpoint-refused')) return 'high'
+  if (kind === 'guard' && /browser/i.test(action)) return 'high'
+  if (kind === 'system' && /kill-switch/i.test(action)) return 'high'
+  if (kind === 'policy' && action === 'deny' && /private|loopback|local service|metadata/i.test(detail)) return 'high'
+  if (kind === 'policy' && action === 'deny') return 'warn'
+  if (kind === 'approval' && action === 'denied') return 'warn'
+  if (kind === 'budget' && /exceed|limit/i.test(action)) return 'warn'
+  return 'info'
+}
 const addUsage = (base: TokenUsage, delta: Partial<TokenUsage>): TokenUsage => ({
   inputTokens: base.inputTokens + Math.max(0, Math.floor(delta.inputTokens ?? 0)),
   outputTokens: base.outputTokens + Math.max(0, Math.floor(delta.outputTokens ?? 0)),
@@ -364,6 +396,7 @@ export const withKnowledge = (assignment: string, store: Pick<Store, 'keys' | 'g
 export class Governance {
   private deniedHook?: (approval: Approval) => void
   private openedHook?: (approval: Approval) => void
+  private alertHook?: (event: AuditEvent) => void
   constructor(private readonly store: Store) {}
 
   /** Runtime registers this once it can attach a follow-up to the denied ticket. */
@@ -431,12 +464,25 @@ export class Governance {
     const seq = (this.store.get(KV.governance.auditSequence) ?? 0) + 1
     const base = { seq, at: input.at ?? now(), kind: input.kind, actor: input.actor, action: input.action, detail: input.detail,
       ...input.ticket ? { ticket: input.ticket } : {} }
+    const severity = severityOf(base.kind, base.action, base.detail)
     const head = this.store.get(KV.governance.auditHead)
     const prevHash = head?.hash ?? ''
-    const event: AuditEvent = { ...base, prevHash, hash: auditHashOf(base, prevHash) }
+    const event: AuditEvent = { ...base, ...(severity === 'info' ? {} : { severity }), prevHash, hash: auditHashOf(base, prevHash) }
     this.store.atomic(() => { this.store.set(KV.governance.audit(seq), event); this.store.set(KV.governance.auditSequence, seq)
-      this.store.set(KV.governance.auditHead, { seq, hash: event.hash! }) })
+      this.store.set(KV.governance.auditHead, { seq, hash: event.hash! })
+      // A high-severity row also lands in the alert queue, which keeps the loudest events together after the audit window moves on.
+      if (severity === 'high') this.store.set(KV.governance.alert(seq), event) })
+    if (severity === 'high') {
+      try { this.alertHook?.(event) } catch { /* An alert push must never break the action it records. */ }
+    }
     return event
+  }
+  /** Runtime registers this to push a high-severity audit row to a person as a notice. */
+  onAlert(hook: (event: AuditEvent) => void): void { this.alertHook = hook }
+  /** High-severity audit rows, newest first; the panel shows them apart from the ordinary trail. */
+  alerts(limit = 40): AuditEvent[] {
+    return this.store.keys(KV.governance.alert).flatMap(key => this.store.get(key) ?? [])
+      .sort((a, b) => b.seq - a.seq).slice(0, Math.max(1, limit))
   }
   auditLog(limit = 80): AuditEvent[] {
     return this.store.keys(KV.governance.audit).flatMap(key => this.store.get(key) ?? [])
@@ -569,6 +615,15 @@ export class Governance {
     const path = toolPath(input)
     const host = toolHost(input)
     const directory = ticket ? this.store.tickets.get(ticket)?.execution?.directory : undefined
+    // A private target is refused before any rule runs: a custom policy that starts with an allow-all rule must not
+    // reopen the machine, the private network, or a cloud metadata endpoint to a worker.
+    if ((name === 'web_fetch' || name === 'fetch') && host) {
+      const privateReason = privateHostReason(host)
+      if (privateReason) {
+        return { action: 'deny', rule: config.rules.find(rule => rule.id === PRIVATE_NETWORK_RULE.id) ?? PRIVATE_NETWORK_RULE,
+          reason: `host "${host}" is ${privateReason}; workers may not reach the machine or its private network`, version: config.version }
+      }
+    }
     for (const rule of config.rules) {
       if (rule.enabled === false) continue
       if (rule.tools?.length && (!name || !rule.tools.includes(name))) continue
@@ -609,7 +664,7 @@ export class Governance {
       && item.state === 'pending' && !item.expired)
     if (!pending) {
       const approval: Approval = { id: `ap-${randomUUID().slice(0, 10)}`, at: now(), ticket, command, category,
-        state: 'pending', kind: 'command', subject: category, detail: detail.slice(0, 2000),
+        state: 'pending', kind: 'command', subject: category, detail: detail.slice(0, 2000), challenge: challengeOf(),
         ...(expiresAt ? { expiresAt } : {}), requiredApprovals: quorum, approvals: [] }
       this.store.set(KV.governance.approval(approval.id), approval)
       this.audit({ kind: 'approval', actor: 'executor', action: 'request', ticket,
@@ -628,6 +683,17 @@ export class Governance {
     if (brake.active) {
       if (ticket) this.recordSpan(ticket, 'tool.blocked', { tool: name ?? 'unknown', reason: 'kill-switch' })
       return `Global kill switch is active (${brake.reason || 'operator stop'}); every worker tool is refused. Do not retry.`
+    }
+    // A worker seat has no browser. Refuse a start by name and record it as a high-risk event, so an attempt shows up
+    // in the alert list instead of reading like an ordinary policy denial.
+    const browserCommand = (input as { command?: unknown } | undefined)?.command
+    const browser = (name === 'bash' || name === 'pwsh') && typeof browserCommand === 'string' ? browserAttempt(browserCommand) : undefined
+    if (browser) {
+      if (ticket) this.recordSpan(ticket, 'guard.browser', { tool: name ?? 'unknown', program: browser })
+      this.audit({ kind: 'guard', actor: 'executor', action: 'browser-attempt', ticket,
+        detail: `${browser}: ${String(browserCommand).slice(0, 200)}` })
+      return `"${browser}" is a browser or a driver that starts one, and a worker seat has no browser. `
+        + 'It has NOT run. Verify with tests and repository screenshots instead. Do not retry or work around this gate.'
     }
     const policy = this.policyGate(ticket, name, input)
     if (policy.action !== 'allow') {
@@ -763,7 +829,7 @@ export class Governance {
       : new Date(Date.now() + Math.max(1, Math.min(24 * 60, input.minutes)) * 60_000).toISOString()
     const approval: Approval = { id: `ap-${randomUUID().slice(0, 10)}`, at: now(), ticket: input.ticket,
       command: `${input.subject}: ${input.detail}`.slice(0, 4000), category: `checkpoint:${input.subject}`,
-      state: 'pending', kind: 'checkpoint', subject: input.subject, detail: input.detail.slice(0, 2000),
+      state: 'pending', kind: 'checkpoint', subject: input.subject, detail: input.detail.slice(0, 2000), challenge: challengeOf(),
       ...(input.evidence ? { evidence: input.evidence.slice(0, 4000) } : {}),
       ...(input.diff?.trim() ? { diff: input.diff.slice(0, 20_000) } : {}),
       ...(input.diff?.trim() && (input.diffTruncated || input.diff.length > 20_000) ? { diffTruncated: true } : {}),
@@ -831,7 +897,32 @@ export class Governance {
       detail: `${found.category}: ${note.slice(0, 200)}` })
     return next
   }
-  decideApproval(id: string, state: 'approved' | 'denied', actor: string, note?: string): Approval {
+  /**
+   * A decision already proven to come from a person: the panel's own session cookie, or a chat sender the Source admits.
+   * Chat buttons cannot carry a code, so this path is separate from {@link decideApproval} and is never reachable by a worker.
+   */
+  decideVerified(id: string, state: 'approved' | 'denied', actor: string, note?: string): Approval {
+    return this.applyDecision(id, state, actor, note)
+  }
+  decideApproval(id: string, state: 'approved' | 'denied', actor: string, note?: string, challenge?: string): Approval {
+    const found = this.store.get(KV.governance.approval(id))
+    if (!found) throw new Error('找不到这个审批，可能已经被清理')
+    // A decision over HTTP must prove a person looked at the card: the one-time code printed on it, still unspent. The
+    // code is issued with the approval and never enters a worker's tool result, so a worker that can reach this API has
+    // nothing to send; a mismatch is itself an audited high-risk event rather than a silent refusal.
+    const expected = (found.challenge ?? '').trim().toUpperCase()
+    if (expected) {
+      if (found.challengeUsedAt) throw new Error(`审批 ${id} 的挑战码已经用过了，无法再用它做决定`)
+      if ((challenge ?? '').trim().toUpperCase() !== expected) {
+        this.audit({ kind: 'approval', actor, action: 'challenge-mismatch', ticket: found.ticket,
+          detail: `${found.id}: a decision arrived without the card's one-time code` })
+        throw new Error(`审批 ${id} 的挑战码不对：请照审批卡上的一次性挑战码填写，程序不能代替人批准`)
+      }
+    }
+    return this.applyDecision(id, state, actor, note)
+  }
+  /** The decision itself, once the caller has established that a person is behind it. */
+  private applyDecision(id: string, state: 'approved' | 'denied', actor: string, note?: string): Approval {
     const found = this.store.get(KV.governance.approval(id))
     if (!found) throw new Error('找不到这个审批，可能已经被清理')
     if (found.state !== 'pending') {
@@ -848,7 +939,8 @@ export class Governance {
     if (state === 'denied') {
       const clean = (note ?? '').replace(/\s+/g, ' ').trim()
       if (!clean) throw new Error('拒绝必须写明理由；没有理由就不会派返工，审批也不会生效')
-      const denied: Approval = { ...found, state: 'denied', decidedAt: now(), decidedBy: actor, note: clean }
+      const denied: Approval = { ...found, state: 'denied', decidedAt: now(), decidedBy: actor, note: clean,
+        ...(found.challenge ? { challengeUsedAt: now() } : {}) }
       this.store.set(KV.governance.approval(id), denied)
       this.audit({ kind: 'approval', actor, action: 'denied', ticket: denied.ticket,
         detail: `${denied.category}: denied${note ? ` — ${note.slice(0, 160)}` : ''}` })
@@ -863,6 +955,7 @@ export class Governance {
     const quorum = Math.max(1, found.requiredApprovals ?? 1)
     const reaches = approvals.length >= quorum
     const approval: Approval = { ...found, approvals, ...(reaches ? { state: 'approved' as const, decidedAt: now(), decidedBy: actor } : {}),
+      ...(reaches && found.challenge ? { challengeUsedAt: now() } : {}),
       ...note ? { note } : {} }
     this.store.set(KV.governance.approval(id), approval)
     this.audit({ kind: 'approval', actor, action: reaches ? 'approved' : 'approval-signoff', ticket: approval.ticket,

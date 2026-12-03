@@ -89,13 +89,14 @@ export interface Api {
   'POST governance/projects/:id/integration/retry': { body: Record<string, never>; response: Project }
   'DELETE governance/projects/:id': { response: Project }
   'POST governance/config/restore': { body: { revision: number }; response: { restored: number } }
-  'POST governance/approvals/:id': { body: { state: 'approved' | 'denied'; note?: string }; response: Approval }
+  'POST governance/approvals/:id': { body: { state: 'approved' | 'denied'; note?: string; challenge: string }; response: Approval }
   'GET governance/knowledge': { query?: { q?: string }; response: { items: GovernanceView['capabilities']['knowledge'] } }
   'POST governance/knowledge': { body: { id?: string; title: string; body: string; tags?: string[] };
     response: GovernanceView['capabilities']['knowledge'][number] }
   'POST governance/knowledge/:id/confirm': { response: GovernanceView['capabilities']['knowledge'][number] }
   'DELETE governance/knowledge/:id': { response: { deleted: string } }
   'GET governance/audit': { query?: { limit?: string }; response: AuditExport }
+  'GET governance/alerts': { query?: { limit?: string }; response: { items: AuditExport['events'] } }
   'GET governance/memory': { query?: { role?: string; scope?: string; q?: string }; response: GovernanceView['memory'] }
   'DELETE governance/memory/:id': { response: { removed: boolean } }
   'POST governance/memory/prune': { response: { removed: number } }

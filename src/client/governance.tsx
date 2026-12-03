@@ -1208,15 +1208,15 @@ function Evals({ data, run, remove, promote }: { data: GovernanceView; run: (id:
   </Block>
 }
 
-function Approvals({ data, decide }: { data: GovernanceView; decide: (id: string, state: 'approved' | 'denied', note?: string) => Promise<unknown> }) {
+function Approvals({ data, decide }: { data: GovernanceView; decide: (id: string, state: 'approved' | 'denied', challenge: string, note?: string) => Promise<unknown> }) {
   const { t } = usePanel()
-  const [denying, setDenying] = useState<{ id: string; note: string } | null>(null)
+  const [denying, setDenying] = useState<{ id: string; challenge: string; note: string } | null>(null)
   const pending = data.approvals.filter(item => item.state === 'pending')
   const denyNow = () => {
     if (!denying || !denying.note.trim()) return
     const target = denying
     setDenying(null)
-    void decide(target.id, 'denied', target.note.trim())
+    void decide(target.id, 'denied', target.challenge, target.note.trim())
   }
   return <Block id="approvals" title={t('governance.approvals')} count={pending.length}
     hint="敏感命令在真正执行前停在这里；逐行 diff 与截图是审批依据。">
@@ -1226,6 +1226,11 @@ function Approvals({ data, decide }: { data: GovernanceView; decide: (id: string
           <Tag>{item.category}</Tag><Tag mono>{item.ticket.slice(0, 12)}</Tag><span className="ct-muted">{at(item.at)}</span>
           <span className="ct-muted">签署 {item.approvals?.length ?? 0}/{item.requiredApprovals ?? 1}{item.expiresAt ? ` · 到期 ${at(item.expiresAt)}` : ''}</span></div>
         {item.detail && <div className="ct-muted">{item.detail}</div>}
+        <div className="ct-inline" style={{ marginTop: 4 }}>
+          <span className="ct-muted">核对码</span>
+          <code className="ct-strong ct-mono" style={{ fontSize: 12 }}>{item.challenge ?? '（这张卡没有核对码，不能签字）'}</code>
+          <span className="ct-muted">签字时自动带上；一张卡只能签一次，用过即失效</span>
+        </div>
         {item.evidence && <div className="ct-muted">证据：{item.evidence}</div>}
         {item.paths?.length ? <div className="ct-inline" style={{ flexWrap: 'wrap', rowGap: 4 }}>
           <span className="ct-muted">改动文件 {item.paths.length} 个</span>
@@ -1246,8 +1251,10 @@ function Approvals({ data, decide }: { data: GovernanceView; decide: (id: string
           })}
         </div> : null}
         <div className="ct-inline" style={{ marginTop: 8 }}>
-          <Button size="sm" variant="outline" onClick={() => void decide(item.id, 'approved')}>{t('governance.approve')}</Button>
-          <Button size="sm" variant="ghost" onClick={() => setDenying({ id: item.id, note: '' })}>{t('governance.deny')}</Button>
+          <Button size="sm" variant="outline" disabled={!item.challenge}
+            onClick={() => void decide(item.id, 'approved', item.challenge ?? '')}>{t('governance.approve')}</Button>
+          <Button size="sm" variant="ghost" disabled={!item.challenge}
+            onClick={() => setDenying({ id: item.id, challenge: item.challenge ?? '', note: '' })}>{t('governance.deny')}</Button>
         </div>
       </div>)}
     </div>}
@@ -1260,7 +1267,7 @@ function Approvals({ data, decide }: { data: GovernanceView; decide: (id: string
       <label className="ct-form-grid" style={{ gap: 6 }}>
         <span className="ct-muted">拒绝理由（写清哪个文件、哪处行为不对、期望是什么）</span>
         <textarea className="dt-textarea" rows={4} maxLength={400} value={denying.note} autoFocus
-          onChange={event => setDenying({ id: denying.id, note: event.target.value })}
+          onChange={event => setDenying({ id: denying.id, challenge: denying.challenge, note: event.target.value })}
           placeholder="例：src/invoice.mjs 里金额等于 100 仍走旧分支，应当 >= 100 返回新价，并补一条边界测试。" />
       </label>
     </Modal> : null}
@@ -1269,18 +1276,29 @@ function Approvals({ data, decide }: { data: GovernanceView; decide: (id: string
 
 function Audit({ data, reseal }: { data: GovernanceView; reseal: () => Promise<unknown> }) {
   const { t } = usePanel()
+  const alerts = data.alerts ?? []
   return <Block id="audit" title={t('governance.audit')} count={data.audit.length}
-    tone={data.auditIntegrity.ok ? undefined : 'bad'}
+    tone={!data.auditIntegrity.ok || alerts.length > 0 ? 'bad' : undefined}
     hint={`操作者 ${data.actor} · 哈希链：${data.auditIntegrity.ok ? `完整 ${data.auditIntegrity.checked} 条`
       : `断裂于 #${data.auditIntegrity.brokenAt ?? '?'}（${data.auditIntegrity.reason ?? '未知'}）`}`}
     side={!data.auditIntegrity.ok ? <Button size="sm" variant="outline" onClick={() => void reseal()}>重新封存</Button> : undefined}>
+    {alerts.length > 0 && <div className="ct-list" style={{ marginBottom: 8 }}>
+      <div className="ct-inline"><Tag>高危告警</Tag><span className="ct-strong">{alerts.length} 条</span>
+        <span className="ct-muted">起浏览器、访问本机与内网、审批核对码不对等事件单列在这里，同时进了通知</span></div>
+      {alerts.slice(0, 8).map(event => <div className="ct-list-row" key={`alert-${event.seq}`}>
+        <div className="ct-inline"><Tag mono>{event.seq}</Tag><span className="ct-strong">{event.kind} · {event.action}</span>
+          <span className="ct-muted">{at(event.at)} · {event.actor}</span></div>
+        <div className="ct-muted">{event.detail}</div>
+      </div>)}
+    </div>}
     {data.audit.length === 0 ? <Empty icon="list" text={t('governance.noData')} /> : <div className="ct-scroll">
       <table className="ct-table ct-audit">
         <thead><tr><th>#</th><th>{t('governance.at')}</th><th>{t('governance.category')}</th>
           <th>{t('governance.action')}</th><th>{t('governance.detail')}</th><th>Hash</th></tr></thead>
         <tbody>{data.audit.slice().reverse().map(event => <tr key={event.seq}>
           <td className="ct-mono">{event.seq}</td><td className="ct-muted">{at(event.at)}</td><td>{event.kind}</td>
-          <td><span className="ct-strong">{event.action}</span><div className="ct-muted">{event.actor}</div></td>
+          <td><span className="ct-strong">{event.action}</span>{event.severity && <Tag mono>{event.severity}</Tag>}
+            <div className="ct-muted">{event.actor}</div></td>
           <td>{event.detail}{event.ticket && <div className="ct-muted ct-mono">{event.ticket.slice(0, 12)}</div>}</td>
           <td><code className="ct-muted">{event.hash?.slice(0, 10) ?? 'legacy'}</code></td>
         </tr>)}</tbody>
@@ -1465,8 +1483,8 @@ export function GovernancePage() {
     finally { setBusy(false) }
   }
   const restore = (revision: number) => act(() => call('POST governance/config/restore', { body: { revision } }))
-  const decide = (id: string, state: 'approved' | 'denied', note?: string) =>
-    act(() => call('POST governance/approvals/:id', { id, body: { state, ...(note ? { note } : {}) } }))
+  const decide = (id: string, state: 'approved' | 'denied', challenge: string, note?: string) =>
+    act(() => call('POST governance/approvals/:id', { id, body: { state, challenge, ...(note ? { note } : {}) } }))
   const remove = (id: string) => act(() => call('DELETE governance/knowledge/:id', { id }))
   const confirm = (id: string) => act(() => call('POST governance/knowledge/:id/confirm', { id }))
   const reseal = () => act(() => call('POST governance/audit/reseal'))
