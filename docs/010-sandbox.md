@@ -88,9 +88,10 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 3. 编译到 `.tmp.exe`，成功后 rename。
 4. 跑 `--sid`（提权下才会成功）取 profile SID，正则校验，并写进同目录的 `sid.txt`。之后每条 worker 命令都读这个文件，不再调 AppModel——一个只有普通令牌的进程既注册不了 profile，也问不出它的 SID，而拿没注册过的名字派生出的 SID 去 `CreateProcess` 会卡在 AppModel 里不返回。
 5. `icacls <stateDir> /grant *<sid>:(OI)(CI)(RX) /T /C`：容器要读 git 配置、shim、仓库缓存和工单目录。紧接着单独开 `<stateDir>\.fetch-page` 为 `(OI)(CI)(M)`：`fetch_page` 的响应正文要由容器里的 `curl` 写进去，而这一层目录之外，容器对状态目录只有读权。
-6. 从 `stateDir` 的父目录一路上到盘根，逐个 `icacls /grant *<sid>:(RX)`，只给穿行、不加继承（每条 30s 上限）。NTFS 对 `C:\Users\Admin`、`C:\Users`、`C:\` 都要检查容器的穿行权，这几层原本没有 `ALL APPLICATION PACKAGES`；缺了这步，第 5 步给的权限根本走不到，容器里每条命令都是 `Permission denied`。这一步失败就不启用。
+6. 从 `stateDir` 的父目录一路上到盘根，逐个 `icacls /grant *<sid>:(RX)`，只给穿行、不加继承（每条 30s 上限）。NTFS 对 `C:\Users\Admin`、`C:\Users`、`C:\` 都要检查容器的穿行权，这几层原本没有 `ALL APPLICATION PACKAGES`；缺了这步，第 5 步给的权限根本走不到，容器里每条命令都是 `Permission denied`。盘根那条超时不单独判死：盘根通常已经允许所有包穿行，而 `icacls D:\` 在这台机器上会卡 5 分钟以上，所以盘根失败只记一行日志，由第 7 步的冒烟决定；盘根以外的祖先失败仍然不启用。
 7. 容器内跑一次 `git --version`，再用 `cmd /d /c dir /b "<stateDir>"` 列一次部署目录。前者证明令牌能起进程，后者证明同一个令牌真能读到 worker 干活的那棵树——只跑 `git --version` 时，git 在 `Program Files` 里（那里本来就有 `ALL APPLICATION PACKAGES`），路径全被拒也照样通过。
-8. `CheckNetIsolation LoopbackExempt -a -n=dsh-superagent-worker` 加环回豁免，再加一次 `-s` 复查名单里有 profile 名或 SID。复查不过就删 exe 不启用——worker 连不上 127.0.0.1 的面板和模型代理，整套会瘫。
+8. `CheckNetIsolation LoopbackExempt -a -n=dsh-superagent-worker` 加环回豁免，再加一次 `-s` 复查名单里有 profile 名或 SID。复查不过就不启用——worker 连不上 127.0.0.1 的面板和模型代理，整套会瘫。
+9. 全部通过后写 `<stateDir>\worker-sandbox\ready.json`（SID + 时间），这是「照这个留档的沙箱真起过 worker 命令」的凭据。之后每次 setup 先看它：SID 对得上、launcher 还在，就只跑一次 `git --version` + `dir /b` 冒烟，通过了直接复用，不重编译、不重跑任何 `icacls`。2026-12-03 实测：重启从 89.9 s（每轮重授祖先，`D:\` 吃满 30 s 超时）降到 30.6 s（restart 自身停起开销），launcher 的 mtime 在重启前后都是 `22:01:19`，没被重写。中途失败不再删 launcher 与 `sid.txt`——只有 `ready.json` 消失，下次启动重编。这台机器上曾经出现过的问题就是反向的：旧代码在祖先授权超时时 `discard()` 掉上一轮可用的 launcher，于是每次重启都把沙箱关掉一次。
 
 ### 工单目录
 
@@ -137,7 +138,7 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 
 这台机器上提权会话能拿到（`Start-Process -Verb RunAs` 配合 `cmd /c` 重定向可用），所以启用路径这次是端到端跑通的：注册 profile → 授 `stateDir` → 逐层授祖先 `(RX)` → 加环回豁免 → 容器内 `git --version` 与 `dir /b` 都过 → 容器内能连回环、连不上内网与元数据、公网 200。两次失败都不是设计问题，是第一次手动授权时 `(OI|CI)` 写错（icacls 返回 87），以及先前没授祖先目录导致 `Permission denied`。
 
-剩下的真实缺口有两个，都记在表里：用户级 `.gitconfig` 对容器不可读（DSH 走 `stateDir` 里的 worker gitconfig，属告警不致命）；盘根跑 `icacls` 在这台机器上会卡住（D:\ 实测 5 分钟不返回），所以每条祖先授权都有 30s 上限，超时即放弃启用，不把 setup 挂住。
+剩下的真实缺口只有一个，记在表里：用户级 `.gitconfig` 对容器不可读（DSH 走 `stateDir` 里的 worker gitconfig，属告警不致命）。盘根跑 `icacls` 在这台机器上仍会卡住（D:\ 实测 5 分钟不返回，配 30s 上限），但它现在只让那一条授权记日志、由冒烟裁决，不再把整层沙箱关掉；重启也不再重跑授权，只做一次容器冒烟。
 
 ### 读网页：`fetch_page`
 
