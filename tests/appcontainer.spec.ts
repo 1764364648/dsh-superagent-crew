@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { ancestorsOf, APP_CONTAINER_PROFILE, INTERNET_CLIENT, LAUNCHER_SOURCE, loopbackExemptArgv, sandboxCompiler, sandboxLauncher, sandboxedArgv }
+import { ancestorsOf, APP_CONTAINER_PROFILE, INTERNET_CLIENT, LAUNCHER_SOURCE, loopbackExemptArgv, pageScratchDir, sandboxCompiler, sandboxLauncher, sandboxSidFile, sandboxedArgv }
   from '../src/infra/appcontainer.ts'
 import { workspaceGrantScript } from '../src/infra/environment.ts'
 
@@ -18,6 +18,18 @@ describe('AppContainer launcher', () => {
 
   it('keeps the launcher inside the deployment state directory, so a deployment carries its own sandbox', () => {
     expect(sandboxLauncher('C:\\state')).toBe(join('C:\\state', 'worker-sandbox', 'dsh-worker-sandbox.exe'))
+  })
+
+  it('gives the container one writable directory, where fetch_page lands the response it then reads', () => {
+    expect(pageScratchDir('C:\\state')).toBe(join('C:\\state', '.fetch-page'))
+    // The state directory itself is read-only to the profile; only this directory gets Modify.
+    const source = readFileSync(new URL('../src/infra/appcontainer.ts', import.meta.url), 'utf8')
+    expect(source).toContain('pageScratchDir(stateDir)')
+    expect(source).toContain('`*${sid}:(OI)(CI)(M)`')
+  })
+
+  it('writes the profile SID beside the launcher, because a worker start cannot ask AppModel for it', () => {
+    expect(sandboxSidFile('C:\\state')).toBe(join('C:\\state', 'worker-sandbox', 'sid.txt'))
   })
 
   it('prefers the 64-bit compiler, falls back to the 32-bit one, and reports nothing when neither is installed', () => {
@@ -59,6 +71,28 @@ describe('launcher source', () => {
     expect(LAUNCHER_SOURCE).toContain('STARTF_USESTDHANDLES')
     expect(LAUNCHER_SOURCE).toContain('DuplicateHandle')
     expect(LAUNCHER_SOURCE).toContain('GetExitCodeProcess')
+  })
+
+  it('reads the profile SID from the file setup wrote, so an ordinary worker start never calls into AppModel', () => {
+    // CreateAppContainerProfile answers E_ACCESSDENIED on every token without administrator rights, for a profile
+    // that already exists as much as for a new one, and the SID it derives for a name that was never registered
+    // makes CreateProcess block. Reading sid.txt is the only question a worker start can safely ask.
+    expect(LAUNCHER_SOURCE).toContain('PreparedProfile')
+    expect(LAUNCHER_SOURCE).toContain('sid.txt')
+    expect(LAUNCHER_SOURCE).toContain('the AppContainer profile is not prepared next to this launcher')
+    const registration = LAUNCHER_SOURCE.slice(LAUNCHER_SOURCE.indexOf('args[0] == "--sid"'), LAUNCHER_SOURCE.indexOf('int created = CreateAppContainerProfile'))
+    expect(registration.length).toBeGreaterThan(0)
+    expect(LAUNCHER_SOURCE.indexOf('CreateAppContainerProfile')).toBeLessThan(LAUNCHER_SOURCE.indexOf('int created'))
+  })
+
+  it('falls back to a direct start on a token that cannot create a container process, and says so', () => {
+    expect(LAUNCHER_SOURCE).toContain('WindowsPrincipal')
+    expect(LAUNCHER_SOURCE).toContain('runs outside the AppContainer')
+    expect(LAUNCHER_SOURCE).toContain('if (elevated) flags |= EXTENDED_STARTUPINFO_PRESENT')
+  })
+
+  it('carries no backtick, which would end the template literal it is written in', () => {
+    expect(LAUNCHER_SOURCE).not.toContain('`')
   })
 })
 

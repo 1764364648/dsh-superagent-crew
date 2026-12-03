@@ -397,7 +397,7 @@ export interface RolePermissions {
   allowPaths: string[]
   /** Shell programs a bash/pwsh call may start with; an explicit empty list denies all shell calls. */
   allowCommands: string[]
-  /** Hostnames web_fetch may reach; `*` allows any host except the local-network deny rule. */
+  /** Hostnames `fetch_page` and the upstream `web_fetch` may reach; `*` allows any host except the private-network deny rule. */
   allowDomains: string[]
 }
 
@@ -531,7 +531,9 @@ function toolsForRole(permissions: Pick<RolePermissions, 'write' | 'shell' | 'ne
   return [...ROLE_TOOL_BASE, 'orchestrator_memory', 'orchestrator_knowledge',
     ...permissions.write ? ['write', 'edit'] : [],
     ...permissions.shell ? ['bash', 'pwsh', 'job_output', 'job_list', 'job_kill'] : [],
-    ...permissions.network ? ['web_search', 'web_fetch'] : []]
+    // `fetch_page` dials the page from inside the worker sandbox, so a name that resolves to the LAN meets the kernel
+    // rule there; the upstream `web_fetch` dials from the orchestrator's own process, where only the host string is judged.
+    ...permissions.network ? ['web_search', 'fetch_page'] : []]
 }
 
 /** Build the full profile for one role; the charter is the human-readable remit, the rest is machine-enforced. */

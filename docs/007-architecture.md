@@ -408,6 +408,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/tools/acknowledgement.ts` | `AcknowledgementSchema`, the one-sentence text an acceptance posts, kept apart so assessments and tools can share it without a cycle |
 | `src/app/tools/main.ts` | The main Session's tools |
 | `src/app/tools/executor.ts` | An Executor Session's tools |
+| `src/app/tools/fetch-page.ts` | `fetch_page`: a worker's page read dialled by the sandboxed `curl`, so a name that resolves to the LAN meets the kernel rule instead of only the policy gate |
 | `src/app/wakers.ts` | Executor profiles: Wakers and Groups, their storage, validation and deletion rules, default executor, match-word routing, `profilePrompt` and `executorUse` |
 | `src/app/http.ts` | The `/orchestrator/api` routes: the same-origin check, request limits and one status per kind of failure |
 | `src/app/api.ts` | `Api`, every route with its parameters, query, body and response, and the filters of the lists; it imports only types, so the panel bundles it |
@@ -605,6 +606,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/draft.spec.ts`, `tests/prompt-config.spec.ts`, `tests/markdown.spec.ts`, `tests/marks.spec.ts` | Draft states, merges and the save bar's line; the prompt configuration by section and the line diff; the Markdown subset and its links; the mark of every state the views classify |
 | `tests/locales.spec.ts`, `tests/styles.spec.ts` | The copy in both languages, the stylesheet |
 | `tests/class-docs.spec.ts` | Every class in `src` has a JSDoc block before it |
+| `tests/fetch-page.spec.ts` | `fetch_page`'s `curl` argv, the status marker it reads back, the private and non-http addresses refused before the sandbox starts, charset decoding, tag stripping, and a stub worker delivering a response file |
 | `tests/docs.spec.ts` | Numbered documents link only to earlier ones, every local link resolves, no document has merge conflict markers, and this document's tables list every module and every test |
 | `tests/approval-card.spec.ts` | An approval queued into the ticket's chat as a card, the card JSON each channel sends (QQ keyboard, Telegram inline keyboard, Feishu interactive card, DingTalk and WeCom markdown), the commands and button payloads, and a decision taken from the chat, refused without a reason, or refused for someone the Source has not admitted |
 | `tests/reload.spec.ts` | A Source waiting for credentials the panel has not saved yet, and the connection closing once the saved values change or the Source is switched off |

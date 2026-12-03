@@ -83,11 +83,11 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 
 `prepareAppContainer` 在 `setup resolve()` 里、`writeEnvironment` 之后跑。全部通过才启用；任一步失败就删掉 launcher，`sandboxLauncherIfReady()` 返回 `undefined`，所有 worker 命令回到宿主模式：
 
-1. 服务是否 elevated。profile 的第一次注册要管理员权限，非管理员令牌在这个调用里是**阻塞**而不是报错。
+1. 服务是否 elevated。profile 的第一次注册要管理员权限；`CreateAppContainerProfile` 对没有管理员权限的令牌一律返回 `E_ACCESSDENIED`，对已注册的 profile 也一样。
 2. 找 `csc.exe`（`Microsoft.NET\Framework64|Framework\v4.0.30319`）。
 3. 编译到 `.tmp.exe`，成功后 rename。
-4. 跑 `--sid` 取 profile SID，正则校验。
-5. `icacls <stateDir> /grant *<sid>:(OI)(CI)(RX) /T /C`：容器要读 git 配置、shim、仓库缓存和工单目录。
+4. 跑 `--sid`（提权下才会成功）取 profile SID，正则校验，并写进同目录的 `sid.txt`。之后每条 worker 命令都读这个文件，不再调 AppModel——一个只有普通令牌的进程既注册不了 profile，也问不出它的 SID，而拿没注册过的名字派生出的 SID 去 `CreateProcess` 会卡在 AppModel 里不返回。
+5. `icacls <stateDir> /grant *<sid>:(OI)(CI)(RX) /T /C`：容器要读 git 配置、shim、仓库缓存和工单目录。紧接着单独开 `<stateDir>\.fetch-page` 为 `(OI)(CI)(M)`：`fetch_page` 的响应正文要由容器里的 `curl` 写进去，而这一层目录之外，容器对状态目录只有读权。
 6. 从 `stateDir` 的父目录一路上到盘根，逐个 `icacls /grant *<sid>:(RX)`，只给穿行、不加继承（每条 30s 上限）。NTFS 对 `C:\Users\Admin`、`C:\Users`、`C:\` 都要检查容器的穿行权，这几层原本没有 `ALL APPLICATION PACKAGES`；缺了这步，第 5 步给的权限根本走不到，容器里每条命令都是 `Permission denied`。这一步失败就不启用。
 7. 容器内跑一次 `git --version`，再用 `cmd /d /c dir /b "<stateDir>"` 列一次部署目录。前者证明令牌能起进程，后者证明同一个令牌真能读到 worker 干活的那棵树——只跑 `git --version` 时，git 在 `Program Files` 里（那里本来就有 `ALL APPLICATION PACKAGES`），路径全被拒也照样通过。
 8. `CheckNetIsolation LoopbackExempt -a -n=dsh-superagent-worker` 加环回豁免，再加一次 `-s` 复查名单里有 profile 名或 SID。复查不过就删 exe 不启用——worker 连不上 127.0.0.1 的面板和模型代理，整套会瘫。
@@ -98,7 +98,8 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 
 ### 代价
 
-- 一次管理员操作：profile 的第一次注册，以及 `CheckNetIsolation.exe LoopbackExempt -a -n=dsh-superagent-worker` 这条环回豁免。两条都由 setup 在提权会话里自动完成，复查不过就不启用沙箱。
+- setup 必须提权：profile 的第一次注册、`CheckNetIsolation.exe LoopbackExempt -a -n=dsh-superagent-worker` 这条环回豁免，都由 setup 在提权会话里自动完成，复查不过就不启用沙箱。
+- 起容器进程的宿主也得提权。实测同一台机器上非提权令牌 `CreateProcess` 带容器属性返回 `ERROR_ACCESS_DENIED(5)`，所以 `runAsWorker` 的宿主若不是管理员，启动器会打一行 `dsh-worker-sandbox: the host process is not elevated…` 并把命令放到容器外直跑，而不是让每条命令都失败。也就是说：服务提权才是真沙箱，非提权只是保住 worker 能干活。
 - 若干条系统目录 ACL：`stateDir` 的每一层祖先（直到盘根）各加一条只有穿行权的 `<sid>:(RX)`，不加继承。这是 NTFS 的现实——那几层都没有 `ALL APPLICATION PACKAGES`，不给就进不去。删除 `<sid>` 的这些 ACE 即可回退。
 - 之后每条命令多一层启动器。它不加载 .NET 运行时，只有 Win32 调用和一次 `CreateProcess`。
 
@@ -119,15 +120,35 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 | 容器内 TCP `169.254.169.254:80` | `EACCES`，0ms——内核直接拒 |
 | 容器内 TCP `192.168.21.235:9000`（宿主同端口有监听） | `ECONNREFUSED`，2044ms——内网被拒 |
 | 容器内 `curl https://registry.npmjs.org/` | 200 |
+| 容器内 `fetch_page` 的实际 argv（`curl -sSL --compressed --max-time 30 --max-filesize 3145728 --dump-header … --output … --write-out '<<dsh:status:%{http_code}>>' https://example.com/`，提权会话） | 退出 0，stdout 只有 `<<dsh:status:200>>`，正文 577 B 落盘，响应头 344 B |
+| 容器内 curl `169.254.169.254`（云元数据） | `Could not connect`，0 ms |
+| 容器内 curl `192.168.21.235:9000`（宿主网卡，同端口有监听） | `Could not connect`，2038 ms |
+| 容器内 curl `127.0.0.1:9109`（宿主 node 监听，已加环回豁免） | `time_connect=0.000722`，即 0.7 ms 建连；假服务器不是 HTTP，所以紧接着报 HTTP/0.9 |
+| 非提权令牌用同一 launcher 起进程 | `CreateProcess` 返回 `ERROR_ACCESS_DENIED(5)`；launcher 改为直连并打一行警告 |
 | 容器内 TCP `1.1.1.1:443` | `timeout` 3001ms。这是本机网络对 1.1.1.1 的既有表现，不作为沙箱结论；公网以 curl 200 为准 |
 
 这台机器上提权会话能拿到（`Start-Process -Verb RunAs` 配合 `cmd /c` 重定向可用），所以启用路径这次是端到端跑通的：注册 profile → 授 `stateDir` → 逐层授祖先 `(RX)` → 加环回豁免 → 容器内 `git --version` 与 `dir /b` 都过 → 容器内能连回环、连不上内网与元数据、公网 200。两次失败都不是设计问题，是第一次手动授权时 `(OI|CI)` 写错（icacls 返回 87），以及先前没授祖先目录导致 `Permission denied`。
 
 剩下的真实缺口有两个，都记在表里：用户级 `.gitconfig` 对容器不可读（DSH 走 `stateDir` 里的 worker gitconfig，属告警不致命）；盘根跑 `icacls` 在这台机器上会卡住（D:\ 实测 5 分钟不返回），所以每条祖先授权都有 30s 上限，超时即放弃启用，不把 setup 挂住。
 
+### 读网页：`fetch_page`
+
+上游的 `web_fetch` 在编排器自己的进程里发请求，网关只能按 URL 里的 host 字符串判定，`src/infra/outbound.ts` 的注释写明了它不解析 DNS。一个解析到回环或内网的域名因此能过网关，而 `research`、`compliance`、`ui-operator` 三个岗位的域名白名单是 `*`。
+
+worker 的网页读取现在走 `fetch_page`（`src/app/tools/fetch-page.ts`）：`curl` 经 `runAsWorker` 在沙箱里跑，`--dump-header` 与 `--output` 把响应头和正文落到 `stateDir\.fetch-page`，宿主只读回文件、按响应头或 `<meta>` 里的 charset 解码、去标签成文本。DNS 解析与 TCP 连接都发生在 AppContainer 里，名字指向哪里都由内核判定，网关的 `privateHostReason` 保留为第二道。
+
+代价与取舍：
+
+- 只拿文本。图片、PDF、二进制不解析；靠 JS 渲染的页面拿到的是静态 HTML。
+- 上游 `web_fetch` 会把网页转成 markdown，这里是自行去标签，表格与列表层级会丢一部分。
+- 每页正文上限 3 MiB，返回文本上限 200k 字符，超出分别报错和截断。
+- `toolsForRole` 已把岗位清单里的 `web_fetch` 换成 `fetch_page`，模型看不到前者；网关的私网 deny 仍列着 `web_fetch`，防的是旧清单或自定义 profile 把它放回来。
+
 ### 覆盖边界
 
-只有经 `runAsWorker` 起的进程在沙箱里。DSH agent 进程本身由上游 `dsh-agent` 启动，dsh-superagent 没有钩子，agent 进程自己发的原生 socket 不在这一层。收口那一层需要改上游。
+经 `runAsWorker` 起的进程在沙箱里，它派生的一切（`cmd /c`、`node`、`npm` 装的二进制）继承同一个令牌。不在这一层的是编排器进程本身：上游 `dsh-agent` 跑的 agent 循环、`web_search`、以及订阅源适配器都在宿主里。agent 循环自己不发网页请求，它的出网只有模型 API（本来就要放行）和工具；工具里唯一在宿主发 HTTP 的 `web_fetch` 已从岗位清单里摘掉，所以 worker 能触达的内网入口都在容器里。要连 agent 循环本身也关进容器，得改上游的启动方式。
+
+`gitconfig` 的告警不是缺口：`agentVariables` 给 worker 设了 `GIT_CONFIG_GLOBAL=<stateDir>\worker-gitconfig` 与 `GIT_CONFIG_NOSYSTEM=1`。2026-12-03 在本机对照过：不设这两个变量时 `git config --list --show-origin` 读到 `file:C:/Users/Admin/.gitconfig`（safe.directory、credential.helper、user.name 都来自它）；设上之后没有任何 `.gitconfig` 被读。那条警告只出现在手写探针里。
 
 ## 探针证据（2026-11-29）
 

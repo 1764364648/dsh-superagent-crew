@@ -278,7 +278,7 @@ export function sensitiveCategory(name: string | undefined, input: unknown): { c
 }
 const emptyUsage = (): TokenUsage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0, updatedAt: now() })
 /** Loopback, private ranges, link-local and cloud-metadata hosts: no worker has a reason to reach any of them. */
-export const PRIVATE_NETWORK_RULE: PolicyRule = { id: 'private-network', effect: 'deny', tools: ['web_fetch', 'fetch'],
+export const PRIVATE_NETWORK_RULE: PolicyRule = { id: 'private-network', effect: 'deny', tools: ['web_fetch', 'fetch', 'fetch_page'],
   domain: '(?:^|\\.)(?:localhost|localdomain)\\.?$|^(?:0\\.0\\.0\\.0|10\\.\\d+|127\\.\\d+|169\\.254\\.\\d+|172\\.(?:1[6-9]|2\\d|3[01])\\.\\d+|192\\.168\\.\\d+|100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d)\\.\\d+|::1|::ffff:127\\.\\d+|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)',
   reason: 'Workers may not reach loopback, private ranges, link-local or cloud metadata addresses, even when a domain rule allows the host' }
 /** The shipped policy: denies writes outside the ticket workspace and credential files, and holds publishing for a person. */
@@ -287,7 +287,7 @@ export const DEFAULT_POLICY_RULES: readonly PolicyRule[] = [
   { id: 'credential-files', effect: 'deny', tools: ['write', 'edit', 'read'], path: '(?:^|[\\\\/])(?:\\.env(?:\\.[^\\\\/]*)?|id_rsa|id_ed25519|\\.npmrc|\\.pypirc|credentials|secrets)(?:$|[\\\\/])', reason: 'Credential files are not writable or readable by workers' },
   { id: 'private-key-material', effect: 'deny', match: 'BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY', reason: 'Private key material must not enter a tool call' },
   { id: 'publish-approval', effect: 'approval', tools: ['bash', 'pwsh'], match: '(?:npm|pnpm|yarn|docker|gh)\\s+(?:publish|release|push)', reason: 'Publishing or pushing needs a person' },
-  { id: 'local-network', effect: 'deny', tools: ['web_fetch', 'fetch'], domain: '^(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|::1)$', reason: 'Workers may not fetch the orchestrator or another local service' },
+  { id: 'local-network', effect: 'deny', tools: ['web_fetch', 'fetch', 'fetch_page'], domain: '^(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|::1)$', reason: 'Workers may not fetch the orchestrator or another local service' },
   PRIVATE_NETWORK_RULE,
 ]
 const policyVersionOf = (rules: readonly PolicyRule[]): string => createHash('sha256').update(JSON.stringify(rules)).digest('hex').slice(0, 12)
@@ -618,7 +618,7 @@ export class Governance {
     const directory = ticket ? this.store.tickets.get(ticket)?.execution?.directory : undefined
     // A private target is refused before any rule runs: a custom policy that starts with an allow-all rule must not
     // reopen the machine, the private network, or a cloud metadata endpoint to a worker.
-    if ((name === 'web_fetch' || name === 'fetch') && host) {
+    if ((name === 'web_fetch' || name === 'fetch' || name === 'fetch_page') && host) {
       const privateReason = privateHostReason(host)
       if (privateReason) {
         return { action: 'deny', rule: config.rules.find(rule => rule.id === PRIVATE_NETWORK_RULE.id) ?? PRIVATE_NETWORK_RULE,

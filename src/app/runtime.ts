@@ -464,7 +464,7 @@ export class Runtime extends Service implements SourceHost {
           return allowed.length === 0 || allowed.some(item => item.id === actor)
         } }
       this.toolHost = { context: ctx, engine, store, prompts, sessions, settings: this.settings, assessor, resources,
-        memory, knowledge,
+        memory, knowledge, fetchPage: { stateDir: machine.stateDir, subprocess: ctx.subprocess },
         profileFor: ticketId => roleProfileByName(store.tickets.get(ticketId)?.execution?.waker?.role),
         get github() { return runtime.context({ kind: 'github', health: ['github'] }) },
         verification,

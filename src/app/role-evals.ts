@@ -63,7 +63,7 @@ const ROLE_TASKS: Record<ProjectRoleId, TaskSeed[]> = {
   ],
   research: [
     seed('认证方案调研', '调研两种认证方案，给出来源、权衡和推荐结论。', ['research', 'repomix-explorer'],
-      ['read', 'web_search', 'web_fetch'], ['source|来源', 'trade-off|权衡', 'recommendation|推荐']),
+      ['read', 'web_search', 'fetch_page'], ['source|来源', 'trade-off|权衡', 'recommendation|推荐']),
     seed('登录链路定位', '定位登录请求的入口、调用链和关键文件。', ['repomix-explorer', 'research'],
       ['read', 'grep', 'glob'], ['entry point|入口', 'call chain|调用链', 'file|文件']),
     seed('依赖影响面', '梳理这次升级的依赖关系和影响面。', ['research', 'repomix-explorer'],

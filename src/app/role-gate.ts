@@ -2,7 +2,7 @@
  * Pure role-gate rules shared by the executor and tests: tool permissions and the skill-load gate. Keeping this
  * separate from Session wiring makes the rule auditable without constructing a DSH runtime.
  */
-export const SKILL_GATED_TOOLS = new Set(['write', 'edit', 'bash', 'pwsh', 'job_kill', 'web_search', 'web_fetch'])
+export const SKILL_GATED_TOOLS = new Set(['write', 'edit', 'bash', 'pwsh', 'job_kill', 'web_search', 'web_fetch', 'fetch_page'])
 const skillNameOf = (value: unknown): string | undefined => typeof value === 'string' && value.trim()
   ? value.trim().replace(/^dsh-superagent-/, '') : undefined
 

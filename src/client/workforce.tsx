@@ -109,7 +109,7 @@ const TOOL_GROUPS: { id: string; keys: string[]; label: DshSuperagentKey; hint: 
   { id: 'write', keys: ['write', 'edit'], label: 'workforceToolWrite', hint: 'workforceToolWriteHint' },
   { id: 'shell', keys: ['bash', 'pwsh', 'job_output', 'job_list', 'job_kill'],
     label: 'workforceToolShell', hint: 'workforceToolShellHint' },
-  { id: 'network', keys: ['web_search', 'web_fetch'], label: 'workforceToolNetwork', hint: 'workforceToolNetworkHint' },
+  { id: 'network', keys: ['web_search', 'web_fetch', 'fetch_page'], label: 'workforceToolNetwork', hint: 'workforceToolNetworkHint' },
   { id: 'team', keys: ['subagent', 'send_message', 'list_agents', 'interrupt_agent', 'spawn_teammate',
     'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update', 'wait_agent'],
     label: 'workforceToolTeam', hint: 'workforceToolTeamHint' },

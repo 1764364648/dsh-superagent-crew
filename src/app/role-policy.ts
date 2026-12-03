@@ -78,7 +78,7 @@ export function mayUseBrowser(role: string | undefined): boolean {
 
 const WRITE_TOOLS = new Set(['write', 'edit'])
 const SHELL_TOOLS = new Set(['bash', 'pwsh'])
-const FETCH_TOOLS = new Set(['web_fetch', 'fetch'])
+const FETCH_TOOLS = new Set(['web_fetch', 'fetch', 'fetch_page'])
 /**
  * Browsers and their automation drivers. One role is hired to drive a browser — the UI operator runs Playwright against
  * the system Chrome, and the panel's own change images render in the service process, never through a worker tool call —

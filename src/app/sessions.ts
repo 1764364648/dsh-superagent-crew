@@ -95,7 +95,7 @@ declare module '@deepseek-ai/cordis' {
  * messages other Sessions, or edits documents.
  */
 const WORK_TOOLS = ['read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'job_output', 'job_list', 'job_kill', 'web_search',
-  'web_fetch', 'skill', 'todo_write', 'subagent', 'list_subagent_models', 'send_message', 'list_agents', 'interrupt_agent']
+  'fetch_page', 'skill', 'todo_write', 'subagent', 'list_subagent_models', 'send_message', 'list_agents', 'interrupt_agent']
 /**
  * The external desktop-control surface (mcp-wincu, audited 2026-12-02): window enumeration, UIA lookup, click, typing,
  * screenshots and waits. A role gets them only by carrying DESKTOP_SKILL, never by typing an mcp tool name into its tools

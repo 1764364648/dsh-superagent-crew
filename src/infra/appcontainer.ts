@@ -24,6 +24,20 @@ export const INTERNET_CLIENT = 'S-1-15-3-1'
 export const sandboxLauncher = (stateDir: string): string => join(stateDir, 'worker-sandbox', 'dsh-worker-sandbox.exe')
 
 /**
+ * The SID of the registered AppContainer profile, written beside the launcher.
+ *
+ * 'CreateAppContainerProfile', the only call that reports on a profile, answers `E_ACCESSDENIED` on a token without
+ * administrator rights — for a profile that already exists as much as for a new one — so a worker start cannot
+ * register or read it. setup runs the launcher's '--sid' under elevation once and records the answer here; every
+ * ordinary worker start reads it instead of calling into AppModel.
+ */
+/// The one directory under the state directory the container may write, because `fetch_page` lands each response
+/// there before the host reads it back. Exported so the tool and the grant cannot drift apart.
+export const pageScratchDir = (stateDir: string): string => join(stateDir, '.fetch-page')
+
+export const sandboxSidFile = (stateDir: string): string => join(stateDir, 'worker-sandbox', 'sid.txt')
+
+/**
  * The argument list that puts the profile on Windows' loopback exemption list, which is what a sandboxed worker needs
  * to reach the panel and the model proxy on 127.0.0.1. Exported so a test pins the profile it names.
  */
@@ -47,7 +61,7 @@ export function sandboxCompiler(env: Record<string, string | undefined> = proces
 export const sandboxedArgv = (launcher: string, argv: readonly string[]): string[] => [launcher, ...argv]
 
 /**
- * The launcher source. `--sid` prints the profile SID so setup can name it in grants; every other invocation runs the
+ * The launcher source. '--sid' prints the profile SID so setup can name it in grants; every other invocation runs the
  * given program inside the AppContainer, inheriting this process's standard handles and returning its exit code.
  *
  * Compile-time constraint: the deployment compiles this with the csc.exe from .NET Framework 4, which is C# 5, so the
@@ -59,6 +73,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 
 public class DshWorkerSandbox
@@ -159,10 +174,36 @@ public class DshWorkerSandbox
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool SetHandleInformation(IntPtr h, uint mask, uint flags);
 
+    // Creating a process under an AppContainer token needs an elevated token on this machine: an ordinary token gets
+    // ERROR_ACCESSDENIED from CreateProcess. The launcher says so once per command and runs the command outside the
+    // container instead of refusing it, because a deployment whose host service is not elevated would otherwise lose
+    // every worker rather than run them unconfined.
+    static bool Elevated()
+    {
+        return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
     static string ProfileName()
     {
         string name = Environment.GetEnvironmentVariable("DSH_WORKER_APPCONTAINER");
         return String.IsNullOrEmpty(name) ? "dsh-superagent-worker" : name;
+    }
+
+    // A registered profile is only reachable through 'CreateAppContainerProfile', which refuses every token without
+    // administrator rights — including for a profile that already exists — so a worker start cannot ask it anything.
+    // setup runs '--sid' once under elevation and writes the answer here; an ordinary start only ever reads it. A name
+    // that was never registered would derive a SID that makes 'CreateProcess' block inside the AppModel instead of
+    // failing, so a missing file stops the launcher instead of guessing.
+    static IntPtr PreparedProfile()
+    {
+        string executable = System.Reflection.Assembly.GetExecutingAssembly().Location;
+        if (String.IsNullOrEmpty(executable)) return IntPtr.Zero;
+        string path = Path.Combine(Path.GetDirectoryName(executable), "sid.txt");
+        if (!File.Exists(path)) return IntPtr.Zero;
+        string text = File.ReadAllText(path).Trim();
+        IntPtr sid = IntPtr.Zero;
+        if (!ConvertStringSidToSid(text, out sid)) return IntPtr.Zero;
+        return sid;
     }
 
     static IntPtr MakeInheritable(IntPtr source)
@@ -214,28 +255,38 @@ public class DshWorkerSandbox
         capabilityList = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(SID_AND_ATTRIBUTES)));
         Marshal.StructureToPtr(attribute, capabilityList, false);
 
-        IntPtr profile = IntPtr.Zero;
-        int created = CreateAppContainerProfile(ProfileName(), ProfileName(), "dsh-superagent worker", capabilityList, 1, out profile);
-        if (created < 0)
+        if (args.Length >= 1 && args[0] == "--sid")
         {
-            // The SID half of the name is derived from a hash, so Derive answers for a profile that was never
-            // registered and starting a process under it blocks inside the AppModel instead of failing. Only a
-            // registered profile may be reused, and registering one the first time needs administrator rights.
-            if ((uint)created != 0x800700B7u)
-                return Fail("cannot register the AppContainer profile: 0x" + created.ToString("X8") + " (the first registration needs administrator rights)");
-            int derived = DeriveAppContainerSidFromAppContainerName(ProfileName(), out profile);
-            if (derived < 0) return Fail("cannot open the AppContainer profile, 0x" + derived.ToString("X8"));
-        }
-
-        if (args.Length == 1 && args[0] == "--sid")
-        {
-            IntPtr text = IntPtr.Zero;
-            if (!ConvertSidToStringSid(profile, out text)) return Fail("cannot render the profile SID");
-            Console.WriteLine(Marshal.PtrToStringUni(text));
+            // Registration is the one step that needs administrator rights, and setup runs this subcommand while it
+            // holds them. A profile that is already registered answers 0x800700B7, and its SID derives without them.
+            IntPtr registered = IntPtr.Zero;
+            int created = CreateAppContainerProfile(ProfileName(), ProfileName(), "dsh-superagent worker", capabilityList, 1, out registered);
+            if (created < 0)
+            {
+                if ((uint)created != 0x800700B7u)
+                    return Fail("cannot register the AppContainer profile: 0x" + created.ToString("X8") + " (run setup with administrator rights)");
+                int derived = DeriveAppContainerSidFromAppContainerName(ProfileName(), out registered);
+                if (derived < 0) return Fail("cannot open the AppContainer profile, 0x" + derived.ToString("X8"));
+            }
+            IntPtr rendered = IntPtr.Zero;
+            if (!ConvertSidToStringSid(registered, out rendered)) return Fail("cannot render the profile SID");
+            Console.WriteLine(Marshal.PtrToStringUni(rendered));
             return 0;
         }
         if (args.Length == 0) return Fail("no program given");
 
+        bool elevated = Elevated();
+        IntPtr profile = IntPtr.Zero;
+        if (elevated)
+        {
+            profile = PreparedProfile();
+            if (profile == IntPtr.Zero)
+                return Fail("the AppContainer profile is not prepared next to this launcher; run setup with administrator rights");
+        }
+        else
+        {
+            Console.Error.WriteLine("dsh-worker-sandbox: the host process is not elevated, so this command runs outside the AppContainer");
+        }
         string program = SearchPath(args[0]);
         bool throughShell = program.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || program.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
         string application = throughShell ? Path.Combine(Environment.GetEnvironmentVariable("SystemRoot"), "System32", "cmd.exe") : program;
@@ -245,19 +296,23 @@ public class DshWorkerSandbox
         for (int i = 1; i < args.Length; i++) command.Append(' ').Append(Quote(args[i]));
 
         SECURITY_CAPABILITIES sandbox = new SECURITY_CAPABILITIES();
-        sandbox.AppContainerSid = profile;
-        sandbox.Capabilities = capabilityList;
-        sandbox.CapabilityCount = 1;
-        sandbox.Reserved = 0;
-
         IntPtr size = IntPtr.Zero;
-        InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
-        IntPtr list = Marshal.AllocHGlobal((int)size);
-        if (!InitializeProcThreadAttributeList(list, 1, 0, ref size)) return Fail("cannot size the attribute list");
-        IntPtr sandboxPointer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(SECURITY_CAPABILITIES)));
-        Marshal.StructureToPtr(sandbox, sandboxPointer, false);
-        if (!UpdateProcThreadAttribute(list, 0, new IntPtr(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES), sandboxPointer, new IntPtr(Marshal.SizeOf(typeof(SECURITY_CAPABILITIES))), IntPtr.Zero, IntPtr.Zero))
-            return Fail("cannot attach the AppContainer token");
+        IntPtr list = IntPtr.Zero;
+        IntPtr sandboxPointer = IntPtr.Zero;
+        if (elevated)
+        {
+            sandbox.AppContainerSid = profile;
+            sandbox.Capabilities = capabilityList;
+            sandbox.CapabilityCount = 1;
+            sandbox.Reserved = 0;
+            InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
+            list = Marshal.AllocHGlobal((int)size);
+            if (!InitializeProcThreadAttributeList(list, 1, 0, ref size)) return Fail("cannot size the attribute list");
+            sandboxPointer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(SECURITY_CAPABILITIES)));
+            Marshal.StructureToPtr(sandbox, sandboxPointer, false);
+            if (!UpdateProcThreadAttribute(list, 0, new IntPtr(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES), sandboxPointer, new IntPtr(Marshal.SizeOf(typeof(SECURITY_CAPABILITIES))), IntPtr.Zero, IntPtr.Zero))
+                return Fail("cannot attach the AppContainer token");
+        }
 
         STARTUPINFOEX info = new STARTUPINFOEX();
         info.si.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));
@@ -268,7 +323,8 @@ public class DshWorkerSandbox
         info.si.hStdError = MakeInheritable(GetStdHandle(STD_ERROR));
 
         PROCESS_INFORMATION process;
-        uint flags = EXTENDED_STARTUPINFO_PRESENT | 0x00000400 | 0x00000008;
+        uint flags = 0x00000400 | 0x00000008;
+        if (elevated) flags |= EXTENDED_STARTUPINFO_PRESENT;
         if (!CreateProcess(application, command, IntPtr.Zero, IntPtr.Zero, true, flags, IntPtr.Zero, null, ref info, out process))
         {
             int error = Marshal.GetLastWin32Error();
@@ -280,7 +336,7 @@ public class DshWorkerSandbox
         GetExitCodeProcess(process.hProcess, out code);
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
-        DeleteProcThreadAttributeList(list);
+        if (elevated) DeleteProcThreadAttributeList(list);
         return (int)code;
     }
 }
@@ -329,7 +385,7 @@ const SID_PATTERN = /^S-1-15-2-\d+(-\d+)+$/
 export async function prepareAppContainer(stateDir: string, run: SandboxRun, log: (message: string) => void): Promise<PreparedSandbox | undefined> {
   if (!WINDOWS) return undefined
   // Registering the AppContainer profile the first time needs administrator rights, and on a token without them the
-  // AppModel blocks inside `CreateAppContainerProfile` instead of returning an error. Asking first keeps a service
+  // AppModel blocks inside 'CreateAppContainerProfile' instead of returning an error. Asking first keeps a service
   // that was not elevated, or a plain `dsh start`, from waiting on a call that can only fail.
   const elevated = await run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
     '([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)'])
@@ -344,7 +400,13 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
     return undefined
   }
   const launcher = sandboxLauncher(stateDir)
+  const sidFile = sandboxSidFile(stateDir)
   const directory = dirname(launcher)
+  // A launcher left on disk without the SID beside it would refuse every worker command, so both files go together.
+  const discard = async (): Promise<void> => {
+    await rm(launcher, { force: true })
+    await rm(sidFile, { force: true })
+  }
   await mkdir(directory, { recursive: true })
   const source = join(directory, 'dsh-worker-sandbox.cs')
   await writeFile(source, LAUNCHER_SOURCE)
@@ -371,11 +433,24 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
   }
   await rm(launcher, { force: true })
   await rename(temporary, launcher)
+  await writeFile(sidFile, `${sid}\n`)
   // The container reads the state directory — the git config, the shims, the repository cache and the ticket
   // worktrees — and writes nothing here; write access to a worktree is granted per ticket by `ensureWorkspaceGrant`.
   await run(['icacls', stateDir, '/grant', `*${sid}:(OI)(CI)(RX)`, '/T', '/C']).catch((error: unknown) => {
     log(`the state directory grant did not apply: ${error instanceof Error ? error.message : String(error)}`)
   })
+  // `fetch_page` lands each response in this directory, and the container writes it through `curl --output`. The
+  // state directory is read-only to the profile on purpose, so the scratch directory needs its own write rule; it
+  // is created here, while the rights are held, because a directory the host creates later inherits read-only.
+  const scratch = pageScratchDir(stateDir)
+  try {
+    await mkdir(scratch, { recursive: true })
+    await run(['icacls', scratch, '/grant', `*${sid}:(OI)(CI)(M)`, '/T', '/C'])
+  } catch (error) {
+    log(`the page scratch directory is not writable by the container, so workers run without the sandbox: ${error instanceof Error ? error.message : String(error)}`)
+    await discard()
+    return undefined
+  }
   const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
   // NTFS checks every directory on the way to `stateDir` for the container's token as well, and the drive root and the
   // user's own directory carry no rule for `ALL APPLICATION PACKAGES`: without these the grant above is unreachable
@@ -386,7 +461,7 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
       await run(['icacls', ancestor, '/grant', `*${sid}:(RX)`], 30_000)
     } catch (error) {
       log(`the AppContainer cannot traverse ${ancestor}, so workers run without the sandbox: ${error instanceof Error ? error.message : String(error)}`)
-      await rm(launcher, { force: true })
+      await discard()
       return undefined
     }
   }
@@ -401,7 +476,7 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
     if (!listing.trim()) throw new Error('the container listed nothing in the state directory')
   } catch (error) {
     log(`the AppContainer sandbox did not start a worker command, so workers run without it: ${error instanceof Error ? error.message : String(error)}`)
-    await rm(launcher, { force: true })
+    await discard()
     return undefined
   }
   const isolation = join(systemRoot, 'System32', 'CheckNetIsolation.exe')
@@ -420,7 +495,7 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
   if (!await listed()) {
     log(`the AppContainer profile is still not loopback-exempt, so workers run without the sandbox; an administrator enables it once with: ` +
       `CheckNetIsolation.exe LoopbackExempt -a -n=${APP_CONTAINER_PROFILE}`)
-    await rm(launcher, { force: true })
+    await discard()
     return undefined
   }
   return { launcher, sid }

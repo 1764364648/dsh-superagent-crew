@@ -14,6 +14,7 @@ import type { Build } from '../../executor/build.ts'
 import type { MemoryService, MemoryLayer } from '../memory.ts'
 import type { KnowledgeIndex } from '../knowledge.ts'
 import type { RoleProfile } from '../projects.ts'
+import { fetchPageTool, type FetchPageHost } from './fetch-page.ts'
 import { AcknowledgementSchema, readTool, tool, type Tool } from './tool.ts'
 
 /** What submitting screenshots returned: how many were stored, where they now live, and why this ticket needed them. */
@@ -50,6 +51,8 @@ export interface ExecutorToolsHost {
   readonly evidence: Pick<ScreenshotHost, 'submit' | 'required'>
   /** Validates and stores a reviewer's structured blind-review result where the project gate reads it. */
   readonly review: { submit: (ticketId: string, input: unknown) => { saved: true; path: string; pass: 1 | 2; checklist: 'correctness' | 'spec' } }
+  /** The sandboxed page reader: `curl` runs through `runAsWorker`, so its connection cannot leave the sandbox's rules. */
+  readonly fetchPage: FetchPageHost
   /** Only a code-review ticket may submit a review result; other workers do not get the tool. */
   readonly isReviewTicket: (ticketId: string) => boolean
   /** The host's own red/green run of a falsify suite; offered only to the falsify stage. */
@@ -64,11 +67,12 @@ export interface ExecutorToolsHost {
 export const EXECUTOR_TOOL_NAMES = ['orchestrator_verify', 'orchestrator_build', 'orchestrator_read', 'orchestrator_evidence', 'orchestrator_review_submit',
   'orchestrator_falsify',
   'orchestrator_memory', 'orchestrator_knowledge', 'orchestrator_ack', 'orchestrator_thread_unrelated', 'orchestrator_thread_follow',
-  'orchestrator_trigger_handback', 'orchestrator_report'] as const
+  'orchestrator_trigger_handback', 'orchestrator_report', 'fetch_page'] as const
 
 export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
   const ticketId = ticket.id
   return [
+    fetchPageTool(host.fetchPage),
     ...host.build?.enabled(ticketId) ? [tool({
       name: 'orchestrator_build',
       description: 'Run this project\'s operator-configured build on the host in this ticket worktree and return the real exit status and output. Use it instead of running the compiler yourself: the Windows ACL sandbox cannot create the pipes Java/Gradle need. A failed build is returned as ok=false with its output; fix the cause, commit, and run it again.',
