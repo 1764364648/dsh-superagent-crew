@@ -61,7 +61,7 @@ jobs:
             exit 0
           fi
           pnpm role:live
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: role-live-baseline
@@ -90,7 +90,7 @@ jobs:
         run: pnpm licenses:check
       - name: Local secret heuristic
         run: pnpm secrets:check
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sbom-cyclonedx
           path: sbom.json
