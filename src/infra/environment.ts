@@ -327,7 +327,11 @@ export async function runAsWorker(subprocess: SubprocessRuntime, argv: string[],
   const read = (reader: SubprocessOutputReader | undefined): string => reader?.readFrom(0).text ?? ''
   if (exitCode === 0) return read(handle.collected.stdout)
   const ended = exitCode === null ? 'was stopped before it finished' : `exited with ${exitCode}`
-  throw new CliError(read(handle.collected.stderr).trim() || `${argv.join(' ')} ${ended}`, undefined, exitCode ?? undefined)
+  // Native tools like icacls report their reason on stdout and leave stderr empty, so a message built from stderr
+  // alone said only "exited with 1" and hid the cause. Prefer whichever stream actually carries text.
+  const stderr = read(handle.collected.stderr).trim()
+  const stdout = read(handle.collected.stdout).trim()
+  throw new CliError(stderr || stdout || `${argv.join(' ')} ${ended}`, undefined, exitCode ?? undefined)
 }
 
 /** Verifies that worker git invocations resolve the deployment's GitHub credential helper. */

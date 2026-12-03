@@ -250,9 +250,34 @@ public class DshWorkerSandbox
         return copy;
     }
 
+    // Windows splits a command line by its own rules: an argument survives intact only when it is wrapped in
+    // quotes and every quote inside it is escaped for the recipient's parser. Quoting on spaces alone handed a
+    // -Command string to pwsh with its quotes eaten, so Write-Output ("LAD=" + $x) arrived as Write-Output
+    // (LAD= + $x) and failed to parse. This is the standard CommandLineToArgvW inverse.
     static string Quote(string value)
     {
-        return value.IndexOf(' ') >= 0 ? "\"" + value + "\"" : value;
+        if (value.Length > 0 && value.IndexOfAny(new char[] { ' ', '\t', '\n', '\v', '"' }) < 0) return value;
+        StringBuilder quoted = new StringBuilder();
+        quoted.Append('"');
+        int backslashes = 0;
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            if (c == '\\') { backslashes++; continue; }
+            if (c == '"')
+            {
+                quoted.Append('\\', backslashes * 2 + 1);
+                quoted.Append('"');
+                backslashes = 0;
+                continue;
+            }
+            if (backslashes > 0) quoted.Append('\\', backslashes);
+            backslashes = 0;
+            quoted.Append(c);
+        }
+        if (backslashes > 0) quoted.Append('\\', backslashes * 2);
+        quoted.Append('"');
+        return quoted.ToString();
     }
 
     static string SearchPath(string program)
@@ -439,8 +464,12 @@ const SID_PATTERN = /^S-1-15-2-\d+(-\d+)+$/
 export async function prepareAppContainer(stateDir: string, run: SandboxRun, log: (message: string) => void): Promise<PreparedSandbox | undefined> {
   if (!WINDOWS) return undefined
   const withoutSandbox = (reason: string): undefined => {
+    // The setup problem code collapses every cause into one message, so a missing compiler and a failed smoke test
+    // used to look identical from the panel. Log the real reason before deciding.
+    process.stderr.write(`dsh-superagent: sandbox unavailable: ${reason}\n`)
+    log(`sandbox unavailable: ${reason}`)
     if (sandboxOptOut()) {
-      log(`${reason}; DSH_SANDBOX=off, so workers run without the sandbox`)
+      log('DSH_SANDBOX=off, so workers run without the sandbox')
       return undefined
     }
     throw new SandboxUnavailableError(`${reason}; set DSH_SANDBOX=off to run workers unconfined on purpose`)
@@ -450,7 +479,12 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
   // that was not elevated, or a plain `dsh start`, from waiting on a call that can only fail.
   const elevated = await run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
     '([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)'])
-    .then(output => output.trim()).catch(() => 'False')
+    .then(output => output.trim())
+    .catch((error: unknown) => {
+      process.stderr.write(`dsh-superagent: elevation probe threw: ${error instanceof Error ? error.message : String(error)}\n`)
+      return 'False'
+    })
+  process.stderr.write(`dsh-superagent: elevation probe returned [${elevated}]\n`)
   if (elevated !== 'True') return withoutSandbox(
     'the host service does not hold administrator rights, so no worker command can be confined to the AppContainer; start the service elevated')
   const compiler = sandboxCompiler()
@@ -473,7 +507,10 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
     if (!sid || proven?.sid !== sid || proven.source !== launcherFingerprint()) return undefined
     try {
       await run([launcher, 'git', '--version'])
-      const listing = await run([launcher, join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'), '/d', '/c', `dir /b "${stateDir}"`])
+      // `dir` reads the working directory the run already sets. Passing the path here failed twice over: cmd
+      // treats `D:/...` as a switch and reports "the filename, directory name, or volume label syntax is
+      // incorrect", and a quoted path would need cmd's own escaping rather than the C runtime's.
+      const listing = await run([launcher, join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'), '/d', '/c', 'dir /b'])
       if (!listing.trim()) throw new Error('the container listed nothing in the state directory')
     } catch (error) {
       log(`the launcher on disk no longer starts a worker command, so it is rebuilt: ${error instanceof Error ? error.message : String(error)}`)
@@ -538,7 +575,10 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
   const root = ancestors[ancestors.length - 1]
   for (const ancestor of ancestors) {
     try {
-      await run(['icacls', ancestor, '/grant', `*${sid}:(RX)`], 30_000)
+      // icacls reads a forward slash as the start of one of its own options, so `D:/dsh-superagent` arrives as
+      // `D:` plus the flag `/dsh-superagent` and exits 1 without touching an ACL. Native tools get native paths.
+      const target = ancestor.replace(/\//g, '\\')
+      await run(['icacls', target, '/grant', `*${sid}:(RX)`], 30_000)
     } catch (error) {
       // The drive root usually already lets every package traverse `\`, and `icacls` on it can block for minutes on a
       // busy volume. A failure there is left to the smoke test below — which is what actually decides whether the
@@ -557,7 +597,7 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
   // deployment is still denied. Any failure keeps the sandbox off instead of breaking every worker.
   try {
     await run([launcher, 'git', '--version'])
-    const listing = await run([launcher, join(systemRoot, 'System32', 'cmd.exe'), '/d', '/c', `dir /b "${stateDir}"`])
+    const listing = await run([launcher, join(systemRoot, 'System32', 'cmd.exe'), '/d', '/c', 'dir /b'])
     if (!listing.trim()) throw new Error('the container listed nothing in the state directory')
   } catch (error) {
     await discard()

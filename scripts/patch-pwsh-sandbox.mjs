@@ -20,6 +20,9 @@ import { copyFileSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 
 const MARK = '// DSH_APPCONTAINER_PATCH'
 const DSH_ENTRY = 'C:/Users/Admin/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh/lib/bin.js'
+// Written in, not read from the environment: the point is that a command cannot
+// opt out of the container just because a variable is missing.
+const LAUNCHER = 'D:/dsh-superagent/home/state/superagent/worker-sandbox/dsh-worker-sandbox.exe'
 
 const requireFromDsh = createRequire(DSH_ENTRY)
 const target = requireFromDsh.resolve('@deepseek-ai/dsh-pwsh-sandbox')
@@ -52,12 +55,13 @@ const override = `${anchor}
 \t* ${MARK} — a full-access command is spawned in the host token, which can read every file the service can read.
 \t* Prefixing the launcher hands it to the AppContainer instead, whose SID holds no grant on the user profile.
 \t* Only that mode is rewritten: the ACL modes already wrap their own argv and must not be nested.
+\t* The launcher path is written in rather than read from the environment, so no missing variable can
+\t* silently send a command back to the host token. The launcher itself refuses to run un-elevated (125).
 \t*/
 \targv(spec) {
 \t\tconst base = super.argv(spec);
-\t\tconst launcher = process.env.DSH_APPCONTAINER_LAUNCHER;
-\t\tif (!launcher || spec.sandboxPolicy?.mode !== "danger-full-access") return base;
-\t\treturn [launcher, "--cwd", spec.workdir, ...base];
+\t\tif (spec.sandboxPolicy?.mode !== "danger-full-access") return base;
+\t\treturn [${JSON.stringify(LAUNCHER)}, "--cwd", spec.workdir, ...base];
 \t}`
 
 const patched = source.replace(anchor, override)
