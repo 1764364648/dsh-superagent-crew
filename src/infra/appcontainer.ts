@@ -10,7 +10,7 @@
  * The launcher is a small C# program compiled by `setup` with the csc.exe that every Windows install carries; no
  * extra toolchain is downloaded. On platforms other than Windows this module is inert.
  */
-import { join, dirname } from 'node:path'
+import { join, dirname, win32 } from 'node:path'
 import { existsSync } from 'node:fs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 
@@ -287,7 +287,26 @@ public class DshWorkerSandbox
 `
 
 /** A worker command runner: resolves with the combined output, rejects with `CliError` on a non-zero exit. */
-export type SandboxRun = (argv: string[]) => Promise<string>
+export type SandboxRun = (argv: string[], timeoutMs?: number) => Promise<string>
+
+/**
+ * Every directory between a path and its drive root, root included, e.g.
+ * `C:\Users\Admin\.dsh` → `C:\Users\Admin`, `C:\Users`, `C:\`.
+ *
+ * NTFS checks each of these for traverse rights when the container opens a file under `stateDir`. None of them carry
+ * `ALL APPLICATION PACKAGES`, so `setup` grants each one a traverse-only rule; without it the grant on `stateDir`
+ * itself is unreachable and every worker command dies with `Permission denied`.
+ */
+export function ancestorsOf(directory: string): string[] {
+  const result: string[] = []
+  let current = win32.dirname(directory)
+  while (win32.dirname(current) !== current) {
+    result.push(current)
+    current = win32.dirname(current)
+  }
+  result.push(current)
+  return result
+}
 
 export interface PreparedSandbox {
   /** The compiled launcher every worker command goes through. */
@@ -357,17 +376,34 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
   await run(['icacls', stateDir, '/grant', `*${sid}:(OI)(CI)(RX)`, '/T', '/C']).catch((error: unknown) => {
     log(`the state directory grant did not apply: ${error instanceof Error ? error.message : String(error)}`)
   })
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+  // NTFS checks every directory on the way to `stateDir` for the container's token as well, and the drive root and the
+  // user's own directory carry no rule for `ALL APPLICATION PACKAGES`: without these the grant above is unreachable
+  // and every worker command fails with `Permission denied`. Traverse only, no inheritance, so the state directory's
+  // own rule stays the one that decides what the container reads under it.
+  for (const ancestor of ancestorsOf(stateDir)) {
+    try {
+      await run(['icacls', ancestor, '/grant', `*${sid}:(RX)`], 30_000)
+    } catch (error) {
+      log(`the AppContainer cannot traverse ${ancestor}, so workers run without the sandbox: ${error instanceof Error ? error.message : String(error)}`)
+      await rm(launcher, { force: true })
+      return undefined
+    }
+  }
   // Starting `git` under the profile token is the proof that matters: it is the one program no worker runs without,
   // and it fails when the profile was never registered, when a directory on the way to it denies the container, or
-  // when the AppModel refuses the token. Any of those keeps the sandbox off instead of breaking every worker.
+  // when the AppModel refuses the token. Listing the state directory proves the same token reaches the files a worker
+  // actually works on — `git --version` alone passes on an install under Program Files while every path under the
+  // deployment is still denied. Any failure keeps the sandbox off instead of breaking every worker.
   try {
     await run([launcher, 'git', '--version'])
+    const listing = await run([launcher, join(systemRoot, 'System32', 'cmd.exe'), '/d', '/c', `dir /b "${stateDir}"`])
+    if (!listing.trim()) throw new Error('the container listed nothing in the state directory')
   } catch (error) {
     log(`the AppContainer sandbox did not start a worker command, so workers run without it: ${error instanceof Error ? error.message : String(error)}`)
     await rm(launcher, { force: true })
     return undefined
   }
-  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
   const isolation = join(systemRoot, 'System32', 'CheckNetIsolation.exe')
   const listed = async (): Promise<boolean> => {
     const listing = await run([isolation, 'LoopbackExempt', '-s']).catch(() => '')

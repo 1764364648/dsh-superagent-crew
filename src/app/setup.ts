@@ -94,7 +94,7 @@ export class Setup {
     // names a program that exists. It is built with the service's own authority (`host: true`): compiling, reading the
     // profile SID and writing the state directory grant are all outside what a worker token may do.
     await prepareAppContainer(machine.stateDir,
-      argv => runAsWorker(context.subprocess, argv, machine.stateDir, AbortSignal.any([lifetime, AbortSignal.timeout(180_000)]), undefined, { host: true }),
+      (argv, timeoutMs = 180_000) => runAsWorker(context.subprocess, argv, machine.stateDir, AbortSignal.any([lifetime, AbortSignal.timeout(timeoutMs)]), undefined, { host: true }),
       message => context.logger.warn('dsh-superagent: %s', message))
     this.restoreEnvironment = applyEnvironment(this.variables, machine.stateDir, this.path)
     await verifyEnvironment(resolved, context.subprocess, lifetime).catch((error: unknown) => {

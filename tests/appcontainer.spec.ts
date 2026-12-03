@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { APP_CONTAINER_PROFILE, INTERNET_CLIENT, LAUNCHER_SOURCE, loopbackExemptArgv, sandboxCompiler, sandboxLauncher, sandboxedArgv }
+import { ancestorsOf, APP_CONTAINER_PROFILE, INTERNET_CLIENT, LAUNCHER_SOURCE, loopbackExemptArgv, sandboxCompiler, sandboxLauncher, sandboxedArgv }
   from '../src/infra/appcontainer.ts'
 import { workspaceGrantScript } from '../src/infra/environment.ts'
 
@@ -37,6 +37,12 @@ describe('AppContainer launcher', () => {
 
   it('exempts the profile from loopback, which is how a sandboxed worker still reaches the panel on 127.0.0.1', () => {
     expect(loopbackExemptArgv()).toEqual(['LoopbackExempt', '-a', `-n=${APP_CONTAINER_PROFILE}`])
+  })
+
+  it('names every directory between the state directory and the drive root, so each one can be granted traverse', () => {
+    expect(ancestorsOf('C:\\Users\\Admin\\.dsh')).toEqual(['C:\\Users\\Admin', 'C:\\Users', 'C:\\'])
+    expect(ancestorsOf('D:\\work\\state')).toEqual(['D:\\work', 'D:\\'])
+    expect(ancestorsOf('C:\\state')).toEqual(['C:\\'])
   })
 })
 
