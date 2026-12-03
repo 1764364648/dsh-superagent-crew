@@ -215,18 +215,27 @@ Set-Content -LiteralPath 'D:\dsh-superagent\repo\sandbox-probe.txt' -Value 'insi
 
 第三行是关键：收紧档位对读没有作用，只有 AppContainer 这一层的 SID 不在用户 profile 的 ACL 里。所以补丁把满权分支也接进去。
 
-`scripts/patch-pwsh-sandbox.mjs` 在 `SandboxPwshExecutor` 上加一个 `argv` override：`DSH_APPCONTAINER_LAUNCHER` 指向 launcher 且该次调用解析为 `danger-full-access` 时，argv 变成 `launcher --cwd <workdir> pwsh ...`。另两个档位不动，免得把 ACL runner 套在 launcher 外面。
+`scripts/patch-pwsh-sandbox.mjs` 在 `SandboxPwshExecutor` 上加一个 `argv` override：该次调用解析为 `danger-full-access` 时，argv 变成 `launcher --cwd <workdir> pwsh ...`。另两个档位不动，免得把 ACL runner 套在 launcher 外面。
 
-默认关，不设环境变量就是上游行为：
+launcher 路径**写死在补丁里**，不读环境变量——否则漏设一个变量就能让命令悄悄回到宿主令牌。要关只能改代码或还原 `.orig`。
 
-```powershell
-$env:DSH_APPCONTAINER_LAUNCHER = 'D:\dsh-superagent\home\state\superagent\worker-sandbox\dsh-worker-sandbox.exe'
+superagent 的 `cordis.patch.yml` 因此钉两件事：
+
+```yaml
+- id: sandbox-policy
+  config:
+    mode: danger-full-access
+- id: approval
+  config:
+    policy: never
 ```
+
+名义全权、实际关进容器。审批关掉是因为「摘笼子」这个动作不再存在：命令一出生就在容器里，没有「放出去」那一步。
 
 代价：
 
-- 非提权进程里 launcher 直接退 125，命令全失败。`headless` / `web` 默认非提权，所以只在提权会话里开。
-- 容器默认只有 `stateDir` 的读权，写要单独授。要让它在某个目录写代码，得 `icacls` 授 `(OI)(CI)(M)`。
+- 非提权进程里 launcher 直接退 125，命令全失败，所以服务必须提权启动（`windows-service.ps1` 本来就是 `RunAs` 自重跑）。
+- 容器得能读能写才谈得上干活。当前授权：`stateDir` `(OI)(CI)(RX)`、`work` `(OI)(CI)(M)`、`repo` `(OI)(CI)(RX)`、`repo\.git` `(OI)(CI)(M)`。`home` 和 launcher 目录保持只读——给写权等于让模型改自己的沙箱配置或替换 launcher。
 - `npm i` / `dsh plugin install` 会把补丁冲掉，升级后重跑 `node scripts/patch-pwsh-sandbox.mjs`；`--check` 返回 1 即表示当前未打。
 
 launcher 本身的两处修正（`src/infra/appcontainer.ts`）：
@@ -241,6 +250,19 @@ launcher 本身的两处修正（`src/infra/appcontainer.ts`）：
 whoami                     → desktop-93plj4i\admin   exit 0
 Test-Path '<chrome cookies>'→ False            exit 1  Access is denied
 ```
+
+### 2026-12-04：四个让容器起不来的 bug
+
+补丁写死之后第一次重启，服务停在 `runtime paused`，面板报 `sandboxUnavailable：The host service lacks administrator rights`。这句是兜底文案——`src/setup.ts` 把所有沙箱失败都映射成同一个 problem code，真原因全被吞掉。逐个挖出来是四个：
+
+1. **launcher 的 `Quote()` 只按空格加引号，不转义参数内部的引号。** pwsh 的 `-Command` 通篇是引号，拼成命令行后被 Windows 解析器当分组符吃掉：`Write-Output ("LAD=" + $x)` 到 pwsh 手里变成 `Write-Output (LAD= + $x)`，报 `The term 'LAD=' is not recognized`。改成 `CommandLineToArgvW` 的逆向转义（反斜杠计数 + `\"`）。
+2. **`icacls` 收到正斜杠路径。** `stateDir` 配置写的是 `D:/dsh-superagent/...`，`ancestorsOf` 原样保留，于是 `icacls D:/dsh-superagent /grant ...` 把 `/dsh-superagent` 当成自己的开关，exit 1 且 stderr 为空。授 ACL 前统一转反斜杠。
+3. **smoke test 把路径塞给 `cmd /c dir`。** 同一个正斜杠问题，cmd 报 `The filename, directory name, or volume label syntax is incorrect`。改成 `dir /b`，用 `run` 已经设好的工作目录。
+4. **失败时只读 stderr。** `icacls` 的原因打在 stdout 上，于是一路只看到 `exited with 1`。`runAsWorker` 现在优先带回有内容的那条流，`withoutSandbox` 也先把真实原因写进 stderr 再抛。
+
+第 2 条一直存在，只是每次启动都命中 `reuse()`（`ready.json` 的指纹匹配就跳过授权），直到改了 launcher 源码让指纹变化，才第一次走完整授权路径、第一次踩到它。
+
+修完后的验证：`runtime ready — Orchestrator is ready`，exit 0，走的是完整授权 + smoke test 而非 `reuse()` 快路径。smoke test 本身就是让 launcher 在容器里跑 `git --version` 和 `cmd /c dir`，它通过等于容器里真的能起进程、能拿到 stdout。
 
 ## 限制
 
