@@ -19,7 +19,7 @@ beforeEach(() => {
 })
 afterEach(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
 
-const ticket = (id: string, workspace = 'D:\\work'): Ticket => ({
+const ticket = (id: string, workspace = join(tmpdir(), 'dsh-work')): Ticket => ({
   id, title: `ticket ${id}`, decisionId: `d-${id}`,
   mandate: { strength: 'explicit', policyVersion: 'mandate-v3', basis: { via: 'listed' },
     actor: { source: 'chat', id: 'Admin' }, scope: '' },
@@ -39,10 +39,13 @@ it('registers a worker, refreshes its heartbeat, retires it, and marks a missing
 })
 
 it('denies a write outside the ticket workspace, denies credentials, and holds publishing for approval', () => {
-  store.tickets.save(ticket('p1', 'D:\\work'))
-  expect(governance.policyGate('p1', 'write', { path: 'D:\\outside\\x.ts' })).toMatchObject({ action: 'deny', rule: { id: 'workspace-write' } })
-  expect(governance.policyGate('p1', 'write', { path: 'D:\\work\\src\\x.ts' })).toMatchObject({ action: 'allow' })
-  expect(governance.policyGate('p1', 'read', { path: 'D:\\work\\.env' })).toMatchObject({ action: 'deny', rule: { id: 'credential-files' } })
+  // Paths are built with the platform's own separators: the rule compares them the way the platform's `node:path` does,
+  // so a Windows-form literal would name a different location on POSIX.
+  const work = join(directory, 'work')
+  store.tickets.save(ticket('p1', work))
+  expect(governance.policyGate('p1', 'write', { path: join(directory, 'outside', 'x.ts') })).toMatchObject({ action: 'deny', rule: { id: 'workspace-write' } })
+  expect(governance.policyGate('p1', 'write', { path: join(work, 'src', 'x.ts') })).toMatchObject({ action: 'allow' })
+  expect(governance.policyGate('p1', 'read', { path: join(work, '.env') })).toMatchObject({ action: 'deny', rule: { id: 'credential-files' } })
   expect(governance.commandGate('p1', 'bash', { command: 'npm publish' })).toContain('1 approver(s)')
   expect(governance.approvals().find(item => item.state === 'pending')).toMatchObject({ category: 'publish', requiredApprovals: 1 })
   const first = governance.policyConfig().version

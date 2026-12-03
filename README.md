@@ -83,7 +83,9 @@ pnpm check
 
 - 静态岗位基线：21/21 岗位，平均 100/100，产物在 [docs/role-baseline.md](docs/role-baseline.md) 与 [docs/role-baseline.json](docs/role-baseline.json)。
 - live 行为基线：21/21 岗位，文本平均 100/100，工具轨迹平均 100/100，84 次调用（63 文本 + 21 轨迹），0 错误；产物在 [docs/role-live-baseline.md](docs/role-live-baseline.md) 与 [docs/role-live-baseline.json](docs/role-live-baseline.json)。
-- 本地 `pnpm check`：typecheck、1538 passed / 11 skipped（共 1549 个用例；跳过的 11 个都依赖 POSIX `sh`/`sleep`/`ps`、chmod 或 symlink，在 Windows 上显式跳过，Linux CI 会跑）、build。
+- 本地 `pnpm check`：typecheck、测试、build 三步。测试基线分平台写，因为 `vitest.config.ts` 在 Windows 上整文件排除 4 个 POSIX 专用套件（`tests/service-script.spec.ts`、`tests/deployment.spec.ts`、`tests/environment.spec.ts`、`tests/sources.spec.ts`）：
+  - Windows：112 个文件、1538 passed / 11 skipped（共 1549 个用例；跳过的 11 个分布在 3 个文件里，用 `skipIf(win32)` 显式跳过，依赖 POSIX `sh`/`sleep`/`ps`、chmod 或 symlink）。
+  - Linux（Debian 12 + Node 22.23 + pnpm 11.7）：116 个文件、1655 passed / 0 skipped。被 Windows 排除的四个套件在这里会真跑——写越界、硬链接别名、shim 拒写这些安全门禁用例只在 Linux 上才被执行，两个平台的数字不能互相替代。
 - 许可证：最近一次 289 个组件，277 allowed，12 个 MPL-2.0 文件级 copyleft，0 forbidden，0 unknown；见 [docs/licenses.md](docs/licenses.md)。
 
 复现命令：

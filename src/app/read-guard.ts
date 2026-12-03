@@ -16,14 +16,15 @@
  * are the documented residue; the token layer and the hand-off hard-link scan cover the rest.
  */
 import { existsSync } from 'node:fs'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { delimiter, isAbsolute, relative, resolve, sep } from 'node:path'
 import { commandWords } from './command-guard.ts'
 import { skillRoots } from './installed-skills.ts'
 
-/** True when `child` is `parent` or lies below it, comparing case-insensitively as Windows does. */
+/** True when `child` is `parent` or lies below it; Windows compares case-insensitively, POSIX case-sensitively. */
 export function within(child: string, parent: string): boolean {
-  const normalized = resolve(child).toLowerCase()
-  const root = resolve(parent).toLowerCase()
+  const fold = (value: string): string => (process.platform === 'win32' ? value.toLowerCase() : value)
+  const normalized = fold(resolve(child))
+  const root = fold(resolve(parent))
   return normalized === root || normalized.startsWith(root.endsWith(sep) ? root : root + sep)
 }
 
@@ -134,9 +135,12 @@ export function forbiddenRead(name: string | undefined, input: unknown, director
  * panel is a skill a worker can actually open. Nothing else under the DSH home is admitted.
  */
 export function systemReadRoots(path: string, nodeExecutable: string, cwd = process.cwd()): string[] {
-  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
-  const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files'
-  return [systemRoot, programFiles, `${programFiles} (x86)`, 'C:\\ProgramData\\Microsoft\\Windows\\WER',
-    resolve(nodeExecutable, '..'), ...path.split(';').filter(entry => isAbsolute(entry)),
+  // The roots a toolchain needs differ per platform; naming Windows directories on POSIX would admit nothing and
+  // hide the ones that matter. `/etc` stays out on purpose: it holds the host's own credentials and ssh material.
+  const system = process.platform === 'win32'
+    ? [process.env.SystemRoot ?? 'C:\\Windows', process.env.ProgramFiles ?? 'C:\\Program Files',
+      `${process.env.ProgramFiles ?? 'C:\\Program Files'} (x86)`, 'C:\\ProgramData\\Microsoft\\Windows\\WER']
+    : ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/opt']
+  return [...system, resolve(nodeExecutable, '..'), ...path.split(delimiter).filter(entry => isAbsolute(entry)),
     ...skillRoots(cwd).map(root => root.path)]
 }

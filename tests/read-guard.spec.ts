@@ -1,6 +1,6 @@
 import { linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { forbiddenRead, namedPaths, systemReadRoots, within } from '../src/app/read-guard.ts'
 import { skillRoots } from '../src/app/installed-skills.ts'
@@ -9,6 +9,8 @@ import { hardLinkedPaths, statusPaths } from '../src/infra/environment.ts'
 const base = mkdtempSync(join(tmpdir(), 'dsh-read-guard-'))
 const worktree = join(base, 'worktree')
 const outside = join(base, 'outside')
+/** A relative path written the way the test platform's shell writes it. */
+const relative = (...parts: string[]): string => parts.join(sep)
 mkdirSync(worktree)
 mkdirSync(outside)
 writeFileSync(join(worktree, 'src.ts'), 'inside\n')
@@ -24,7 +26,7 @@ describe('the read guard', () => {
   })
 
   it('refuses a relative escape and an absolute path to a file that exists outside', () => {
-    expect(forbiddenRead('pwsh', { command: 'Get-Content ..\\outside\\id_rsa' }, worktree)).toContain('may read only inside')
+    expect(forbiddenRead('pwsh', { command: `Get-Content ${relative('..', 'outside', 'id_rsa')}` }, worktree)).toContain('may read only inside')
     const absolute = forbiddenRead('bash', { command: `cat ${join(outside, 'id_rsa')}` }, worktree)!
     expect(absolute).toContain(join(outside, 'id_rsa'))
   })
@@ -34,10 +36,12 @@ describe('the read guard', () => {
     expect(forbiddenRead('bash', { command: 'cat ../outside/missing.txt' }, worktree)).toBeUndefined()
   })
 
-  it('treats a read root outside the worktree as allowed, case-insensitively', () => {
+  it('treats a read root outside the worktree as allowed, comparing case the way the platform does', () => {
     const root = systemReadRoots(process.env.PATH ?? '', process.execPath)[0]!
-    expect(forbiddenRead('bash', { command: `cat ${root}\\win.ini` }, worktree, [root])).toBeUndefined()
-    expect(within(worktree.toUpperCase(), worktree)).toBe(true)
+    expect(forbiddenRead('bash', { command: `cat ${join(root, 'win.ini')}` }, worktree, [root])).toBeUndefined()
+    // Windows folds case; POSIX does not, and treating it as if it did would admit a different directory that merely
+    // differs in case.
+    expect(within(worktree.toUpperCase(), worktree)).toBe(process.platform === 'win32')
     expect(within(base, worktree)).toBe(false)
   })
 
@@ -62,7 +66,7 @@ describe('the read guard', () => {
   it('refuses a file tool that names an existing path outside the worktree', () => {
     const secret = join(outside, 'id_rsa')
     expect(forbiddenRead('read', { file_path: secret }, worktree)).toContain(secret)
-    expect(forbiddenRead('read', { file_path: '..\\outside\\id_rsa' }, worktree)).toContain('may read only inside')
+    expect(forbiddenRead('read', { file_path: relative('..', 'outside', 'id_rsa') }, worktree)).toContain('may read only inside')
     expect(forbiddenRead('grep', { pattern: 'PRIVATE', path: outside }, worktree)).toContain(outside)
     expect(forbiddenRead('glob', { pattern: '*.ts', path: outside }, worktree)).toContain(outside)
   })
@@ -76,7 +80,7 @@ describe('the read guard', () => {
   })
 
   it('judges the absolute prefix a glob or grep pattern starts with', () => {
-    expect(forbiddenRead('glob', { pattern: `${outside}\\**\\*.key` }, worktree)).toContain(outside)
+    expect(forbiddenRead('glob', { pattern: `${outside}${sep}**${sep}*.key` }, worktree)).toContain(outside)
     expect(forbiddenRead('grep', { pattern: 'x', path: worktree, include: '**/*.ts' }, worktree)).toBeUndefined()
   })
 

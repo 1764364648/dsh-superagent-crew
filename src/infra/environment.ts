@@ -152,7 +152,9 @@ export function agentVariables(stateDir: string): Record<string, string | undefi
 /** True when a regular file starts with the dsh-superagent marker in its first two lines; a symbolic link, directory, or other non-regular file never counts as written by dsh-superagent. */
 async function written(file: string): Promise<boolean> {
   if (!(await lstat(file)).isFile()) return false
-  const head = (await readFile(file, 'utf8')).split(/\r?\n/, 3).map(line => line.trim())
+  // Only the first two lines count: a `#!` line carries the shim script, then the marker; a file that merely repeats
+  // the marker further down is someone else's file, and overwriting it would destroy what its owner wrote.
+  const head = (await readFile(file, 'utf8')).split(/\r?\n/, 2).map(line => line.trim())
   return [MARKER, ...LEGACY_MARKERS].some(marker => head.includes(marker) || head.includes(`REM ${marker}`) || head.includes(`:: ${marker}`))
 }
 async function own(file: string, text: string, mode = 0o644): Promise<void> {
@@ -231,13 +233,16 @@ export function applyEnvironment(variables: Record<string, string | undefined>, 
 }
 
 /**
- * A hard link inside a ticket's worktree aliases a file object that may sit outside it: the sandbox grants access per
- * directory, but a link carries the target object's own security descriptor, so a link planted inside the granted
- * tree reaches whatever the target's DACL allows. The platform cannot tell from the link where the other names
- * point, so a change set containing one is refused at hand-off rather than committed as if it were a plain file.
+ * A hard link inside a ticket's worktree aliases a file object that may sit outside it: access is granted per
+ * directory, but a link reaches the target object itself, so a link planted inside the granted tree reads or writes
+ * whatever that object allows. The platform cannot tell from the link where the other names live, so a change set
+ * containing one is refused at hand-off rather than committed as if it were a plain file.
+ *
+ * This holds on every platform: on Windows a link carries the target's own security descriptor, and on POSIX systems
+ * the kernel authorizes at the inode, so a granted directory does not contain a link's target. Refusing is the only
+ * check that needs no directory walk, and a plain checkout never produces a multiply-linked file.
  */
 export function hardLinkedPaths(directory: string, paths: readonly string[]): string[] {
-  if (!WINDOWS) return []
   return paths.filter(relative => {
     try { return lstatSync(join(directory, relative)).nlink > 1 } catch { return false }
   })
