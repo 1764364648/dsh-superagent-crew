@@ -6,22 +6,22 @@
       name: dsh-superagent
     - id: dsh-superagent-github
       name: dsh-superagent/github-watch
-    # Feishu Source, on by default like GitHub; fill the app's App ID and App Secret on its Source card. It only connects
-    # once those are set, so an unconfigured install costs nothing.
+    # Chat Sources, all on by default like GitHub: each Source card is there without anyone editing the patch first. It
+    # parks at `setupPending` until its credentials are filled on the card, and only then connects, so an unconfigured
+    # install costs nothing but a card. To keep one off in a deployment, set `disabled: true` for its id in the profile's
+    # patch layer.
+    # Feishu: the app's App ID and App Secret, or lark-cli, on its Source card.
     - id: dsh-superagent-feishu
       name: dsh-superagent/feishu-watch
-    # Optional DingTalk Source; a Stream long connection, so only the app's Client ID and Client Secret are needed.
+    # DingTalk: a Stream long connection, so only the app's Client ID and Client Secret are needed.
     - id: dsh-superagent-dingtalk
       name: dsh-superagent/dingtalk-watch
-      disabled: true
-    # Optional Telegram Source; Bot API long polling with a token from @BotFather.
+    # Telegram: Bot API long polling with a token from @BotFather.
     - id: dsh-superagent-telegram
       name: dsh-superagent/telegram-watch
-      disabled: true
-    # Optional QQ Source; the official bot gateway of the QQ Open Platform.
+    # QQ: the official bot gateway of the QQ Open Platform.
     - id: dsh-superagent-qq
       name: dsh-superagent/qq-watch
-      disabled: true
     # The agent preset of every Executor Session (WORKER_PRESET in src/app/sessions.ts); the main Session has its own, below.
     # It is DSH's `standard` preset with only what a worker needs, and a shell whose foreground command moves to a background job
     # after 5 seconds, so a long command does not hold back a person's message, which the Session takes at its next step. Left

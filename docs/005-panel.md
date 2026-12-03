@@ -79,5 +79,5 @@
 - **治理页。** 需求框 + 项目名/仓库 + **立项并编制**；立项后是 DAG（就绪/进行/受阻/完成）、门禁结论、证据和发布签名（`src/app/views/governance.ts`、`src/client/governance.tsx`）。
 - **员工与技能。** 编制阵容、岗位模型路由、技能导入与健康检查在员工页（`src/client/workforce.tsx`、`src/app/views/skills.ts`）。员工卡同时显示 **成员名**：Agent Teams 里它直接是员工名字（如「前端工程师」「小王」），不是 `w-…` 一串 id；可手填中文或英文，留空就用员工名字，同组重名自动加 `-2`，成员名与员工名不同时才在卡上另标（`src/app/wakers.ts`）。
 - **成本与 token。** 项目成本、岗位预算用量在治理页显示，口径来自岗位档案和运行时记账（`src/app/role-budget.ts`、`src/client/governance.tsx`）。
-- **来源页六张卡片。** GitHub、本地、钉钉、电报、QQ，加飞书（默认关闭时不出现）；企业微信模块已实现但没插进 patch，所以没有卡片。
+- **来源页六张卡片。** GitHub、本地、钉钉、电报、QQ，加飞书；五个聊天与 GitHub 来源默认都在，没填凭据的卡片标 `setupPending` 并点名缺哪个字段；企业微信模块已实现但没插进 patch，所以没有卡片。
 - **记录类页面。** 待批项、改动详情、记忆与知识查看在记录页（`src/app/views/records.ts`、`src/app/memory.ts`）。

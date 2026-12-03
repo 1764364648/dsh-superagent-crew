@@ -343,15 +343,14 @@ entry: { index: 'src/index.ts', 'github-watch': 'src/sources/github.ts',
   'webhook-watch': 'src/sources/webhook.ts' },
 ```
 
-然后在 `package.json` 的 `exports` 里加 `"./webhook-watch": "./lib/webhook-watch.js"` 导出构建产物，把插件加进 bundle 的 `cordis.patch.yml` 的 `insert` 列表，默认禁用：
+然后在 `package.json` 的 `exports` 里加 `"./webhook-watch": "./lib/webhook-watch.js"` 导出构建产物，把插件加进 bundle 的 `cordis.patch.yml` 的 `insert` 列表。聊天来源按本仓惯例默认开：
 
 ```yaml
     - id: dsh-superagent-webhook
       name: dsh-superagent/webhook-watch
-      disabled: true
 ```
 
-在某个 profile 的 `cordis.patch.yml` 里用 `id: dsh-superagent-webhook`、`disabled: false` 启用，构建并重启。新来源会出现在来源设置和 **评估 → 各来源** 下。
+默认开的前提是空配置不把宿主拖下水：像 `src/sources/qq.ts` 那样用 `waitForConfig` 把循环停泊在缺凭据状态（来源页显示 `setupPending` 并点名缺哪个字段），凭据填好再连，全程不连网。要关掉就在某个 profile 的 `cordis.patch.yml` 里写 `id: dsh-superagent-webhook` 加 `disabled: true`，构建并重启。新来源会出现在来源设置和 **评估 → 各来源** 下。
 
 把它的模块和测试加进 [007 架构](007-architecture.md) 的模块表和测试表；`tests/docs.spec.ts` 检查两张索引是否完整。
 

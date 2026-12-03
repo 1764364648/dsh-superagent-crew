@@ -66,7 +66,7 @@ powershell -ExecutionPolicy Bypass -File .\repo\scripts\windows-service.ps1 rest
 
 **先决定要不要接。** 飞书和钉钉是企业内部协同工具，只有**公司本来就在用飞书（或钉钉）、并且要在群或私聊里 @ 机器人派活**的团队才需要接：应用要建在公司租户里，凭据得由企业管理员批，机器人的可见范围、能读哪些群也由企业策略管。个人用户不需要它们——面板在浏览器里就能立项、派单、看工单和答复，最多再挂一个电报或 QQ 机器人当手机上的入口就够了，不必为了"有个聊天入口"去注册企业、配自建应用、等审核。这类渠道的价值在于"同事在自己的工作软件里就能派活"，一个人用没有这个前提。
 
-四条都是 bundle 注册的来源，`cordis.patch.yml` 里各有插件条目，来源页各有卡片、开关、凭据字段和点名缺什么的自检：飞书默认开（没填凭据不连网）、钉钉/电报/QQ 默认关，按需在 profile 的 patch 层打开。钉钉用 Stream 模式，电报以机器人身份长轮询，QQ 连官方网关（机器人未审核时走沙箱）。凭据、各平台后台路径和验证步骤在 `聊天渠道接入指南.md`；保存卡片后不用重启：卡片两秒内自己读到新配置并重连，读状态（`ready` 或缺哪个字段）即可。健康部署的 `/orchestrator/api/sources` 里已启用的渠道都是 `state: ready`；没启用的不出卡片、也不连网。
+四条都是 bundle 注册的来源，`cordis.patch.yml` 里各有插件条目，来源页各有卡片、开关、凭据字段和点名缺什么的自检：四条都默认开（没填凭据时不连网、停在 `setupPending`），要在某个部署里关掉就在 profile 的 patch 层写 `disabled: true`。钉钉用 Stream 模式，电报以机器人身份长轮询，QQ 连官方网关（机器人未审核时走沙箱）。凭据、各平台后台路径和验证步骤在 `聊天渠道接入指南.md`；保存卡片后不用重启：卡片两秒内自己读到新配置并重连，读状态（`ready` 或缺哪个字段）即可。健康部署的 `/orchestrator/api/sources` 里，凭据填齐的渠道是 `state: ready`，没填的停在 `paused` 并点名缺哪个字段、不连网；只有部署里显式关掉的才不出卡片。
 
 ### 飞书（企业内部协同，默认开）
 
@@ -313,9 +313,9 @@ worker 和 router 预设 5 秒后把 shell 命令转后台。Session 缺预设�
 
 官方 006 讲部署 GitHub 和可选的飞书。本仓补了三条长连接渠道和一整套本机部署：
 
-- **三条渠道是加进来的。** `src/sources/dingtalk.ts`、`telegram.ts`、`qq.ts` 由本仓实现，patch 里三条都带 `disabled: true`，按需打开；上游没有这三个文件。
+- **三条渠道是加进来的。** `src/sources/dingtalk.ts`、`telegram.ts`、`qq.ts` 由本仓实现，patch 里三条和飞书一样默认开、没有 `disabled: true`：卡片在，凭据没填时停在 `setupPending`、不连网，要关才在 profile 的 patch 层写 `disabled: true`；上游没有这三个文件。
 - **企业微信只到代码。** `src/sources/wecom.ts` 写完了但没注册进 `cordis.patch.yml`，所以部署里看不到它的卡片。
-- **飞书按上游默认，现在是默认开。** 卡片填 `lark-cli`，不是 App ID / App Secret，和官方一致；只把 bundle 里那行 `disabled: true` 去掉了，因为没填凭据时它本来就不连网。飞书、钉钉都是公司场景的渠道（要有企业租户和管理员批应用），个人部署不接也不影响用。
+- **飞书按上游默认，现在是默认开。** 卡片填 `lark-cli`，不是 App ID / App Secret，和官方一致；bundle 里那行 `disabled: true` 去掉了，钉钉、电报、QQ 三条同样去掉了，理由一样：四条都没填凭据时不连网，留着卡片只是让人有地方填。飞书、钉钉都是公司场景的渠道（要有企业租户和管理员批应用），个人部署不接也不影响用。
 - **审批要出网。** 批复走消息渠道，机器人要能连平台网关；本机走代理时设 `HTTPS_PROXY`，代码在 `src/infra/netproxy.ts`。
 - **Windows 服务。** `scripts/windows-service.ps1` 管注册和重启，本机实测面板在 `http://127.0.0.1:3808`。
 - **成员名支持中文。** 官方 Agent Teams 只接受 lower-kebab-case 的成员名，中文员工名会被拒。本仓用 `node scripts/patch-agent-team-names.mjs` 把安装副本里的名字规则放宽成字母（含中文）、数字、短横线、下划线，最长 64 字符、仍不能用 `lead`；补丁是幂等的，改的是 `home/profiles/*/node_modules`，升级 dsh 覆盖该文件后要重跑一次（本机 `scripts/windows-service.ps1` 已在 start 前加了这一步），否则中文成员名会重新被拒。

@@ -7,7 +7,14 @@
 - id: dsh-superagent
   config:
     stateDir: <absolute path, for example /home/me/.dsh/state/superagent>
-# Feishu is on by default in the bundle: the Source card appears right away, and set the bot's lark-cli there to connect.
-# To turn it off for this profile, uncomment the entry below.
+# All chat Sources (Feishu, DingTalk, Telegram, QQ) are on by default in the bundle: each Source card is there right
+# away, parks at `setupPending` until its credentials are filled on the card, and only then connects. To keep one off
+# for this profile, uncomment its entry below.
 # - id: dsh-superagent-feishu
-#   disabled: false
+#   disabled: true
+# - id: dsh-superagent-dingtalk
+#   disabled: true
+# - id: dsh-superagent-telegram
+#   disabled: true
+# - id: dsh-superagent-qq
+#   disabled: true
