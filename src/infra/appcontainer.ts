@@ -12,7 +12,7 @@
  */
 import { join, dirname, win32 } from 'node:path'
 import { existsSync } from 'node:fs'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 
 const WINDOWS = process.platform === 'win32'
 
@@ -402,10 +402,33 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
   const launcher = sandboxLauncher(stateDir)
   const sidFile = sandboxSidFile(stateDir)
   const directory = dirname(launcher)
-  // A launcher left on disk without the SID beside it would refuse every worker command, so both files go together.
+  const readyFile = join(directory, 'ready.json')
+  // A worker command that a previous setup started inside the container is the cheapest proof the grants still hold:
+  // one `git --version` and one listing, instead of re-compiling and re-applying `icacls` to every ancestor on each
+  // boot. The difference is not cosmetic — `icacls` on a drive root can block for minutes, and a timeout there used
+  // to tear down a sandbox that was already working.
+  const reuse = async (): Promise<PreparedSandbox | undefined> => {
+    if (!existsSync(launcher)) return undefined
+    const sid = await readFile(sidFile, 'utf8').then(text => text.trim(), () => '')
+    const proven = await readFile(readyFile, 'utf8').then(text => (JSON.parse(text) as { sid?: string }).sid, () => undefined)
+    if (!sid || proven !== sid) return undefined
+    try {
+      await run([launcher, 'git', '--version'])
+      const listing = await run([launcher, join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'), '/d', '/c', `dir /b "${stateDir}"`])
+      if (!listing.trim()) throw new Error('the container listed nothing in the state directory')
+    } catch (error) {
+      log(`the launcher on disk no longer starts a worker command, so it is rebuilt: ${error instanceof Error ? error.message : String(error)}`)
+      await rm(readyFile, { force: true })
+      return undefined
+    }
+    return { launcher, sid }
+  }
+  const reused = await reuse()
+  if (reused) return reused
+  // A failure below leaves the launcher and its SID on disk: they are reused only when `ready.json` matches and the
+  // smoke test passes, so a pair that never worked is rebuilt rather than deleted under a working deployment.
   const discard = async (): Promise<void> => {
-    await rm(launcher, { force: true })
-    await rm(sidFile, { force: true })
+    await rm(readyFile, { force: true })
   }
   await mkdir(directory, { recursive: true })
   const source = join(directory, 'dsh-worker-sandbox.cs')
@@ -456,13 +479,21 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
   // user's own directory carry no rule for `ALL APPLICATION PACKAGES`: without these the grant above is unreachable
   // and every worker command fails with `Permission denied`. Traverse only, no inheritance, so the state directory's
   // own rule stays the one that decides what the container reads under it.
-  for (const ancestor of ancestorsOf(stateDir)) {
+  const ancestors = ancestorsOf(stateDir)
+  const root = ancestors[ancestors.length - 1]
+  for (const ancestor of ancestors) {
     try {
       await run(['icacls', ancestor, '/grant', `*${sid}:(RX)`], 30_000)
     } catch (error) {
-      log(`the AppContainer cannot traverse ${ancestor}, so workers run without the sandbox: ${error instanceof Error ? error.message : String(error)}`)
-      await discard()
-      return undefined
+      // The drive root usually already lets every package traverse `\`, and `icacls` on it can block for minutes on a
+      // busy volume. A failure there is left to the smoke test below — which is what actually decides whether the
+      // container reaches the deployment — instead of turning the sandbox off for a grant that was probably redundant.
+      if (ancestor !== root) {
+        log(`the AppContainer cannot traverse ${ancestor}, so workers run without the sandbox: ${error instanceof Error ? error.message : String(error)}`)
+        await discard()
+        return undefined
+      }
+      log(`the grant on ${ancestor} did not apply; the smoke test below decides whether workers still reach the deployment: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
   // Starting `git` under the profile token is the proof that matters: it is the one program no worker runs without,
@@ -498,5 +529,8 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
     await discard()
     return undefined
   }
+  // Written last, and only after the smoke test and the exemption list passed: the next setup trusts this file plus
+  // one live check, so it must never describe a sandbox that was not seen working.
+  await writeFile(readyFile, `${JSON.stringify({ sid, provenAt: new Date().toISOString() })}\n`)
   return { launcher, sid }
 }
