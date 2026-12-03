@@ -20,7 +20,7 @@
 
 ### 快速开始
 
-要求 Node `^22.19.0 || >=24`、pnpm `11.7.0`，以及提供 `package.json` 中 peer packages 的 DSH host。
+要求 Node `^22.19.0 || >=24`、pnpm `11.7.0`，以及提供 `package.json` 中 peer packages 的 DSH host。这些 `@deepseek-ai/*` 与 `@deepseek-ai/cordis` 依赖以 alpha 版本发布在 npm 公共源上（`0.2.1-alpha.2`、`4.0.5-alpha.1` 等），默认 registry 即可解析安装，不需要私有源或额外访问权限；仓库不带 `.npmrc`，lockfile 也不指向任何镜像。
 
 ```bash
 corepack enable
