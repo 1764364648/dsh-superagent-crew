@@ -83,7 +83,7 @@ pnpm check
 <details>
 <summary>验证口径与复现（展开）</summary>
 
-- 静态岗位基线：21/21 岗位，平均 100/100，产物在 [docs/role-baseline.md](docs/role-baseline.md) 与 [docs/role-baseline.json](docs/role-baseline.json)。
+- 静态岗位基线：21/21 岗位，平均 100/100，产物在 [docs/role-baseline.md](docs/role-baseline.md) 与 [docs/role-baseline.json](docs/role-baseline.json)。**这个满分要求先有技能目录**：脚本优先读 `$DSH_HOME/skills/<name>/SKILL.md`，读不到再回落到仓库自带的 `skills/<name>/SKILL.md`；21 个岗位共引用 137 个技能，仓库只自带其中 80 个，所以裸 clone 实测平均 61/100（1 个岗位过、20 个掉分）。产物里的 `skillSources` 分别记录 deployment / repository / missing 三个来源的数量，`docs/role-baseline.md` 也会写出这一行。要复现 100/100，先部署好技能目录并设 `DSH_HOME`。
 - live 行为基线：21/21 岗位，文本平均 100/100，工具轨迹平均 100/100，84 次调用（63 文本 + 21 轨迹），0 错误；产物在 [docs/role-live-baseline.md](docs/role-live-baseline.md) 与 [docs/role-live-baseline.json](docs/role-live-baseline.json)。
 - 本地 `pnpm check`：typecheck、测试、build 三步。测试基线分平台写，因为 `vitest.config.ts` 在 Windows 上整文件排除 4 个 POSIX 专用套件（`tests/service-script.spec.ts`、`tests/deployment.spec.ts`、`tests/environment.spec.ts`、`tests/sources.spec.ts`）：
   - Windows：112 个文件、1538 passed / 11 skipped（共 1549 个用例；跳过的 11 个分布在 3 个文件里，用 `skipIf(win32)` 显式跳过，依赖 POSIX `sh`/`sleep`/`ps`、chmod 或 symlink）。

@@ -8,7 +8,7 @@ import { KV } from '../src/kv.ts'
 import { PROJECT_ROLE_IDS, ROLE_LIBRARY, backfillRoleProfiles } from '../src/app/projects.ts'
 import { listWakers, profileOf, profilePrompt, saveWaker } from '../src/app/wakers.ts'
 import { normalizeLoadedSkill, roleToolAllowed, skillGateReason } from '../src/app/role-gate.ts'
-import { roleSkillHealth, skillManifest } from '../src/app/role-skills.ts'
+import { roleSkillHealth, skillDirectory, skillManifest } from '../src/app/role-skills.ts'
 import { DshExecutor } from '../src/executor/dsh.ts'
 import type { ExecutorHost } from '../src/executor/dsh.ts'
 import type { Ticket, Trigger } from '../src/core/index.ts'
@@ -221,4 +221,22 @@ it('certifies a skill with provenance, hash and scan, and blocks a missing or sc
   const health = roleSkillHealth(['clean-pack', 'missing-pack'], home)
   expect(health.ready).toBe(false)
   expect(health.missing).toEqual(['missing-pack'])
+})
+
+it('falls back to the skills a checkout ships when the deployment home lacks them', () => {
+  const home = join(directory, 'deploy-home')
+  const shipped = join(directory, 'checkout-skills')
+  const write = (root: string, name: string) => {
+    const folder = join(root, name)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'SKILL.md'), `---\nname: ${name}\ndescription: ${name} pack.\n---\nDo the work.\n`, 'utf8')
+  }
+  write(join(shipped), 'vendored-pack')
+  write(join(home, 'skills'), 'vendored-pack')
+  write(join(shipped), 'only-vendored')
+  expect(skillDirectory('vendored-pack', home, shipped)).toBe(join(home, 'skills', 'vendored-pack'))
+  expect(skillDirectory('only-vendored', home, shipped)).toBe(join(shipped, 'only-vendored'))
+  expect(skillDirectory('absent-pack', home, shipped)).toBe(join(home, 'skills', 'absent-pack'))
+  expect(skillManifest('only-vendored', home, shipped).found).toBe(true)
+  expect(roleSkillHealth(['only-vendored', 'absent-pack'], home, shipped).missing).toEqual(['absent-pack'])
 })

@@ -5,24 +5,32 @@
  *
  * This is a deterministic static coverage baseline, not a live model eval. It proves that a role's profile, installed
  * skills, evidence vocabulary and tool envelope cover its three representative tasks; it does not measure output quality.
- * Set DSH_HOME to the deployment that actually scans skills (here: D:\dsh-superagent\home).
+ * Set DSH_HOME to the deployment whose installed skills should be preferred; a missing skill falls back to the copy this
+ * checkout ships under skills/, so a bare clone reproduces the same baseline instead of scoring every role as blocked.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PROJECT_ROLE_IDS, ROLE_LIBRARY } from '../src/app/projects.ts'
 import { evaluateAllRoles } from '../src/app/role-evals.ts'
-import { roleSkillHealth } from '../src/app/role-skills.ts'
+import { roleSkillHealth, skillDirectory } from '../src/app/role-skills.ts'
 
 const home = process.env.DSH_HOME?.trim() || join(process.cwd(), '.dsh')
+// The baseline has to reproduce from a bare clone. A deployment keeps its skills under `$DSH_HOME/skills`, while this
+// checkout ships the ones it vendors under `skills/`; reading only the deployment home scored a clean clone 0/21.
+const shipped = join(process.cwd(), 'skills')
 const outDir = process.env.ROLE_EVAL_OUT?.trim() || join(process.cwd(), 'docs')
 const uniqueSkills = [...new Set(PROJECT_ROLE_IDS.flatMap(role => ROLE_LIBRARY[role].skills))].sort()
 const skillTexts: Record<string, string> = {}
+const skillSources = { deployment: 0, repository: 0, missing: 0 }
 for (const name of uniqueSkills) {
-  const file = join(home, 'skills', name, 'SKILL.md')
-  if (existsSync(file)) skillTexts[name] = readFileSync(file, 'utf8')
+  const path = skillDirectory(name, home, shipped)
+  const file = join(path, 'SKILL.md')
+  if (!existsSync(file)) { skillSources.missing += 1; continue }
+  skillSources[path === join(home, 'skills', name) ? 'deployment' : 'repository'] += 1
+  skillTexts[name] = readFileSync(file, 'utf8')
 }
 const baselines = evaluateAllRoles(ROLE_LIBRARY, skillTexts)
-const manifests = Object.fromEntries(uniqueSkills.map(name => [name, roleSkillHealth([name], home).manifests[0]]))
+const manifests = Object.fromEntries(uniqueSkills.map(name => [name, roleSkillHealth([name], home, shipped).manifests[0]]))
 const failed = baselines.filter(role => !role.passed)
 const scanCounts = { clean: 0, review: 0, blocked: 0 }
 for (const item of Object.values(manifests)) scanCounts[item.scan.status] += 1
@@ -32,6 +40,7 @@ const summary = {
   liveEval: false,
   dshHome: home,
   skillCount: uniqueSkills.length,
+  skillSources,
   scanCounts,
   roleCount: baselines.length,
   passedRoles: baselines.length - failed.length,
@@ -52,6 +61,7 @@ const md = [
   `- DSH_HOME: \`${home}\``,
   `- Mode: static coverage baseline (live model eval: no)`,
   `- Skills: ${summary.skillCount}, scan clean: ${scanCounts.clean}, review: ${scanCounts.review}, blocked: ${scanCounts.blocked}`,
+  `- Skill files: deployment ${skillSources.deployment}, repository ${skillSources.repository}, missing ${skillSources.missing}`,
   `- Roles: ${summary.roleCount}, passed: ${summary.passedRoles}, failed: ${summary.failedRoles.length}`,
   `- Average score: ${summary.averageScore}/100`,
   '',

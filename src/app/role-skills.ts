@@ -170,8 +170,20 @@ const requiresOf = (frontmatter: string): string[] => frontmatter.match(/^requir
 const skillHome = (): string => process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
 
 /** Read one skill package's manifest without trusting its install count. */
-export function skillManifest(name: string, home = skillHome()): SkillManifest {
-  const path = join(home, 'skills', name)
+/**
+ * Where a skill's files live. A deployment installs skills under `$DSH_HOME/skills`; a checkout of this repository
+ * ships the ones it vendors under `skills/`. The deployment copy wins when both exist, so an operator who installed a
+ * newer version keeps it. `shipped` stays empty for callers that only know the deployment home.
+ */
+export function skillDirectory(name: string, home = skillHome(), shipped = ''): string {
+  const deployed = join(home, 'skills', name)
+  if (existsSync(join(deployed, 'SKILL.md')) || !shipped) return deployed
+  const vendored = join(shipped, name)
+  return existsSync(join(vendored, 'SKILL.md')) ? vendored : deployed
+}
+
+export function skillManifest(name: string, home = skillHome(), shipped = ''): SkillManifest {
+  const path = skillDirectory(name, home, shipped)
   const file = join(path, 'SKILL.md')
   if (!existsSync(file)) return { name, found: false, version: '0.0.0', ...META(name), sha256: '', bytes: 0,
     scan: { status: 'blocked', findings: ['SKILL.md missing'] }, requires: [], path }
@@ -193,8 +205,8 @@ export function skillManifest(name: string, home = skillHome()): SkillManifest {
 }
 
 /** Certify the skills a role names. A blocked skill makes the role unfit; a review skill is surfaced but not hidden. */
-export function roleSkillHealth(skills: string[], home = skillHome()): RoleSkillHealth {
-  const manifests = [...new Set(skills)].map(name => skillManifest(name, home))
+export function roleSkillHealth(skills: string[], home = skillHome(), shipped = ''): RoleSkillHealth {
+  const manifests = [...new Set(skills)].map(name => skillManifest(name, home, shipped))
   const missing = manifests.filter(item => !item.found).map(item => item.name)
   const blocked = manifests.filter(item => item.scan.status === 'blocked').map(item => item.name)
   const review = manifests.filter(item => item.scan.status === 'review').map(item => item.name)
