@@ -37,7 +37,7 @@ it('compiles the launcher, writes the SID setup read back, and opens only the pa
   const calls: string[][] = []
   const run = async (argv: string[], _timeoutMs?: number): Promise<string> => {
     calls.push(argv)
-    const program = argv[0].toLowerCase()
+    const program = (argv[0] ?? '').toLowerCase()
     if (program === 'powershell.exe') return 'True'
     if (program === compiler.toLowerCase()) {
       const out = argv.find(argument => argument.startsWith('/out:'))?.slice('/out:'.length)
@@ -65,7 +65,7 @@ it('compiles the launcher, writes the SID setup read back, and opens only the pa
   expect(calls).toContainEqual(['icacls', pageScratchDir(state), '/grant', `*${SID}:(OI)(CI)(M)`, '/T', '/C'])
   // Traverse every ancestor, and add the loopback exemption before relying on it.
   expect(calls.some(argv => argv[0] === 'icacls' && argv[2] === '/grant' && argv[3] === `*${SID}:(RX)`)).toBe(true)
-  expect(calls.some(argv => argv[0].endsWith('CheckNetIsolation.exe') && argv.includes('-a') && argv.includes(`-n=${'dsh-superagent-worker'}`))).toBe(true)
+  expect(calls.some(argv => (argv[0] ?? '').endsWith('CheckNetIsolation.exe') && argv.includes('-a') && argv.includes(`-n=${'dsh-superagent-worker'}`))).toBe(true)
 })
 
 it('stays off when the profile is still not loopback-exempt, and leaves neither the launcher nor the SID behind', async () => {
@@ -80,7 +80,7 @@ it('stays off when the profile is still not loopback-exempt, and leaves neither 
 
   const messages: string[] = []
   const run = async (argv: string[]): Promise<string> => {
-    const program = argv[0].toLowerCase()
+    const program = (argv[0] ?? '').toLowerCase()
     if (program === 'powershell.exe') return 'True'
     if (program === compiler.toLowerCase()) {
       const out = argv.find(argument => argument.startsWith('/out:'))?.slice('/out:'.length)
@@ -113,7 +113,7 @@ it('stays off when the container cannot write the page scratch directory, rather
 
   const messages: string[] = []
   const run = async (argv: string[]): Promise<string> => {
-    const program = argv[0].toLowerCase()
+    const program = (argv[0] ?? '').toLowerCase()
     if (program === 'powershell.exe') return 'True'
     if (program === compiler.toLowerCase()) {
       const out = argv.find(argument => argument.startsWith('/out:'))?.slice('/out:'.length)
