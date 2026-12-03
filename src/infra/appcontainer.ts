@@ -1,0 +1,372 @@
+/**
+ * Windows AppContainer launch of worker processes: the process, and everything it spawns, carries an AppContainer
+ * token whose only network capability is `internetClient`.
+ *
+ * Windows grants `internetClient` outbound access to the Internet and withholds local network access, so a worker's
+ * own code cannot reach the panel on 127.0.0.1, the LAN, or the cloud metadata address no matter how it opens a socket
+ * (shell, `net.connect`, a native module, an absolute path to another binary). This is the kernel-side counterpart of
+ * the `outbound.ts` decision table, which can only judge the addresses that reach it through a command argument.
+ *
+ * The launcher is a small C# program compiled by `setup` with the csc.exe that every Windows install carries; no
+ * extra toolchain is downloaded. On platforms other than Windows this module is inert.
+ */
+import { join, dirname } from 'node:path'
+import { existsSync } from 'node:fs'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+
+const WINDOWS = process.platform === 'win32'
+
+/** The AppContainer profile every worker process runs under; the SID it yields is what the grants name. */
+export const APP_CONTAINER_PROFILE = 'dsh-superagent-worker'
+/** Capability SID Windows defines for outbound Internet access without local network access. */
+export const INTERNET_CLIENT = 'S-1-15-3-1'
+/** Where `setup` compiles the launcher; beside the worker shims, under the deployment state directory. */
+export const sandboxLauncher = (stateDir: string): string => join(stateDir, 'worker-sandbox', 'dsh-worker-sandbox.exe')
+
+/**
+ * The csc.exe that ships with .NET Framework 4, which every Windows install carries. `setup` compiles the launcher
+ * with it so a deployment needs no SDK, no compiler install, and no network fetch.
+ */
+export function sandboxCompiler(env: Record<string, string | undefined> = process.env): string | undefined {
+  const root = env.SystemRoot ?? env.windir ?? 'C:\\Windows'
+  for (const framework of ['Framework64', 'Framework']) {
+    const compiler = join(root, 'Microsoft.NET', framework, 'v4.0.30319', 'csc.exe')
+    if (existsSync(compiler)) return compiler
+  }
+  return undefined
+}
+
+/** The argv a sandboxed run becomes: the launcher, then the program and its arguments unchanged. */
+export const sandboxedArgv = (launcher: string, argv: readonly string[]): string[] => [launcher, ...argv]
+
+/**
+ * The launcher source. `--sid` prints the profile SID so setup can name it in grants; every other invocation runs the
+ * given program inside the AppContainer, inheriting this process's standard handles and returning its exit code.
+ *
+ * Compile-time constraint: the deployment compiles this with the csc.exe from .NET Framework 4, which is C# 5, so the
+ * source uses no string interpolation, no expression-bodied members, and no null-conditional operators.
+ */
+export const LAUNCHER_SOURCE = String.raw`using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public class DshWorkerSandbox
+{
+    const uint STARTF_USESTDHANDLES = 0x00000100;
+    const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
+    const uint GENERIC_WRITE = 0x40000000;
+    const int PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES = 0x00020009;
+    const uint SE_GROUP_ENABLED = 0x00000004;
+    const int STD_INPUT = -10;
+    const int STD_OUTPUT = -11;
+    const int STD_ERROR = -12;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct STARTUPINFO
+    {
+        public int cb;
+        public IntPtr lpReserved;
+        public IntPtr lpDesktop;
+        public IntPtr lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2;
+        public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct STARTUPINFOEX
+    {
+        public STARTUPINFO si;
+        public IntPtr lpAttributeList;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SECURITY_CAPABILITIES
+    {
+        public IntPtr AppContainerSid;
+        public IntPtr Capabilities;
+        public int CapabilityCount;
+        public int Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SID_AND_ATTRIBUTES
+    {
+        public IntPtr Sid;
+        public uint Attributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess, hThread;
+        public int dwProcessId, dwThreadId;
+    }
+
+    [DllImport("userenv.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern int CreateAppContainerProfile(string name, string displayName, string description, IntPtr caps, uint count, out IntPtr sid);
+
+    [DllImport("userenv.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern int DeriveAppContainerSidFromAppContainerName(string name, out IntPtr sid);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool ConvertStringSidToSid(string strSid, out IntPtr sid);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool ConvertSidToStringSid(IntPtr sid, out IntPtr str);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr GetStdHandle(int which);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DuplicateHandle(IntPtr from, IntPtr handle, IntPtr to, out IntPtr copy, uint access, bool inherit, uint options);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcess(string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFOEX si, out PROCESS_INFORMATION pi);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool UpdateProcThreadAttribute(IntPtr list, int flags, IntPtr attr, IntPtr value, IntPtr size, IntPtr prev, IntPtr ret);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern void DeleteProcThreadAttributeList(IntPtr list);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern uint WaitForSingleObject(IntPtr h, uint ms);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr h);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetHandleInformation(IntPtr h, uint mask, uint flags);
+
+    static string ProfileName()
+    {
+        string name = Environment.GetEnvironmentVariable("DSH_WORKER_APPCONTAINER");
+        return String.IsNullOrEmpty(name) ? "dsh-superagent-worker" : name;
+    }
+
+    static IntPtr MakeInheritable(IntPtr source)
+    {
+        if (source == IntPtr.Zero || source == new IntPtr(-1)) return IntPtr.Zero;
+        IntPtr copy = IntPtr.Zero;
+        if (!DuplicateHandle(GetCurrentProcess(), source, GetCurrentProcess(), out copy, 0, true, 0x00000002)) return IntPtr.Zero;
+        return copy;
+    }
+
+    static string Quote(string value)
+    {
+        return value.IndexOf(' ') >= 0 ? "\"" + value + "\"" : value;
+    }
+
+    static string SearchPath(string program)
+    {
+        if (program.IndexOf('\\') >= 0 || program.IndexOf('/') >= 0) return program;
+        string path = Environment.GetEnvironmentVariable("PATH");
+        if (path == null) return program;
+        string[] extensions = new string[] { "", ".exe", ".com", ".cmd", ".bat" };
+        foreach (string raw in path.Split(';'))
+        {
+            string directory = raw.Trim().Trim('"');
+            if (directory.Length == 0) continue;
+            foreach (string extension in extensions)
+            {
+                string candidate = Path.Combine(directory, program + extension);
+                if (File.Exists(candidate)) return candidate;
+            }
+        }
+        return program;
+    }
+
+    static int Fail(string message)
+    {
+        Console.Error.WriteLine("dsh-worker-sandbox: " + message);
+        return 125;
+    }
+
+    public static int Main(string[] args)
+    {
+        IntPtr capability = IntPtr.Zero;
+        IntPtr capabilityList = IntPtr.Zero;
+        ConvertStringSidToSid("S-1-15-3-1", out capability);
+        SID_AND_ATTRIBUTES attribute = new SID_AND_ATTRIBUTES();
+        attribute.Sid = capability;
+        attribute.Attributes = SE_GROUP_ENABLED;
+        capabilityList = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(SID_AND_ATTRIBUTES)));
+        Marshal.StructureToPtr(attribute, capabilityList, false);
+
+        IntPtr profile = IntPtr.Zero;
+        int created = CreateAppContainerProfile(ProfileName(), ProfileName(), "dsh-superagent worker", capabilityList, 1, out profile);
+        if (created < 0)
+        {
+            // The SID half of the name is derived from a hash, so Derive answers for a profile that was never
+            // registered and starting a process under it blocks inside the AppModel instead of failing. Only a
+            // registered profile may be reused, and registering one the first time needs administrator rights.
+            if ((uint)created != 0x800700B7u)
+                return Fail("cannot register the AppContainer profile: 0x" + created.ToString("X8") + " (the first registration needs administrator rights)");
+            int derived = DeriveAppContainerSidFromAppContainerName(ProfileName(), out profile);
+            if (derived < 0) return Fail("cannot open the AppContainer profile, 0x" + derived.ToString("X8"));
+        }
+
+        if (args.Length == 1 && args[0] == "--sid")
+        {
+            IntPtr text = IntPtr.Zero;
+            if (!ConvertSidToStringSid(profile, out text)) return Fail("cannot render the profile SID");
+            Console.WriteLine(Marshal.PtrToStringUni(text));
+            return 0;
+        }
+        if (args.Length == 0) return Fail("no program given");
+
+        string program = SearchPath(args[0]);
+        bool throughShell = program.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || program.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+        string application = throughShell ? Path.Combine(Environment.GetEnvironmentVariable("SystemRoot"), "System32", "cmd.exe") : program;
+        StringBuilder command = new StringBuilder();
+        if (throughShell) command.Append(Quote(application)).Append(" /d /c ").Append(Quote(program));
+        else command.Append(Quote(program));
+        for (int i = 1; i < args.Length; i++) command.Append(' ').Append(Quote(args[i]));
+
+        SECURITY_CAPABILITIES sandbox = new SECURITY_CAPABILITIES();
+        sandbox.AppContainerSid = profile;
+        sandbox.Capabilities = capabilityList;
+        sandbox.CapabilityCount = 1;
+        sandbox.Reserved = 0;
+
+        IntPtr size = IntPtr.Zero;
+        InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
+        IntPtr list = Marshal.AllocHGlobal((int)size);
+        if (!InitializeProcThreadAttributeList(list, 1, 0, ref size)) return Fail("cannot size the attribute list");
+        IntPtr sandboxPointer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(SECURITY_CAPABILITIES)));
+        Marshal.StructureToPtr(sandbox, sandboxPointer, false);
+        if (!UpdateProcThreadAttribute(list, 0, new IntPtr(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES), sandboxPointer, new IntPtr(Marshal.SizeOf(typeof(SECURITY_CAPABILITIES))), IntPtr.Zero, IntPtr.Zero))
+            return Fail("cannot attach the AppContainer token");
+
+        STARTUPINFOEX info = new STARTUPINFOEX();
+        info.si.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));
+        info.lpAttributeList = list;
+        info.si.dwFlags = (int)STARTF_USESTDHANDLES;
+        info.si.hStdInput = MakeInheritable(GetStdHandle(STD_INPUT));
+        info.si.hStdOutput = MakeInheritable(GetStdHandle(STD_OUTPUT));
+        info.si.hStdError = MakeInheritable(GetStdHandle(STD_ERROR));
+
+        PROCESS_INFORMATION process;
+        uint flags = EXTENDED_STARTUPINFO_PRESENT | 0x00000400 | 0x00000008;
+        if (!CreateProcess(application, command, IntPtr.Zero, IntPtr.Zero, true, flags, IntPtr.Zero, null, ref info, out process))
+        {
+            int error = Marshal.GetLastWin32Error();
+            string detail = new Win32Exception(error).Message;
+            return Fail("cannot start " + program + ": " + detail + " (" + error + ")");
+        }
+        WaitForSingleObject(process.hProcess, 0xFFFFFFFF);
+        uint code = 1;
+        GetExitCodeProcess(process.hProcess, out code);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        DeleteProcThreadAttributeList(list);
+        return (int)code;
+    }
+}
+`
+
+/** A worker command runner: resolves with the combined output, rejects with `CliError` on a non-zero exit. */
+export type SandboxRun = (argv: string[]) => Promise<string>
+
+export interface PreparedSandbox {
+  /** The compiled launcher every worker command goes through. */
+  launcher: string
+  /** The AppContainer profile SID, which the worktree grants name. */
+  sid: string
+}
+
+const SID_PATTERN = /^S-1-15-2-\d+(-\d+)+$/
+
+/**
+ * Builds the AppContainer launcher and makes the deployment state directory readable to it.
+ *
+ * Returns `undefined` — and leaves no launcher on disk, so `runAsWorker` spawns directly — when the machine cannot
+ * support the sandbox yet: no csc.exe to compile with, a compile that fails, or a profile that is not yet on the
+ * loopback exemption list. The last one matters because a worker reaches the panel and the model proxy over
+ * 127.0.0.1, which AppContainer withholds unless an administrator exempts the profile once; enabling the sandbox
+ * without that exemption would cut every worker off from the model. Failing closed here keeps a deployment usable.
+ */
+export async function prepareAppContainer(stateDir: string, run: SandboxRun, log: (message: string) => void): Promise<PreparedSandbox | undefined> {
+  if (!WINDOWS) return undefined
+  // Registering the AppContainer profile the first time needs administrator rights, and on a token without them the
+  // AppModel blocks inside `CreateAppContainerProfile` instead of returning an error. Asking first keeps a service
+  // that was not elevated, or a plain `dsh start`, from waiting on a call that can only fail.
+  const elevated = await run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+    '([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)'])
+    .then(output => output.trim()).catch(() => 'False')
+  if (elevated !== 'True') {
+    log('the service does not hold administrator rights, which the AppContainer profile needs on first registration, so workers run without the sandbox')
+    return undefined
+  }
+  const compiler = sandboxCompiler()
+  if (!compiler) {
+    log('no csc.exe under %SystemRoot%\\Microsoft.NET, so the AppContainer launcher is not built and workers run without it')
+    return undefined
+  }
+  const launcher = sandboxLauncher(stateDir)
+  const directory = dirname(launcher)
+  await mkdir(directory, { recursive: true })
+  const source = join(directory, 'dsh-worker-sandbox.cs')
+  await writeFile(source, LAUNCHER_SOURCE)
+  const temporary = `${launcher}.${process.pid}.tmp.exe`
+  try {
+    await run([compiler, '/nologo', '/target:exe', `/out:${temporary}`, source])
+  } catch (error) {
+    log(`the AppContainer launcher did not compile, so workers run without it: ${error instanceof Error ? error.message : String(error)}`)
+    await rm(temporary, { force: true })
+    return undefined
+  }
+  let sid: string
+  try {
+    sid = (await run([temporary, '--sid'])).trim()
+  } catch (error) {
+    log(`the AppContainer profile could not be opened, so workers run without it: ${error instanceof Error ? error.message : String(error)}`)
+    await rm(temporary, { force: true })
+    return undefined
+  }
+  if (!SID_PATTERN.test(sid)) {
+    log(`the AppContainer profile reported an unusable SID (${sid}), so workers run without it`)
+    await rm(temporary, { force: true })
+    return undefined
+  }
+  await rm(launcher, { force: true })
+  await rename(temporary, launcher)
+  // The container reads the state directory — the git config, the shims, the repository cache and the ticket
+  // worktrees — and writes nothing here; write access to a worktree is granted per ticket by `ensureWorkspaceGrant`.
+  await run(['icacls', stateDir, '/grant', `*${sid}:(OI)(CI)(RX)`, '/T', '/C']).catch((error: unknown) => {
+    log(`the state directory grant did not apply: ${error instanceof Error ? error.message : String(error)}`)
+  })
+  // Starting `git` under the profile token is the proof that matters: it is the one program no worker runs without,
+  // and it fails when the profile was never registered, when a directory on the way to it denies the container, or
+  // when the AppModel refuses the token. Any of those keeps the sandbox off instead of breaking every worker.
+  try {
+    await run([launcher, 'git', '--version'])
+  } catch (error) {
+    log(`the AppContainer sandbox did not start a worker command, so workers run without it: ${error instanceof Error ? error.message : String(error)}`)
+    await rm(launcher, { force: true })
+    return undefined
+  }
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+  const listing = await run([join(systemRoot, 'System32', 'CheckNetIsolation.exe'), 'LoopbackExempt', '-s']).catch(() => '')
+  if (!listing.includes(APP_CONTAINER_PROFILE) && !listing.includes(sid)) {
+    log(`the AppContainer profile is not loopback-exempt, so workers run without the sandbox; an administrator enables it once with: ` +
+      `CheckNetIsolation.exe LoopbackExempt -a -n=${APP_CONTAINER_PROFILE}`)
+    await rm(launcher, { force: true })
+    return undefined
+  }
+  return { launcher, sid }
+}

@@ -2,7 +2,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { UserError } from '../core/index.ts'
 import { SETUP_FIELDS, resolveDeployment, resolveFeishuBot, workerProbe, type Deployment, type Machine } from '../deployment.ts'
-import { agentVariables, applyEnvironment, verifyEnvironment, withoutDirectory, workerBin, writeEnvironment } from '../infra/environment.ts'
+import { agentVariables, applyEnvironment, runAsWorker, verifyEnvironment, withoutDirectory, workerBin, writeEnvironment } from '../infra/environment.ts'
+import { prepareAppContainer } from '../infra/appcontainer.ts'
 import type { Settings, SettingsBlock } from '../policy.ts'
 import { SetupError, type SetupProblem } from '../setup.ts'
 
@@ -89,6 +90,12 @@ export class Setup {
       throw new SetupError('environmentFailed', { output: error instanceof Error ? error.message : String(error) })
     }
     await writeEnvironment(resolved, settings.executor.blockedCommands).catch(machineProblem)
+    // The AppContainer launcher is built before the environment is applied, so the launcher path in `agentVariables`
+    // names a program that exists. It is built with the service's own authority (`host: true`): compiling, reading the
+    // profile SID and writing the state directory grant are all outside what a worker token may do.
+    await prepareAppContainer(machine.stateDir,
+      argv => runAsWorker(context.subprocess, argv, machine.stateDir, AbortSignal.any([lifetime, AbortSignal.timeout(180_000)]), undefined, { host: true }),
+      message => context.logger.warn('dsh-superagent: %s', message))
     this.restoreEnvironment = applyEnvironment(this.variables, machine.stateDir, this.path)
     await verifyEnvironment(resolved, context.subprocess, lifetime).catch((error: unknown) => {
       this.restore()

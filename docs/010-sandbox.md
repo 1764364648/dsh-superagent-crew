@@ -68,6 +68,57 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 
 `ensureWorkspaceGrant` 还会把 `PSModulePath` 传进 `runAsWorker`。否则从 Low 子进程启动的 High 完整性 PowerShell 会丢系统模块路径，授权脚本里的 `Get-Acl`/`Set-Acl` 在任何 ACL 写入之前就失败。
 
+## worker 的出站网络：AppContainer
+
+上面所有机制管的是文件系统。worker 里一段代码只要自己 `net.connect`，就不经过命令网关、不经过 shim、不经过 `policyGate`——那几层判的是命令字符串和路径文本，判不到内核里的 socket。要在内核层拦，只能靠令牌：Windows 自带 AppContainer，给进程一个只带 `internetClient` 能力的 AppContainer 令牌，公网出得去，环回、内网和云元数据地址直接被拒（能力 SID `S-1-15-3-1`，不给 `privateNetworkClientServer`）。
+
+`src/infra/appcontainer.ts` 内嵌一个 C# 启动器（编译成 `dsh-worker-sandbox.exe`）。启用后，`runAsWorker` 在 Windows 上把每条 worker 命令变成 `<launcher> <program> <args...>`：
+
+- 令牌：`CreateAppContainerProfile('dsh-superagent-worker')` 加 `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`，能力列表只有 `internetClient`。
+- 程序解析：启动器自己按 `PATH` 找 `""`/`.exe`/`.com`/`.cmd`/`.bat`；`.cmd`/`.bat` 走 `cmd.exe /d /c`，因为 shim 目录里的 `git`、`gh`、`lark-cli` 是 cmd 包装。
+- stdio：`DuplicateHandle` 把父进程的 STD_INPUT/OUTPUT/ERROR 复制成可继承句柄，加 `STARTF_USESTDHANDLES`；退出码用 `GetExitCodeProcess` 原样返回，DSH 的 pipe 照常收输出。
+- 例外是 `host: true`：写 worktree DACL（`ensureWorkspaceGrant`）、环境探测、宿主自己的 clone/fetch 仍以服务身份跑。AppContainer 令牌改不了 ACL，硬塞进沙箱只会让这几步失败。
+
+### setup 里怎么启停
+
+`prepareAppContainer` 在 `setup resolve()` 里、`writeEnvironment` 之后跑。全部通过才启用；任一步失败就删掉 launcher，`sandboxLauncherIfReady()` 返回 `undefined`，所有 worker 命令回到宿主模式：
+
+1. 服务是否 elevated。profile 的第一次注册要管理员权限，非管理员令牌在这个调用里是**阻塞**而不是报错。
+2. 找 `csc.exe`（`Microsoft.NET\Framework64|Framework\v4.0.30319`）。
+3. 编译到 `.tmp.exe`，成功后 rename。
+4. 跑 `--sid` 取 profile SID，正则校验。
+5. `icacls <stateDir> /grant *<sid>:(OI)(CI)(RX) /T /C`：容器要读 git 配置、shim、仓库缓存和工单目录。
+6. 容器内跑一次 `git --version`。注册没成功、路径上有目录拒绝容器、AppModel 拒绝令牌，这一条就挂。
+7. `CheckNetIsolation LoopbackExempt -s` 的名单里要有 profile 名或 SID。没有就删 exe 不启用——worker 连不上 127.0.0.1 的面板和模型代理，整套会瘫。
+
+### 工单目录
+
+`ensureWorkspaceGrant` 在授权脚本末尾多一条 `<sid>:(OI)(CI)(M)`，只在这一层启用时加。AppContainer 令牌既没有交互用户的组，也没有 DSH 按仓库派生的 capability SID，那棵树得单独对 profile 开口。用 Modify 而不是写掩码，因为 git 要读它写的每个路径。
+
+### 代价
+
+- 一次管理员操作：profile 的第一次注册。
+- 一次环回豁免：`CheckNetIsolation.exe LoopbackExempt -a -n=dsh-superagent-worker`。
+- 之后每条命令多一层启动器。它不加载 .NET 运行时，只有 Win32 调用和一次 `CreateProcess`。
+
+### 实测（2026-12-03，Win11 家庭版 build 26200）
+
+| 项 | 结果 |
+| --- | --- |
+| 内嵌 C# 用 `Framework64\v4.0.30319\csc.exe` 编译 | 通过，9728 字节 exe，无警告 |
+| `CheckNetIsolation LoopbackExempt -s` 非管理员读 | 通，退出 0，输出是中文「名称/SID」，名字与 SID 都可匹配 |
+| `C:\Program Files\Git` 的 ACL | 含 `ALL APPLICATION PACKAGES: ReadAndExecute`，所以不需要额外授权 git 安装目录 |
+| 容器内 `CreateProcess` 与 cwd | cwd 未授权时返回 `ERROR_ACCESS_DENIED(5)`；把 cwd 授给 profile 后不再报 5 |
+| 非管理员跑 `CreateAppContainerProfile` | **阻塞**（20s 未返回），事件日志 `Microsoft-Windows-AppModel-Runtime/Admin` 记 `0x80070005` |
+| 拿未注册的 profile SID 起进程 | 阻塞在 AppModel，不返回错误。名字是哈希派生的，`Derive` 对一个从没注册过的 profile 也会成功，所以启动器只对 `0x800700B7`（已存在）回退到 `Derive` |
+| 本机启用路径（elevated 注册 → 环回豁免 → 容器内跑 git） | **未验证**。本会话拿不到管理员，UAC 提权在这个会话里不可用 |
+
+最后一行是缺口：启用路径只在 elevated 的部署服务里跑得通，本机只能验证「失败就不启用」。网络行为本身上一轮在管理员会话里量过：容器内 `curl https://registry.npmjs.org/` = 200，`192.168.21.235:9000`（宿主秒连）4s 超时，`127.0.0.1:9000` 连不上，`169.254.169.254` 立即失败。
+
+### 覆盖边界
+
+只有经 `runAsWorker` 起的进程在沙箱里。DSH agent 进程本身由上游 `dsh-agent` 启动，dsh-superagent 没有钩子，agent 进程自己发的原生 socket 不在这一层。收口那一层需要改上游。
+
 ## 探针证据（2026-11-29）
 
 在提权令牌下运行，`DSH_PERMISSION_MODE=workspace-write`，cwd `D:\dsh-superagent\repo`，profile `headless`，session `session-3c27d2b5-e590-4dde-9e42-df763e4c9b05`：

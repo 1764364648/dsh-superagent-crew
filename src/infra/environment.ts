@@ -5,12 +5,13 @@
  */
 import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { lstatSync, realpathSync } from 'node:fs'
-import { delimiter, isAbsolute, join, resolve } from 'node:path'
+import { existsSync, lstatSync, realpathSync } from 'node:fs'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import type { SubprocessOutputReader, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { Deployment } from '../deployment.ts'
 import { SetupError } from '../setup.ts'
 import { CliError } from './commands.ts'
+import { sandboxLauncher, sandboxedArgv } from './appcontainer.ts'
 
 const MARKER = '# Written by dsh-superagent on every start; edits are lost.'
 /** Markers of files written under the project's earlier names (`dsh-tag`, `dsh-go`, `dsh-freelancer`), which `dsh-superagent` owns and replaces too. */
@@ -57,7 +58,7 @@ const powerShellLiteral = (value: string): string => `'${value.replaceAll("'", "
  * its root. The service runs elevated, so it can write the DACL and the Low mandatory label; a Medium-integrity host
  * fails closed here instead of handing the worker a half-writable worktree.
  */
-export function workspaceGrantScript(root: string, sid: string): string {
+export function workspaceGrantScript(root: string, sid: string, containerSid?: string): string {
   return [
     '$ErrorActionPreference = \'Stop\'',
     `$root = ${powerShellLiteral(root)}`,
@@ -99,6 +100,12 @@ export function workspaceGrantScript(root: string, sid: string): string {
     '  Get-ChildItem -LiteralPath $root -Directory -Force | ForEach-Object { if (-not (Test-Cap $_.FullName)) { $missing += $_.FullName } }',
     '  if ($missing.Count -gt 0) { throw "sandbox grant is missing on: $($missing -join \', \')" }',
     '}',
+    // An AppContainer token carries neither the interactive user's groups nor the capability SID above, so the tree is
+    // also opened to the worker profile itself. Modify rather than the write mask: git reads every path it writes.
+    ...containerSid ? [
+      `& icacls $root /grant "*${containerSid}:(OI)(CI)(M)" /T /C | Out-Null`,
+      'if ($LASTEXITCODE -ne 0) { throw "icacls (app container) failed with exit code $LASTEXITCODE" }',
+    ] : [],
   ].join('\n')
 }
 
@@ -111,7 +118,8 @@ export async function ensureWorkspaceGrant(directory: string, subprocess: Subpro
   if (!WINDOWS) return
   const root = realpathSync.native(directory)
   const sid = workspaceWriteSid(root)
-  const encoded = Buffer.from(workspaceGrantScript(root, sid), 'utf16le').toString('base64')
+  const containerSid = await appContainerSid(subprocess, signal)
+  const encoded = Buffer.from(workspaceGrantScript(root, sid, containerSid), 'utf16le').toString('base64')
   // The service inherits a restricted PSModulePath from the sandbox runtime, which can hide Windows PowerShell's
   // Microsoft.PowerShell.Security module and make Get-Acl unavailable. Pin the system module directories for this
   // grant pass so the ACL cmdlets load even when the host's ambient PSModulePath is unusual.
@@ -123,7 +131,7 @@ export async function ensureWorkspaceGrant(directory: string, subprocess: Subpro
     process.env.PSModulePath,
   ].filter(Boolean).join(';')
   await runAsWorker(subprocess, ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-    directory, AbortSignal.any([signal, AbortSignal.timeout(120_000)]), { PSModulePath: modulePath })
+    directory, AbortSignal.any([signal, AbortSignal.timeout(120_000)]), { PSModulePath: modulePath }, { host: true })
 }
 export function withoutDirectory(path: string, dir: string): string {
   return path.split(delimiter).filter(entry => !sameDirectory(entry, dir)).join(delimiter)
@@ -159,7 +167,30 @@ export function agentVariables(stateDir: string): Record<string, string | undefi
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1', PUPPETEER_SKIP_DOWNLOAD: '1', PLAYWRIGHT_BROWSERS_PATH: '0',
     BROWSER: undefined, BROWSER_PATH: undefined, CHROME_PATH: undefined, CHROME_BIN: undefined, CHROMIUM_PATH: undefined,
     EDGE_PATH: undefined, WEBDRIVER_HOME: undefined, SELENIUM_JAR_PATH: undefined,
+    // On Windows, `setup` compiles the AppContainer launcher and this names it: a worker command that went through
+    // the launcher runs with a token whose only network capability is outbound Internet, so its own code cannot reach
+    // the panel on loopback, the LAN, or a cloud metadata address. Absent (or missing on disk), `runAsWorker` spawns
+    // directly, which is what every other platform does.
+    DSH_WORKER_SANDBOX_LAUNCHER: WINDOWS ? sandboxLauncher(stateDir) : undefined,
   }
+}
+
+/** The AppContainer launcher, when setup compiled one for this deployment. Existence is the switch `setup` flips. */
+function sandboxLauncherIfReady(): string | undefined {
+  if (!WINDOWS) return undefined
+  const launcher = process.env.DSH_WORKER_SANDBOX_LAUNCHER
+  return launcher && existsSync(launcher) ? launcher : undefined
+}
+
+/** The AppContainer profile's SID, created if it does not exist yet, or nothing when the sandbox is not in use. */
+async function appContainerSid(subprocess: SubprocessRuntime, signal: AbortSignal): Promise<string | undefined> {
+  const launcher = sandboxLauncherIfReady()
+  if (!launcher) return undefined
+  try {
+    const sid = (await runAsWorker(subprocess, [launcher, '--sid'], dirname(launcher),
+      AbortSignal.any([signal, AbortSignal.timeout(30_000)]), undefined, { host: true })).trim()
+    return /^S-1-15-2-\d+(-\d+)+$/.test(sid) ? sid : undefined
+  } catch { return undefined }
 }
 
 /** True when a regular file starts with the dsh-superagent marker in its first two lines; a symbolic link, directory, or other non-regular file never counts as written by dsh-superagent. */
@@ -271,9 +302,19 @@ export function statusPaths(status: string): string[] {
   })
 }
 
-/** Spawns a command through the DSH subprocess runtime, which strips credential-shaped environment variables. */
-export async function runAsWorker(subprocess: SubprocessRuntime, argv: string[], cwd: string, signal: AbortSignal, env?: Record<string, string>): Promise<string> {
-  const handle = subprocess.spawn({ argv, cwd, graceMs: 2000, signal, ...env ? { env } : {}, stdio: { stdin: 'ignore', stdout: { maxBytes: 1 << 20 }, stderr: { maxBytes: 1 << 16 } } })
+/**
+ * Spawns a command through the DSH subprocess runtime, which strips credential-shaped environment variables.
+ *
+ * On Windows, when setup compiled the AppContainer launcher, every worker command goes through it: the process and
+ * everything it spawns carry a token whose only network capability is `internetClient`, so no code inside a worker —
+ * shell, `net.connect`, a native module, an absolute path to another binary — can reach loopback, the LAN, or a cloud
+ * metadata address. `host: true` opts a caller out, for the few runs that must act with the service's own authority
+ * (writing a worktree's DACL, which an AppContainer token cannot do).
+ */
+export async function runAsWorker(subprocess: SubprocessRuntime, argv: string[], cwd: string, signal: AbortSignal, env?: Record<string, string>, options?: { host?: boolean }): Promise<string> {
+  const launcher = options?.host ? undefined : sandboxLauncherIfReady()
+  const spawned = launcher ? sandboxedArgv(launcher, argv) : argv
+  const handle = subprocess.spawn({ argv: spawned, cwd, graceMs: 2000, signal, ...env ? { env } : {}, stdio: { stdin: 'ignore', stdout: { maxBytes: 1 << 20 }, stderr: { maxBytes: 1 << 16 } } })
   const { exitCode } = await handle.done
   const read = (reader: SubprocessOutputReader | undefined): string => reader?.readFrom(0).text ?? ''
   if (exitCode === 0) return read(handle.collected.stdout)
