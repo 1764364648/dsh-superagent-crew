@@ -76,7 +76,7 @@ it('stays off when the profile is still not loopback-exempt, and records no read
   process.env.SystemRoot = root
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
   vi.resetModules()
-  const { prepareAppContainer, sandboxLauncher, sandboxSidFile } = await import('../src/infra/appcontainer.ts')
+  const { prepareAppContainer, SandboxUnavailableError, sandboxLauncher } = await import('../src/infra/appcontainer.ts')
 
   const messages: string[] = []
   const run = async (argv: string[]): Promise<string> => {
@@ -95,11 +95,15 @@ it('stays off when the profile is still not loopback-exempt, and records no read
   }
   const state = join(root, 'state')
   mkdirSync(state, { recursive: true })
-  expect(await prepareAppContainer(state, run, message => messages.push(message))).toBeUndefined()
+  // A profile the container cannot reach over loopback costs the worker the panel and the model proxy, so the start
+  // fails instead of dropping the sandbox; DSH_SANDBOX=off is the only way to accept that.
+  const failure = await prepareAppContainer(state, run, message => messages.push(message)).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(SandboxUnavailableError)
+  expect((failure as Error).message).toContain('still not loopback-exempt')
+  expect((failure as Error).message).toContain('DSH_SANDBOX=off')
   // The pair stays on disk and is simply not trusted: a later boot rebuilds it only when the smoke test fails.
   expect(existsSync(sandboxLauncher(state))).toBe(true)
   expect(existsSync(join(dirname(sandboxLauncher(state)), 'ready.json'))).toBe(false)
-  expect(messages.join('\n')).toContain('still not loopback-exempt')
 })
 
 it('stays off when the container cannot write the page scratch directory, rather than reading pages outside it', async () => {
@@ -110,7 +114,7 @@ it('stays off when the container cannot write the page scratch directory, rather
   process.env.SystemRoot = root
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
   vi.resetModules()
-  const { prepareAppContainer, pageScratchDir, sandboxLauncher } = await import('../src/infra/appcontainer.ts')
+  const { prepareAppContainer, pageScratchDir, SandboxUnavailableError, sandboxLauncher } = await import('../src/infra/appcontainer.ts')
 
   const messages: string[] = []
   const run = async (argv: string[]): Promise<string> => {
@@ -128,9 +132,12 @@ it('stays off when the container cannot write the page scratch directory, rather
   }
   const state = join(root, 'state')
   mkdirSync(state, { recursive: true })
-  expect(await prepareAppContainer(state, run, message => messages.push(message))).toBeUndefined()
+  // `fetch_page` writes through `curl --output` into this directory; without the rule a page read would land outside
+  // the container, so the start fails rather than run workers unconfined.
+  const failure = await prepareAppContainer(state, run, message => messages.push(message)).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(SandboxUnavailableError)
+  expect((failure as Error).message).toContain('page scratch directory is not writable')
   expect(existsSync(join(dirname(sandboxLauncher(state)), 'ready.json'))).toBe(false)
-  expect(messages.join('\n')).toContain('page scratch directory is not writable')
 })
 
 it('reuses a launcher a previous setup proved, without re-applying a single grant on boot', async () => {
@@ -212,4 +219,35 @@ it('rebuilds instead of trusting a ready marker when the launcher no longer star
   expect(compiled).toBe(true)
   expect(prepared?.sid).toBe(SID)
   expect(messages.join('\n')).toContain('no longer starts a worker command')
+})
+
+it('refuses to run workers unconfined when the host is not elevated, unless DSH_SANDBOX=off says the operator accepts it', async () => {
+  root = mkdtempSync(join(tmpdir(), 'dsh-appcontainer-'))
+  const compiler = join(root, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+  mkdirSync(dirname(compiler), { recursive: true })
+  writeFileSync(compiler, '')
+  process.env.SystemRoot = root
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+  vi.resetModules()
+  const { prepareAppContainer, SandboxUnavailableError, sandboxLauncher } = await import('../src/infra/appcontainer.ts')
+  const state = join(root, 'state')
+  mkdirSync(state, { recursive: true })
+  const calls: string[][] = []
+  const run = async (argv: string[]): Promise<string> => {
+    calls.push(argv)
+    return (argv[0] ?? '').toLowerCase() === 'powershell.exe' ? 'False' : ''
+  }
+  delete process.env.DSH_SANDBOX
+
+  // No opt-out: the start fails instead of leaving every worker outside the container behind a healthy panel.
+  await expect(prepareAppContainer(state, run, () => {})).rejects.toBeInstanceOf(SandboxUnavailableError)
+  expect(existsSync(sandboxLauncher(state))).toBe(false)
+  expect(calls.filter(argv => argv[0] === 'icacls')).toHaveLength(0)
+
+  // The explicit opt-out is the only path that runs workers unconfined, and it says so.
+  process.env.DSH_SANDBOX = 'off'
+  const messages: string[] = []
+  await expect(prepareAppContainer(state, run, message => messages.push(message))).resolves.toBeUndefined()
+  expect(messages.join('\n')).toContain('DSH_SANDBOX=off')
+  delete process.env.DSH_SANDBOX
 })

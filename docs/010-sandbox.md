@@ -100,7 +100,8 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 ### 代价
 
 - setup 必须提权：profile 的第一次注册、`CheckNetIsolation.exe LoopbackExempt -a -n=dsh-superagent-worker` 这条环回豁免，都由 setup 在提权会话里自动完成，复查不过就不启用沙箱。
-- 起容器进程的宿主也得提权。实测同一台机器上非提权令牌 `CreateProcess` 带容器属性返回 `ERROR_ACCESS_DENIED(5)`，所以 `runAsWorker` 的宿主若不是管理员，启动器会打一行 `dsh-worker-sandbox: the host process is not elevated…` 并把命令放到容器外直跑，而不是让每条命令都失败。也就是说：服务提权才是真沙箱，非提权只是保住 worker 能干活。
+- 起容器进程的宿主也得提权。实测同一台机器上非提权令牌 `CreateProcess` 带容器属性返回 `ERROR_ACCESS_DENIED(5)`。所以宿主不提权时不是打一行警告放行，而是**拒绝**：`prepareAppContainer` 抛 `SandboxUnavailableError`，`setup` 转成 `sandboxUnavailable` 让启动失败；启动器自己也以 `dsh-worker-sandbox: the host process is not elevated…` 退出 125。理由是这里是静默降级——面板照常健康、命令照常成功，而 worker 已经能连内网和元数据；这种状态不能靠「日志里有一行」来保证安全。真要在一台机器上跑不受约束的 worker（临时排障），必须显式设 `DSH_SANDBOX=off`（或 `disabled`），两侧才放行，并各自打一行 `DSH_SANDBOX=off`。
+- 服务起来后再丢掉启动器（文件被删）同样拒绝：`runAsWorker` 发现 `DSH_WORKER_SANDBOX_LAUNCHER` 指向的文件不存在，就以退出码 125 报错，不给命令服务自身的网络权限；`DSH_SANDBOX=off` 是唯一例外。
 - 若干条系统目录 ACL：`stateDir` 的每一层祖先（直到盘根）各加一条只有穿行权的 `<sid>:(RX)`，不加继承。这是 NTFS 的现实——那几层都没有 `ALL APPLICATION PACKAGES`，不给就进不去。删除 `<sid>` 的这些 ACE 即可回退。
 - 之后每条命令多一层启动器。它不加载 .NET 运行时，只有 Win32 调用和一次 `CreateProcess`。
 
@@ -125,7 +126,9 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 | 容器内 curl `169.254.169.254`（云元数据） | `Could not connect`，0 ms |
 | 容器内 curl `192.168.21.235:9000`（宿主网卡，同端口有监听） | `Could not connect`，2038 ms |
 | 容器内 curl `127.0.0.1:9109`（宿主 node 监听，已加环回豁免） | `time_connect=0.000722`，即 0.7 ms 建连；假服务器不是 HTTP，所以紧接着报 HTTP/0.9 |
-| 非提权令牌用同一 launcher 起进程 | `CreateProcess` 返回 `ERROR_ACCESS_DENIED(5)`；launcher 改为直连并打一行警告 |
+| 非提权令牌用同一 launcher 起进程（未设 `DSH_SANDBOX`） | 退出 **125**，stderr 一行 `the host process is not elevated, so this command cannot run inside the AppContainer; start the service with administrator rights, or set DSH_SANDBOX=off to run it unconfined on purpose`；命令体没有执行 |
+| 非提权令牌 + `DSH_SANDBOX=off` 用同一 launcher | 退出 0，`echo hi` 正常输出 `hi`，stderr 先打 `DSH_SANDBOX=off, so this command runs outside the AppContainer` |
+| 非提权跑 `prepareAppContainer`（未设 `DSH_SANDBOX`） | 抛 `SandboxUnavailableError`，一个文件都不写、一次 `icacls` 都不调（`tests/appcontainer-setup.spec.ts` 覆盖） |
 | 容器内 TCP `1.1.1.1:443` | `timeout` 3001ms。这是本机网络对 1.1.1.1 的既有表现，不作为沙箱结论；公网以 curl 200 为准 |
 | `fetch_page` 的 Markdown 转换（宿主，非容器） | 同一页 `https://nodejs.org/api/documentation.html` 27996 B：整页转 Markdown 14282 字符 / 48 ms；加上 Readability 抽正文后 7416 字符 / 233 ms（`new JSDOM` 158 ms + 解析 75 ms），左侧导航整列消失，`### Contributing` 等正文标题和正文里的链接全部保留 |
 | 工具真实 argv 端到端再抽取（云主机，非容器） | `curl -sSL --compressed --max-time 30 --max-filesize 3145728 --dump-header … --output … --write-out …` 抓到 200 / 27996 B，转 Markdown 7416 字符 / 338 ms，5 个 `###` 标题，`Download Node.js`、`Privacy Policy`、`Trademarks` 一个都不在；含建连的总耗时 1.057 s |

@@ -18,6 +18,21 @@ const WINDOWS = process.platform === 'win32'
 
 /** The AppContainer profile every worker process runs under; the SID it yields is what the grants name. */
 export const APP_CONTAINER_PROFILE = 'dsh-superagent-worker'
+
+/**
+ * Raised when the host cannot put worker processes in the AppContainer and the operator did not opt out: an ordinary
+ * token cannot create a process under an AppContainer token, so running workers anyway would drop the sandbox silently.
+ */
+export class SandboxUnavailableError extends Error {}
+
+/**
+ * `DSH_SANDBOX=off` (or `disabled`) is the one way to accept unconfined workers: an explicit, per-host statement rather
+ * than an inferred one. Without it a start that cannot confide workers stops and says why.
+ */
+export function sandboxOptOut(environment: NodeJS.ProcessEnv = process.env): boolean {
+  const value = (environment.DSH_SANDBOX ?? '').trim().toLowerCase()
+  return value === 'off' || value === 'disabled'
+}
 /** Capability SID Windows defines for outbound Internet access without local network access. */
 export const INTERNET_CLIENT = 'S-1-15-3-1'
 /** Where `setup` compiles the launcher; beside the worker shims, under the deployment state directory. */
@@ -175,12 +190,22 @@ public class DshWorkerSandbox
     static extern bool SetHandleInformation(IntPtr h, uint mask, uint flags);
 
     // Creating a process under an AppContainer token needs an elevated token on this machine: an ordinary token gets
-    // ERROR_ACCESSDENIED from CreateProcess. The launcher says so once per command and runs the command outside the
-    // container instead of refusing it, because a deployment whose host service is not elevated would otherwise lose
-    // every worker rather than run them unconfined.
+    // ERROR_ACCESSDENIED from CreateProcess. A command that cannot be confined therefore stops with exit 125 instead of
+    // running outside the container, unless DSH_SANDBOX=off says the operator accepts an unconfined worker here.
     static bool Elevated()
     {
         return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    // The opt-out is read per command so that a service started without rights fails loudly on the first worker
+    // command instead of quietly dropping the sandbox for the life of the process.
+    static bool OptOut()
+    {
+        string value = Environment.GetEnvironmentVariable("DSH_SANDBOX");
+        if (String.IsNullOrEmpty(value)) return false;
+        value = value.Trim();
+        return String.Equals(value, "off", StringComparison.OrdinalIgnoreCase)
+            || String.Equals(value, "disabled", StringComparison.OrdinalIgnoreCase);
     }
 
     static string ProfileName()
@@ -285,7 +310,12 @@ public class DshWorkerSandbox
         }
         else
         {
-            Console.Error.WriteLine("dsh-worker-sandbox: the host process is not elevated, so this command runs outside the AppContainer");
+            // A token without administrator rights cannot create a process under the AppContainer token at all, so
+            // running the command anyway would drop the sandbox while the panel kept looking healthy. It stops here
+            // unless the operator wrote DSH_SANDBOX=off, which is the same opt-out the TypeScript side reads.
+            if (!OptOut())
+                return Fail("the host process is not elevated, so this command cannot run inside the AppContainer; start the service with administrator rights, or set DSH_SANDBOX=off to run it unconfined on purpose");
+            Console.Error.WriteLine("dsh-worker-sandbox: DSH_SANDBOX=off, so this command runs outside the AppContainer");
         }
         string program = SearchPath(args[0]);
         bool throughShell = program.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || program.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
@@ -376,29 +406,31 @@ const SID_PATTERN = /^S-1-15-2-\d+(-\d+)+$/
 /**
  * Builds the AppContainer launcher and makes the deployment state directory readable to it.
  *
- * Returns `undefined` — and leaves no launcher on disk, so `runAsWorker` spawns directly — when the machine cannot
- * support the sandbox yet: no csc.exe to compile with, a compile that fails, or a profile that cannot be put on the
- * loopback exemption list. The last one matters because a worker reaches the panel and the model proxy over
- * 127.0.0.1, which AppContainer withholds unless the profile is exempted; setup adds that exemption itself and
- * re-reads the list, and enables the sandbox only when the list shows it. Failing closed here keeps a deployment usable.
+ * Every path that would end without the sandbox ends in `withoutSandbox`: the operator wrote `DSH_SANDBOX=off`, or the
+ * start fails with `SandboxUnavailableError`. That covers an ordinary token, no csc.exe, a compile that fails, a profile
+ * that cannot be put on the loopback exemption list, a scratch directory the container cannot write, and a smoke test
+ * that does not start. Running workers anyway is a silent downgrade — the panel looks healthy while the worker holds the
+ * service's own network authority — so it is never inferred, only chosen out loud.
  */
 export async function prepareAppContainer(stateDir: string, run: SandboxRun, log: (message: string) => void): Promise<PreparedSandbox | undefined> {
   if (!WINDOWS) return undefined
+  const withoutSandbox = (reason: string): undefined => {
+    if (sandboxOptOut()) {
+      log(`${reason}; DSH_SANDBOX=off, so workers run without the sandbox`)
+      return undefined
+    }
+    throw new SandboxUnavailableError(`${reason}; set DSH_SANDBOX=off to run workers unconfined on purpose`)
+  }
   // Registering the AppContainer profile the first time needs administrator rights, and on a token without them the
   // AppModel blocks inside 'CreateAppContainerProfile' instead of returning an error. Asking first keeps a service
   // that was not elevated, or a plain `dsh start`, from waiting on a call that can only fail.
   const elevated = await run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
     '([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)'])
     .then(output => output.trim()).catch(() => 'False')
-  if (elevated !== 'True') {
-    log('the service does not hold administrator rights, which the AppContainer profile needs on first registration, so workers run without the sandbox')
-    return undefined
-  }
+  if (elevated !== 'True') return withoutSandbox(
+    'the host service does not hold administrator rights, so no worker command can be confined to the AppContainer; start the service elevated')
   const compiler = sandboxCompiler()
-  if (!compiler) {
-    log('no csc.exe under %SystemRoot%\\Microsoft.NET, so the AppContainer launcher is not built and workers run without it')
-    return undefined
-  }
+  if (!compiler) return withoutSandbox('there is no csc.exe under %SystemRoot%\\Microsoft.NET, so the AppContainer launcher cannot be built')
   const launcher = sandboxLauncher(stateDir)
   const sidFile = sandboxSidFile(stateDir)
   const directory = dirname(launcher)
@@ -437,22 +469,19 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
   try {
     await run([compiler, '/nologo', '/target:exe', `/out:${temporary}`, source])
   } catch (error) {
-    log(`the AppContainer launcher did not compile, so workers run without it: ${error instanceof Error ? error.message : String(error)}`)
     await rm(temporary, { force: true })
-    return undefined
+    return withoutSandbox(`the AppContainer launcher did not compile: ${error instanceof Error ? error.message : String(error)}`)
   }
   let sid: string
   try {
     sid = (await run([temporary, '--sid'])).trim()
   } catch (error) {
-    log(`the AppContainer profile could not be opened, so workers run without it: ${error instanceof Error ? error.message : String(error)}`)
     await rm(temporary, { force: true })
-    return undefined
+    return withoutSandbox(`the AppContainer profile could not be opened: ${error instanceof Error ? error.message : String(error)}`)
   }
   if (!SID_PATTERN.test(sid)) {
-    log(`the AppContainer profile reported an unusable SID (${sid}), so workers run without it`)
     await rm(temporary, { force: true })
-    return undefined
+    return withoutSandbox(`the AppContainer profile reported an unusable SID (${sid})`)
   }
   await rm(launcher, { force: true })
   await rename(temporary, launcher)
@@ -470,9 +499,8 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
     await mkdir(scratch, { recursive: true })
     await run(['icacls', scratch, '/grant', `*${sid}:(OI)(CI)(M)`, '/T', '/C'])
   } catch (error) {
-    log(`the page scratch directory is not writable by the container, so workers run without the sandbox: ${error instanceof Error ? error.message : String(error)}`)
     await discard()
-    return undefined
+    return withoutSandbox(`the page scratch directory is not writable by the container: ${error instanceof Error ? error.message : String(error)}`)
   }
   const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
   // NTFS checks every directory on the way to `stateDir` for the container's token as well, and the drive root and the
@@ -489,9 +517,8 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
       // busy volume. A failure there is left to the smoke test below — which is what actually decides whether the
       // container reaches the deployment — instead of turning the sandbox off for a grant that was probably redundant.
       if (ancestor !== root) {
-        log(`the AppContainer cannot traverse ${ancestor}, so workers run without the sandbox: ${error instanceof Error ? error.message : String(error)}`)
         await discard()
-        return undefined
+        return withoutSandbox(`the AppContainer cannot traverse ${ancestor}: ${error instanceof Error ? error.message : String(error)}`)
       }
       log(`the grant on ${ancestor} did not apply; the smoke test below decides whether workers still reach the deployment: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -506,9 +533,8 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
     const listing = await run([launcher, join(systemRoot, 'System32', 'cmd.exe'), '/d', '/c', `dir /b "${stateDir}"`])
     if (!listing.trim()) throw new Error('the container listed nothing in the state directory')
   } catch (error) {
-    log(`the AppContainer sandbox did not start a worker command, so workers run without it: ${error instanceof Error ? error.message : String(error)}`)
     await discard()
-    return undefined
+    return withoutSandbox(`the AppContainer sandbox did not start a worker command: ${error instanceof Error ? error.message : String(error)}`)
   }
   const isolation = join(systemRoot, 'System32', 'CheckNetIsolation.exe')
   const listed = async (): Promise<boolean> => {
@@ -524,10 +550,9 @@ export async function prepareAppContainer(stateDir: string, run: SandboxRun, log
     })
   }
   if (!await listed()) {
-    log(`the AppContainer profile is still not loopback-exempt, so workers run without the sandbox; an administrator enables it once with: ` +
-      `CheckNetIsolation.exe LoopbackExempt -a -n=${APP_CONTAINER_PROFILE}`)
     await discard()
-    return undefined
+    return withoutSandbox(
+      `the AppContainer profile is still not loopback-exempt; an administrator enables it once with CheckNetIsolation.exe LoopbackExempt -a -n=${APP_CONTAINER_PROFILE}`)
   }
   // Written last, and only after the smoke test and the exemption list passed: the next setup trusts this file plus
   // one live check, so it must never describe a sandbox that was not seen working.

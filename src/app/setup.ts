@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { UserError } from '../core/index.ts'
 import { SETUP_FIELDS, resolveDeployment, resolveFeishuBot, workerProbe, type Deployment, type Machine } from '../deployment.ts'
 import { agentVariables, applyEnvironment, runAsWorker, verifyEnvironment, withoutDirectory, workerBin, writeEnvironment } from '../infra/environment.ts'
-import { prepareAppContainer } from '../infra/appcontainer.ts'
+import { prepareAppContainer, SandboxUnavailableError } from '../infra/appcontainer.ts'
 import type { Settings, SettingsBlock } from '../policy.ts'
 import { SetupError, type SetupProblem } from '../setup.ts'
 
@@ -96,6 +96,12 @@ export class Setup {
     await prepareAppContainer(machine.stateDir,
       (argv, timeoutMs = 180_000) => runAsWorker(context.subprocess, argv, machine.stateDir, AbortSignal.any([lifetime, AbortSignal.timeout(timeoutMs)]), undefined, { host: true }),
       message => context.logger.warn('dsh-superagent: %s', message))
+      .catch((error: unknown) => {
+        // A host that cannot confine worker commands stops here rather than run them unconfined behind a healthy panel;
+        // DSH_SANDBOX=off turns the launcher, not the deployment, into the opt-out.
+        if (error instanceof SandboxUnavailableError) throw new SetupError('sandboxUnavailable')
+        throw error
+      })
     this.restoreEnvironment = applyEnvironment(this.variables, machine.stateDir, this.path)
     await verifyEnvironment(resolved, context.subprocess, lifetime).catch((error: unknown) => {
       this.restore()

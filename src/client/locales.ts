@@ -1057,6 +1057,7 @@ howToConnect: ['怎么接进来（照下面顺序做，把凭据填进下面的�
   'setup.foreignFile': ['{file} 不是 dsh-superagent 写入的文件；移走它，或换一个状态目录。', SETUP_PROBLEMS.foreignFile[1]],
   'setup.gitTooOld': ['git 没有读取 dsh-superagent 为 github.com 写的凭据配置；需要 git 2.32 或更新版本。', SETUP_PROBLEMS.gitTooOld[1]],
   'setup.environmentFailed': ['准备智能体的运行环境失败。', SETUP_PROBLEMS.environmentFailed[1]],
+  'setup.sandboxUnavailable': ['服务没有管理员权限，worker 命令无法被限制在 AppContainer 里；请以管理员身份启动服务，或设置 DSH_SANDBOX=off 明确接受 worker 不受沙箱约束。', SETUP_PROBLEMS.sandboxUnavailable[1]],
   'setup.agentCliUnset': ['没有设置智能体的 GitHub CLI。', SETUP_PROBLEMS.agentCliUnset[1]],
   'setup.agentCliMissing': ['找不到智能体的 GitHub CLI。', SETUP_PROBLEMS.agentCliMissing[1]],
   'setup.agentCliSignedOut': ['智能体的 GitHub CLI 读不到它的账号。', SETUP_PROBLEMS.agentCliSignedOut[1]],

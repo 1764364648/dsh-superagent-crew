@@ -11,7 +11,7 @@ import type { SubprocessOutputReader, SubprocessRuntime } from '@deepseek-ai/dsh
 import type { Deployment } from '../deployment.ts'
 import { SetupError } from '../setup.ts'
 import { CliError } from './commands.ts'
-import { sandboxLauncher, sandboxedArgv } from './appcontainer.ts'
+import { sandboxLauncher, sandboxedArgv, sandboxOptOut } from './appcontainer.ts'
 
 const MARKER = '# Written by dsh-superagent on every start; edits are lost.'
 /** Markers of files written under the project's earlier names (`dsh-tag`, `dsh-go`, `dsh-freelancer`), which `dsh-superagent` owns and replaces too. */
@@ -313,6 +313,14 @@ export function statusPaths(status: string): string[] {
  */
 export async function runAsWorker(subprocess: SubprocessRuntime, argv: string[], cwd: string, signal: AbortSignal, env?: Record<string, string>, options?: { host?: boolean }): Promise<string> {
   const launcher = options?.host ? undefined : sandboxLauncherIfReady()
+  // A launcher this deployment named but that is no longer on disk means the sandbox is gone under a running service:
+  // a start that could not confine, or a deleted file. Running the command now would hand it the service's own network
+  // authority, so it fails instead, unless DSH_SANDBOX=off says the operator accepts unconfined workers on this host.
+  if (options?.host !== true && !launcher && WINDOWS && !sandboxOptOut()) {
+    const named = process.env.DSH_WORKER_SANDBOX_LAUNCHER
+    if (named && !existsSync(named)) throw new CliError(
+      `the AppContainer launcher ${named} is gone, so this command cannot run confined inside a worker; run setup with administrator rights, or set DSH_SANDBOX=off to accept unconfined workers`, undefined, 125)
+  }
   const spawned = launcher ? sandboxedArgv(launcher, argv) : argv
   const handle = subprocess.spawn({ argv: spawned, cwd, graceMs: 2000, signal, ...env ? { env } : {}, stdio: { stdin: 'ignore', stdout: { maxBytes: 1 << 20 }, stderr: { maxBytes: 1 << 16 } } })
   const { exitCode } = await handle.done
