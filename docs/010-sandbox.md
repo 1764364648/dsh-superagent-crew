@@ -120,7 +120,7 @@ setTokenDefaultDaclGrant(api, restrictedToken, logonSid);
 | 容器内 TCP `169.254.169.254:80` | `EACCES`，0ms——内核直接拒 |
 | 容器内 TCP `192.168.21.235:9000`（宿主同端口有监听） | `ECONNREFUSED`，2044ms——内网被拒 |
 | 容器内 `curl https://registry.npmjs.org/` | 200 |
-| 容器内 `fetch_page` 的实际 argv（`curl -sSL --compressed --max-time 30 --max-filesize 3145728 --dump-header … --output … --write-out '<<dsh:status:%{http_code}>>' https://example.com/`，提权会话） | 退出 0，stdout 只有 `<<dsh:status:200>>`，正文 577 B 落盘，响应头 344 B |
+| 容器内 `fetch_page` 的实际 argv（`curl -sSL --compressed --max-time 30 --max-filesize 3145728 --dump-header … --output … --write-out '<<dsh:status:%{http_code}>>' https://example.com/`，提权会话） | 退出 0，stdout 只有 `<<dsh:status:200>>`，正文 577 B 落盘，响应头 346 B，落在 setup 授予 `(OI)(CI)(M)` 的 `.fetch-page` 目录里（`--compressed` 让响应头多两字节） |
 | 容器内 curl `169.254.169.254`（云元数据） | `Could not connect`，0 ms |
 | 容器内 curl `192.168.21.235:9000`（宿主网卡，同端口有监听） | `Could not connect`，2038 ms |
 | 容器内 curl `127.0.0.1:9109`（宿主 node 监听，已加环回豁免） | `time_connect=0.000722`，即 0.7 ms 建连；假服务器不是 HTTP，所以紧接着报 HTTP/0.9 |
