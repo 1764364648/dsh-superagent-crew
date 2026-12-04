@@ -57,7 +57,7 @@ export interface Api {
   'POST governance/programs': { body: { title: string; mode: 'sequential' | 'parallel'
     targets: { repository: string; requirement: string; title?: string }[] }; response: Project[] }
   'POST governance/programs/:id/start': { body: Record<string, never>; response: Project[] }
-  'POST governance/projects/:id/start': { body: { itemId?: string }; response: Project }
+  'POST governance/projects/:id/start': { body: { itemId?: string }; response: Project | { started: false; reason: string } }
   'POST governance/projects/:id/team': { body: { role: ProjectRoleId; kind: 'waker' | 'group'; profileId: string }; response: Project }
   'POST governance/projects/:id/staff': { body: Record<string, never>; response: Project }
   'POST governance/projects/:id/items/:itemId/reopen': { body: { reason: string }; response: Project }

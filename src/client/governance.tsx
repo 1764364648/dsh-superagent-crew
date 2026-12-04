@@ -250,7 +250,11 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   })
   const reopen = (id: string, itemId: string) =>
     act(() => call('POST governance/projects/:id/items/:itemId/reopen', { id, itemId, body: { reason: '面板手动重开：重新派工' } }))
-  const start = (id: string) => act(() => call('POST governance/projects/:id/start', { id, body: {} }))
+  const start = (id: string) => act(async () => {
+    const result = await call('POST governance/projects/:id/start', { id, body: {} })
+    // The frame answers "not now" with a reason rather than a failure; say it instead of leaving a silent click.
+    if (result && typeof result === 'object' && 'started' in result && result.started === false) notify(`这一棒还不能派：${result.reason}`)
+  })
   const judgeGate = (id: string, gateId: string, state: 'approved' | 'denied') => {
     const evidence = (gateEvidence[gateId] ?? '').trim()
     if (state === 'denied' && !evidence) { notify('拒绝必须写理由，说明哪一项没通过。'); return }

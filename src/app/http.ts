@@ -40,7 +40,7 @@ import { WakerError, deleteGroup, deletePermissionPreset, deleteWaker, listPermi
 import type { Governance } from './governance.ts'
 import type { GovernanceView } from './views/governance.ts'
 import type { Project, ProjectPlanInput, ProjectRoleId, ProjectStaffing } from './projects.ts'
-import { PROJECT_ROLE_IDS, ensureProjectWorkforce } from './projects.ts'
+import { PROJECT_ROLE_IDS, ProjectHoldError, ensureProjectWorkforce } from './projects.ts'
 import { SkillImportError, installSkillPackage } from './skill-import.ts'
 import { skillDetail } from './installed-skills.ts'
 
@@ -395,7 +395,14 @@ function routes(runtime: HttpHost): Routes {
     'POST governance/projects/:id/start': async ({ actor, params, body }) => {
       const raw = await body().catch(() => ({}))
       const request = z.object({ itemId: z.string().trim().min(1).max(64).optional() }).strict().parse(raw)
-      return runtime.startProject(params.id, request.itemId, actor)
+      // "Nothing to start" is a state, not a fault: the panel's run button is clicked precisely when somebody wonders
+      // whether the relay is moving, and a 500 reads as a broken frame instead of "the baton is already out".
+      try {
+        return await runtime.startProject(params.id, request.itemId, actor)
+      } catch (error) {
+        if (error instanceof ProjectHoldError) return { started: false as const, reason: error.message }
+        throw error
+      }
     },
     'POST governance/projects/:id/team': async ({ actor, params, body }) => {
       // The whole role catalogue, not the old eight-seat subset: a delivery seat added after the brief has to be

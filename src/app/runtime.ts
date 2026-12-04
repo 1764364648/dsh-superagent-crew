@@ -33,7 +33,7 @@ import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjec
   listProjects, needsExecutionOrder, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, recordDefectPrevention, reopenProjectItem as reopenProjectItemModel, requeueAfterFailedQuality, saveProject, setProjectExecutionOrder, settleDefectsAfterQuality, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember, IMPLEMENT_ROLES,
   acceptProjectRisk, deferProjectDefect, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
   applyStaffingAfterBrief, classifyRequirement,
-  triageProjectReviewFinding, updateProjectVerification, updateProjectBuild, refreshProjectStates, type Project, type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
+  triageProjectReviewFinding, updateProjectVerification, updateProjectBuild, refreshProjectStates, ProjectHoldError, type Project, type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
 import { proposeStaffing } from './staffing.ts'
 import { verifyShell } from '../executor/verification.ts'
 import { forbiddenCommand } from './command-guard.ts'
@@ -1582,7 +1582,7 @@ export class Runtime extends Service implements SourceHost {
     const ready = nextReadyItems(project)
     if (!ready.length) {
       if (needsExecutionOrder(project)) throw new Error('项目有多个实现岗位，但还没有声明执行顺序；请先确认顺序再开工')
-      throw new Error('没有可启动的任务：当前还有任务在跑、前置任务未完成，或项目在等待门禁判定')
+      throw new ProjectHoldError('没有可启动的任务：当前还有任务在跑、前置任务未完成，或项目在等待门禁判定')
     }
     // Strict serial relay: take at most one item per call. A concurrent caller must lose the claim rather than start a
     // second digital employee beside the one that already holds the baton.

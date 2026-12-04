@@ -46,6 +46,16 @@ export function assuranceWaiversFrom(text: string): ProjectRoleId[] {
   ]
   return patterns.filter(pattern => pattern.after.test(text) || pattern.before.test(text)).map(pattern => pattern.role)
 }
+/** A dispatch that is not a fault: nothing is ready because the baton is in somebody's hands, a predecessor is still
+ *  unfinished, a gate is waiting for a person, or the project has already ended. Callers report the reason instead of
+ *  failing the request; a missing seat or an undeclared execution order stays an ordinary error, because that is a
+ *  configuration gap somebody has to close. */
+export class ProjectHoldError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ProjectHoldError'
+  }
+}
 /** Seats that cannot be omitted unless the person explicitly waived them. Only the two independent checks are
  *  invariants; a high-risk project earns a security seat when the manager writes security work for it, not because
  *  the server forced one on. */
@@ -1931,17 +1941,17 @@ export function takeProjectItem(store: Store, projectId: string, itemId?: string
   // Persist the recomputed state when it disagrees with the snapshot, so the panel stops advertising a project as
   // running once its stage is stacked behind a gate that is waiting for a signature.
   if (project.status !== before) saveProject(store, project)
-  if (project.status === 'completed' || project.status === 'cancelled') throw new Error('项目已经结束，不能再次启动')
-  if (project.status === 'awaiting-review' || project.status === 'awaiting-owner') throw new Error('项目在等待门禁判定，不能启动新任务')
-  if (project.status === 'blocked' || project.status === 'awaiting-release') throw new Error('项目已被阻塞或在等待发布，不能启动新任务')
+  if (project.status === 'completed' || project.status === 'cancelled') throw new ProjectHoldError('项目已经结束，不能再次启动')
+  if (project.status === 'awaiting-review' || project.status === 'awaiting-owner') throw new ProjectHoldError('项目在等待门禁判定，不能启动新任务')
+  if (project.status === 'blocked' || project.status === 'awaiting-release') throw new ProjectHoldError('项目已被阻塞或在等待发布，不能启动新任务')
   const active = project.workItems.filter(item => item.status === 'active').length
-  if (active >= 1) throw new Error('项目按串行接力执行：等当前任务结束并交棒后，再启动下一棒')
+  if (active >= 1) throw new ProjectHoldError('项目按串行接力执行：等当前任务结束并交棒后，再启动下一棒')
   const item = itemId ? project.workItems.find(candidate => candidate.id === itemId) : nextReadyItem(project)
-  if (!item) throw new Error('没有可启动的任务：前置任务未完成，或并行名额已满')
-  if (item.status === 'active' || item.status === 'done') throw new Error('这个任务已经启动或完成')
-  if (item.status === 'blocked') throw new Error('这个任务已被阻塞')
+  if (!item) throw new ProjectHoldError('没有可启动的任务：前置任务未完成，或并行名额已满')
+  if (item.status === 'active' || item.status === 'done') throw new ProjectHoldError('这个任务已经启动或完成')
+  if (item.status === 'blocked') throw new ProjectHoldError('这个任务已被阻塞')
   if (needsExecutionOrder(project) && isImplementationItem(item)) throw new Error(orderRequired(project))
-  if (item.dependsOn.some(dep => project.workItems.find(other => other.id === dep)?.status !== 'done')) throw new Error('前置任务还没有完成')
+  if (item.dependsOn.some(dep => project.workItems.find(other => other.id === dep)?.status !== 'done')) throw new ProjectHoldError('前置任务还没有完成')
   const member = memberForItem(project, item)
   if (!member || member.missing || !member.profileId || !member.profileKind) throw new Error(`岗位空缺：${item.roleName}。先在团队里补位，再启动。`)
   item.status = 'active'
