@@ -145,7 +145,8 @@ export class KnowledgeIndex {
         freshnessDays: source.freshnessDays, freshness: 'external' as const }
       const file = this.fileOf(source.path)
       if (!file) return { label, path: source.path, section: source.section, owner: source.owner,
-        freshnessDays: source.freshnessDays, freshness: 'expired' as const, warning: 'source file is missing' }
+        freshnessDays: source.freshnessDays, freshness: 'expired' as const,
+        warning: `source file is missing from this ticket's worktree; do not go looking for the host copy, it is outside what this seat may read` }
       const { ageDays, lastVerifiedAt } = this.ageOf(file, now)
       const freshness = freshnessOf(ageDays, source.freshnessDays)
       const anchor = lastVerifiedAt ? `last verified on ${lastVerifiedAt}` : `file mtime is ${ageDays} days old`

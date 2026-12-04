@@ -240,7 +240,9 @@ const ROUTES: readonly Route[] = [
     // `self` lets the assignment name the packet without the worker having to know its own ticket id.
     const id = rawId === 'self' && ticketId ? ticketId : rawId
     if (!id || more.length) throw new Error('Unknown context resource')
-    if (ticketId && ticketId !== id) throw new Error('Ticket does not belong to this worker')
+    if (ticketId && ticketId !== id) throw new Error('Ticket does not belong to this worker: only your own ticket is readable, by design. '
+      + 'The upstream deliveries you inherit were already handed to you verbatim in the dispatch text under 上游产物（含间接依赖）; '
+      + 'read that instead of another ticket, and do not retry this resource')
     const ticket = host.store.tickets.get(id)
     if (!ticket) throw new UserError('unknownTicket')
     if (section === undefined) {

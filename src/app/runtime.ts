@@ -208,6 +208,19 @@ export class Runtime extends Service implements SourceHost {
       const memory = new MemoryService(store, event => { governance.audit(event) })
       const repoRoot = process.env.DSH_SUPERAGENT_ROOT ? join(process.env.DSH_SUPERAGENT_ROOT, 'repo') : process.cwd()
       const knowledge = new KnowledgeIndex(repoRoot, event => { governance.audit(event) })
+      // The registered sources describe the repository under work, not the framework's own checkout. Rooting every
+      // worker at the host tree made `orchestrator_knowledge` name files outside the ticket's worktree, and the read
+      // guard then refused exactly the path the tool had returned, which read as a fatal error to the worker.
+      const knowledgeByDirectory = new Map<string, KnowledgeIndex>()
+      const knowledgeFor = (ticketId?: string): KnowledgeIndex => {
+        const directory = ticketId ? store.tickets.get(ticketId)?.execution?.directory : undefined
+        if (!directory) return knowledge
+        const cached = knowledgeByDirectory.get(directory)
+        if (cached) return cached
+        const index = new KnowledgeIndex(directory, event => { governance.audit(event) })
+        knowledgeByDirectory.set(directory, index)
+        return index
+      }
       memory.prune()
       // A process that died mid-ticket leaves a registry row with no live owner; mark it instead of pretending it is healthy.
       governance.sweepAgents()
@@ -485,7 +498,7 @@ export class Runtime extends Service implements SourceHost {
           return allowed.length === 0 || allowed.some(item => item.id === actor)
         } }
       this.toolHost = { context: ctx, engine, store, prompts, sessions, settings: this.settings, assessor, resources,
-        memory, knowledge, fetchPage: { stateDir: machine.stateDir, subprocess: ctx.subprocess },
+        memory, knowledge, knowledgeFor, fetchPage: { stateDir: machine.stateDir, subprocess: ctx.subprocess },
         profileFor: ticketId => roleProfileByName(store.tickets.get(ticketId)?.execution?.waker?.role),
         get github() { return runtime.context({ kind: 'github', health: ['github'] }) },
         verification,
@@ -2356,13 +2369,27 @@ export class Runtime extends Service implements SourceHost {
       this.governance.audit({ kind: 'system', actor: 'project', action: 'project-settle', ticket: ticket.id,
         detail: `${project.id} ${project.title}: ${project.status}` })
       const item = project.workItems.find(work => work.ticketId === ticket.id && work.status === 'done')
-      if (item) this.collectProjectReview(project, item, ticket)
+      // Capturing the review packet is bookkeeping for one seat; it must never cost the whole settle. An exception here
+      // used to skip everything below it, including the second staffing stage and the next dispatch, which left the
+      // pipeline parked with no failed step to point at.
+      if (item) {
+        try {
+          this.collectProjectReview(project, item, ticket)
+        } catch (error) {
+          this.ctx.logger.warn('dsh-superagent could not capture the review packet of %s: %s', ticket.id, String(error))
+        }
+      }
       if (item) await this.publishProjectItem(project, item.id, 'System')
       let latest = getProject(this.store, project.id) ?? project
       // Two-stage staffing, second half: the brief exists now, so the project-manager model can decide head-count from
       // the actual document instead of a one-line request. It has to run before the next dispatch, because no node
       // exists yet for any seat the model is about to add.
-      if (item?.id === 'pm-brief' && latest.staffingStage === 'brief') {
+      // The trigger reads the ticket that just handed in its brief rather than a status flag: a reopened or retried
+      // item can be rewritten to another state, and a stuck first stage is indistinguishable from a finished one on
+      // the project alone.
+      const brief = latest.workItems.find(work => work.id === 'pm-brief')
+      const briefReady = brief?.ticketId === ticket.id && !!ticket.assignments.at(-1)?.report?.summary?.trim()
+      if (latest.staffingStage === 'brief' && (briefReady || item?.id === 'pm-brief')) {
         await this.staffAfterBrief(latest)
         latest = getProject(this.store, project.id) ?? latest
       }

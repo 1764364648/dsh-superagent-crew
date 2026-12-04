@@ -1,6 +1,6 @@
 /** Executor Session tools for reading ticket context, acknowledging requests, managing threads, handing back out-of-scope triggers, and reporting status. */
 import { z } from 'zod'
-import { liveTicket, type EngineForExecutor, type Ticket } from '../../core/index.ts'
+import { liveTicket, UserError, type EngineForExecutor, type Ticket } from '../../core/index.ts'
 import { IM_WORDS } from '../../infra/text.ts'
 import { claimPull, readPull } from '../../sources/github-pull.ts'
 import type { SourceContext } from '../../sources/host.ts'
@@ -46,6 +46,8 @@ export interface ExecutorToolsHost {
   /** Layered memory and the versioned profile that governs this ticket's role. */
   readonly memory: MemoryService
   readonly knowledge: KnowledgeIndex
+  /** The same index rooted at this ticket's worktree, so a returned source path is one the worker may actually open. */
+  readonly knowledgeFor: (ticketId: string) => KnowledgeIndex
   readonly profileFor: (ticketId: string) => RoleProfile | undefined
   /** Copies real screenshots out of the worktree and records them as this ticket's approval evidence. */
   readonly evidence: Pick<ScreenshotHost, 'submit' | 'required'>
@@ -161,9 +163,10 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
       execute: async args => {
         const profile = host.profileFor(ticketId)
         if (!profile) throw new Error('This ticket has no versioned role profile; knowledge is closed')
-        if (args.action === 'status') return { sources: host.knowledge.status(profile) }
+        const index = host.knowledgeFor(ticketId)
+        if (args.action === 'status') return { sources: index.status(profile) }
         if (!args.query) throw new Error('query is required for search')
-        return { hits: host.knowledge.search(profile, args.query, args.limit ?? 5) }
+        return { hits: index.search(profile, args.query, args.limit ?? 5) }
       },
     }),
     tool({
@@ -174,9 +177,18 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
         text: AcknowledgementSchema.describe(`At most ${IM_WORDS} words; Markdown is supported.`),
       }).strict(),
       execute: async args => {
-        const reply = host.engine.reply({ purpose: 'acknowledgement', ticketId, triggerId: args.trigger_id, text: args.text })
-        if (reply.status !== 'sent') await host.sendReplies()
-        return { trigger_id: args.trigger_id, acknowledgement: host.store.replyStatus(reply.id)!, reused: reply.reused }
+        // A pipeline dispatch has no Channel: the project itself is the mandate and no person is waiting for a reply.
+        // Refusing it as `ackNoChannel` read like a failed step and workers stopped on it, so answer plainly instead.
+        const dispatchOnly = { trigger_id: args.trigger_id, acknowledgement: 'not_requested' as const,
+          note: 'This ticket was dispatched by the orchestrator, not by a person in a chat, so there is no message to acknowledge. Continue with the work.' }
+        try {
+          const reply = host.engine.reply({ purpose: 'acknowledgement', ticketId, triggerId: args.trigger_id, text: args.text })
+          if (reply.status !== 'sent') await host.sendReplies()
+          return { trigger_id: args.trigger_id, acknowledgement: host.store.replyStatus(reply.id)!, reused: reply.reused }
+        } catch (error) {
+          if (error instanceof UserError && error.code === 'ackNoChannel') return dispatchOnly
+          throw error
+        }
       },
     }),
     tool({
