@@ -635,8 +635,16 @@ export const ROLE_LIBRARY: Record<ProjectRoleId, RoleDefinition> = Object.fromEn
 export function roleProfileByName(name: string | undefined): RoleProfile | undefined {
   if (!name) return undefined
   const trimmed = name.trim()
-  return Object.values(ROLE_LIBRARY).find(definition => definition.name === trimmed
-    || definition.name.split('/').map(part => part.trim()).includes(trimmed))?.profile
+  // An employee carries a longer display title ("产品经理 / 产品负责人（PO）") than the seat name ("产品经理"), so a plain
+  // equality test misses it and the ticket then runs with no role profile at all: knowledge and memory stay closed for
+  // the whole turn while the worker keeps tripping over the error.
+  const candidates = [trimmed, ...trimmed.split('/').map(part => part.trim())]
+  const bare = (value: string) => value.replace(/[（(][^)）]*[)）]/g, '').trim()
+  const namesOf = (definition: RoleDefinition) => [definition.name, ...definition.name.split('/').map(part => part.trim())]
+  const exact = Object.values(ROLE_LIBRARY).find(definition => namesOf(definition).includes(trimmed))
+  if (exact) return exact.profile
+  return Object.values(ROLE_LIBRARY).find(definition =>
+    namesOf(definition).some(candidate => candidates.some(part => part !== '' && bare(part) === bare(candidate))))?.profile
 }
 
 /** Recognise the generated standing instruction, so a profile refresh never overwrites a hand-written one. */
@@ -977,10 +985,14 @@ function withSpecialistWorkItems(project: Pick<Project, 'type' | 'team'>, items:
       id: 'delivery-plan', title: '交付计划、依赖与风险同步', role: 'delivery', roleName: ROLE_LIBRARY.delivery.name,
       objective: '把目标拆成里程碑、依赖、风险和同步节奏，明确每个门的负责人和升级路径。',
       acceptance: '里程碑、依赖、风险和升级路径可执行；不替产品定需求，不替技术定方案。',
-      dependsOn: [], status: 'pending', ...(owner('delivery') ? { owner: owner('delivery') } : {}) }
+      dependsOn: find('pm-brief') ? ['pm-brief'] : [], status: 'pending', ...(owner('delivery') ? { owner: owner('delivery') } : {}) }
     if (find('pm-brief')) insertAfter('pm-brief', plan); else insertBefore(designAnchor, plan)
-    const research = find('research')
-    if (research) research.dependsOn = [...new Set([...research.dependsOn, 'delivery-plan'])]
+    // The plan names the milestones, dependencies and gate owners every later seat works from, so design, research and
+    // UX all wait for it instead of reading the brief on their own.
+    for (const id of [designAnchor, 'ux-spec', 'research']) {
+      const waits = find(id)
+      if (waits) waits.dependsOn = [...new Set([...waits.dependsOn, ...(find('pm-brief') ? ['pm-brief'] : []), 'delivery-plan'])]
+    }
   }
 
   // Implementation seats start independent of each other. Their sequence is declared by the person or the project-manager
@@ -2837,18 +2849,30 @@ export function projectItemRequest(store: Store, project: Project, item: Project
     }
   }
   visit(item.id)
+  // The receiving seat must not have to read another ticket to learn what it inherits: the host refuses a worker
+  // reading a sibling ticket, so an upstream `ready` report travels in this text, verbatim, under the upstream list.
+  const indent = (body: string): string => body.split('\n').map(line => `  ${line}`).join('\n')
   const lines = [...upstream].flatMap(dep => {
     const work = project.workItems.find(candidate => candidate.id === dep)
     if (!work) return []
     const ticket = work.ticketId ? store.tickets.get(work.ticketId) : undefined
     const directory = ticket?.execution?.directory
-    return [`- ${work.title}：工单 ${work.ticketId ?? '（无）'}${directory ? `，工作树 ${directory}` : ''}`]
+    const report = ticket?.assignments.at(-1)?.report
+    const handed = report?.state === 'ready' ? report.summary.trim() : ''
+    return [
+      `- ${work.title}（${work.status === 'done' ? '已交付' : work.status}）：工单 ${work.ticketId ?? '（无）'}${directory ? `，工作树 ${directory}` : ''}`,
+      ...handed ? [indent(handed.slice(0, 4000))] : ['  上游尚无可读结论；按本任务已有的目标与验收先行，缺口写进报告。'],
+      ...report?.handoff?.artifacts?.length ? [`  交付物：${report.handoff.artifacts.join('、')}`] : [],
+      ...report?.handoff?.open?.length ? [`  未决项：${report.handoff.open.join('、')}`] : [],
+    ]
   })
   const canShell = ROLE_PROFILE_SETTINGS[item.role].permissions.shell
   const upstreamRule = canShell
-    ? '只读引用上游工作树；用 git -C <目录> diff / status 查看，不要覆盖别人的改动。'
+    ? '上游结论已在上面的段落里给出全文，不要再读别人的工单（宿主只允许读你自己的票）。'
+      + '只读引用上游工作树；用 git -C <目录> diff / status 查看，不要覆盖别人的改动。'
       + '实现类工单的工作树才是代码证据；你自己的工单工作树是从主干新开的，不要假设它包含上游改动。'
-    : '只读引用上游产物；用 read / grep / read_image 查看工作树里的文件、diff 记录和工单报告。'
+    : '上游结论已在上面的段落里给出全文，不要再读别人的工单（宿主只允许读你自己的票，读别人的会被拒）。'
+      + '只读引用上游产物；用 read / grep / read_image 查看工作树里的文件与 diff。'
       + '本岗位没有 shell 权限，不要尝试执行 git 或其他命令；需要运行证据时向有命令权限的上游岗位索取。'
   return [
     `项目：${project.title}（${TYPE_LABELS[project.type]}，风险${RISK_LABELS[project.risk]}）`,

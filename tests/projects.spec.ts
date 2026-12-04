@@ -8,7 +8,7 @@ import { KV } from '../src/kv.ts'
 import { attachProjectPullRequest, backfillProjectApprovals, backfillRoleProfiles, backfillRoleSkills, bestRoleFor,
   assuranceWaiversFrom, checkedStaffingRoles, classifyRequirement, classifyRisk, decideProjectGate, ensureProjectWorkforce, gateSignatureReason,
   gateUpstreamDigest,
-  getProject, nextReadyItems, planProject,
+  getProject, nextReadyItems, planProject, projectItemRequest, roleProfileByName,
   projectItemThreadKey, refreshProjectStates, reopenProjectItem, saveProject, setProjectExecutionOrder, syncProjectGates, syncProjectStatus, takeProjectItem, PROJECT_ROLE_IDS, ROLE_LIBRARY, ROLE_SKILLS,
   type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectType, type ProjectWorkItem,
   type ProjectDelivery } from '../src/app/projects.ts'
@@ -786,4 +786,40 @@ it('shows what the earlier batons delivered before a person signs the release ga
   const design = gateUpstreamDigest({ workItems }, { itemIds: ['fix'] })
   expect(design.before.map(entry => entry.itemId)).toEqual(['triage'])
   expect(design.own.map(entry => entry.itemId)).toEqual(['fix'])
+})
+
+it('resolves a seat profile from the longer display title an employee is stored with', () => {
+  // Employees keep the full title ("产品经理 / 产品负责人（PO）"); a plain equality test on the seat name missed it and left
+  // the ticket with no role profile, which closed knowledge and memory for the whole turn.
+  expect(roleProfileByName('产品经理 / 产品负责人（PO）')?.gateSkills).toEqual(ROLE_LIBRARY.pm.profile.gateSkills)
+  expect(roleProfileByName('产品经理')?.gateSkills).toEqual(ROLE_LIBRARY.pm.profile.gateSkills)
+  expect(roleProfileByName('交付经理 / 项目经理')?.gateSkills).toEqual(ROLE_LIBRARY.delivery.profile.gateSkills)
+  expect(roleProfileByName('不存在的岗位')).toBeUndefined()
+})
+
+it('hands an upstream delivery to the next seat in its own dispatch text', () => {
+  // A worker may read only its own ticket, so an upstream conclusion that lives only in that ticket's report is
+  // unreachable: the receiving seat went looking for ticket/<upstream> and the host refused it.
+  const project = plan(store, { requirement: '抽奖转盘配置台与抽奖端，纯前端，数据存本地', staffingStage: 'staffed' })
+  const brief = project.workItems.find(item => item.id === 'pm-brief')!
+  const next = project.workItems.find(item => item.id === 'delivery-plan') ?? project.workItems[1]!
+  const upstreamId = 'ticket-upstream-0001'
+  brief.ticketId = upstreamId
+  brief.status = 'done'
+  store.tickets.save({
+    id: upstreamId, title: '产品简报', decisionId: 'd1', mandate: {} as never, channels: [], assignments: [{
+      id: 'a1', state: 'done', at: '2026-12-05T01:00:00.000Z',
+      report: { state: 'ready', at: '2026-12-05T01:00:00.000Z', summary: '口径定稿：相对权重，谢谢参与是普通席，库存 0 退出归一化。' },
+    }] as never, inputs: [], undelivered: [], createdAt: '2026-12-05T01:00:00.000Z', updatedAt: '2026-12-05T01:00:00.000Z',
+    origin: { triggerId: 't1', triggerIds: [] },
+    execution: { name: 'product-brief', directory: '/w/brief', assignment: 'x' },
+  } as never)
+  next.dependsOn = [brief.id]
+  const text = projectItemRequest(store, project, next)
+  expect(text).toContain('口径定稿：相对权重，谢谢参与是普通席，库存 0 退出归一化。')
+  expect(text).toContain('已交付')
+  expect(text).toContain('不要再读别人的工单')
+  // With nothing delivered yet the text says so instead of leaving the seat to hunt for a ticket it cannot open.
+  brief.ticketId = 'ticket-with-no-report'
+  expect(projectItemRequest(store, project, next)).toContain('上游尚无可读结论')
 })

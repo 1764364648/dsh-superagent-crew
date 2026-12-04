@@ -332,10 +332,13 @@ const promptFor = (input: StaffingInput, type: ProjectType, risk: ProjectRisk, r
   '现在由你决定：这个项目要开几个岗位，每个岗位具体点哪一个已启用的数字员工。人数和其余岗位由你决定，没有默认人数。',
   '先列工作块，再定岗位：把这次真正要交付的东西逐条列出来（每条写清交付物和负责岗位），岗位必须能从这些工作块推出来；一个岗位负责不了任何独立交付物的，就不要开这个岗位。',
   '切分按上下文边界，不按岗位标签：同一个功能的设计、实现和它自己的测试共用一份上下文，一个人能连续做完就不要拆给第二个席位，交接越多上下文丢得越多；只有需要独立视角的验证（审查、QA）才单独开一席。反过来，领域或工具不同、互相不需要对方上下文的（前端后端契约已定、iOS 与 Android、数据迁移与页面改造），才拆成两个席位并行。',
-  '不要凑标准团队：没有上线/发布动作就不设 release；没有改流水线、部署配置、监控就不设 devops；没有跨岗位任务拆解就不设 tech-lead；没有跨岗位排期、对外协调就不设 delivery；没有独立文档交付物就不设 docs。门禁按岗位动态生成，缺岗不会卡住项目，不要为了“流程完整”补岗。',
+  '不要凑标准团队：没有上线/发布动作就不设 release；没有改流水线、部署配置、监控就不设 devops；没有跨岗位任务拆解就不设 tech-lead；没有独立文档交付物就不设 docs。门禁按岗位动态生成，缺岗不会卡住项目，不要为了“流程完整”补岗。交付经理（delivery）例外，见下条。',
   input.briefed
-    ? '这是第二阶段：产品经理已经交付了方案（见需求里的方案要点），它已经在队里并会留任，pm 岗位由系统保留，你不要再点 pm、也不用为它编工作块。现在只按方案把后续工作编组：谁设计、谁实现、谁独立审查、谁做 QA。'
+    ? '这是第二阶段：产品经理已经交付了方案（见需求里的方案要点），它已经在队里并会留任，pm 岗位由系统保留，你不要再点 pm、也不用为它编工作块。现在只按方案把后续工作编组：谁排期、谁设计、谁实现、谁独立审查、谁做 QA。'
     : '产品定义岗是例外：功能、界面、架构、安全这类要先想清楚“做成什么样”的需求，必须有产品经理（pm）先出规格——用户场景、目标、非目标、验收标准和产品形态；这份规格是调研、技术方案和实现的输入，所以 pm 排在它们前面。只有缺陷修复、发布这类验收标准已经写死的需求，才可以不设 pm。技术实现路径归 tech-lead 和实现岗，pm 不替他们定技术方案。',
+  input.briefed
+    ? '第二阶段必须有一个交付经理（delivery）岗，不能省略、不能并给 tech-lead：产品方案只说明做成了什么，谁来排里程碑、依赖、先后顺序和每个门的负责人还没人管。它必须独领一个工作块（交付计划：里程碑、依赖、风险、升级路径、各门负责人），排在技术方案之前，是后面所有座位的计划来源；它不替 pm 定需求，也不替 tech-lead 定技术方案。'
+    : '',
   '检查岗规则：默认独立代码审查（reviewer）和 QA 必须各有一个岗位；高风险或安全项目默认还必须有 security。只有用户明确说不需要某个检查岗时，才允许不安排该岗位；模型不能自行省略。这不是固定编组，你仍然决定由谁担任。',
   ...(assuranceWaiversFrom(input.requirement).length
     ? [`用户已明确说明这些检查岗不需要上场：${assuranceWaiversFrom(input.requirement).map(role => ROLE_LIBRARY[role].name).join('、')}。这些岗位可以不安排，其余岗位仍由你判断。`]
@@ -355,7 +358,7 @@ const promptFor = (input: StaffingInput, type: ProjectType, risk: ProjectRisk, r
   '',
   '输出要求：',
   '1. work 里的每个工作块都要有 deliverable（交付什么）和 role（哪个岗位负责）；每个岗位至少要认领一个工作块，认领不到就不要开这个岗位。',
-  '2. 默认 reviewer 和 qa 必须各占一个岗位，缺一个都会被退回；用户已明确豁免的检查岗除外。',
+  '2. 默认 reviewer 和 qa 必须各占一个岗位，缺一个都会被退回；用户已明确豁免的检查岗除外。第二阶段还必须有一个 delivery 岗，同样不能缺。',
   '3. 每个岗位点一个人；同一个人不能占两个岗位；不要重复岗位。',
   '4. 用户点名的人必须出现在 team 里。',
   '5. 如果团队里有两个以上会改代码/产出的实现岗位（例如 frontend、backend、mobile、implementer、data），你必须在 order 数组里给出先后顺序，并用 orderReason 说明为什么这样排；只有一个实现岗位时 order 为 []、orderReason 为空字符串。',
@@ -379,6 +382,7 @@ const auditPrompt = (proposal: Proposal, input: StaffingInput): string => [
   '- 如果答案是“另一名岗位可以连续做完”，就把它合并过去，不要为了岗位数量或流程完整保留它。',
   '- 如果某岗位的工作块其实可以由同一人一次性完成，也合并。',
   '- reviewer 和 qa 是质量门，除非用户明确豁免，不能删除；高风险或安全项目的 security 同理。',
+  ...(input.briefed ? ['- delivery 是第二阶段的计划来源，不能删除、不能并给 tech-lead；它必须继续独领交付计划那一块。'] : []),
   '- 合并后团队人数必须等于剩下的岗位数，每个岗位仍要认领至少一个工作块。',
   '',
   '输出同样结构的 JSON（work / team / removed / order / orderReason / rationale）：work 只保留合并后仍然存在的交付物；removed 里逐条写被合并掉的岗位并到了谁、为什么。order 和 orderReason 若实现岗位顺序不变可以照抄。只输出 JSON。',
@@ -413,6 +417,13 @@ const checkedProposal = (proposal: Proposal, roster: Waker[], pinnedIds: string[
   if (!briefed && PRODUCT_DEFINING_TYPES.includes(type) && !roles.includes('pm')) {
     throw new Error(`${TYPE_NAMES[type]}需求缺产品经理（pm）：先由产品经理定用户场景、目标、非目标、验收标准和产品形态，`
       + '再按这份规格推人数、定实现顺序；只有缺陷修复和发布这类验收标准已写死的需求可以不设产品经理')
+  }
+  // The plan the brief feeds is the delivery manager's own deliverable. Leaving it out makes the project-manager
+  // model's answer a bare head-count and hands the schedule to whoever designs the code, so the second stage requires
+  // the seat instead of trusting a subtraction pass to keep it.
+  if (briefed && !roles.includes('delivery')) {
+    throw new Error('第二阶段缺交付经理（delivery）：产品方案之后必须有人把里程碑、依赖、先后顺序和各门负责人排出来，'
+      + '这个岗位不能省略、不能并给技术负责人；请为它写一个交付计划的工作块并点名一位员工')
   }
   const work = proposal.work.map(entry => ({ ...entry, role: checkedStaffingRoles([entry.role])[0]! }))
   if (!work.length) throw new Error('work 为空：没有交付物就不能推人数，先列工作块再定岗')
