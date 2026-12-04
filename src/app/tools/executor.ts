@@ -218,7 +218,9 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
       schema: z.object({
         assignment_id: z.string().min(1).describe('Your launch assignment id; a stale id is refused.'),
         state: z.enum(['progress', 'ready', 'blocked', 'failed', 'dropped']),
-        summary: z.string().min(1),
+        // The summary is read by the next stage, not archived: every token here is billed as output and then re-read by
+        // the following role. Cap it so a report cannot become a transcript dump; the full detail belongs in handoff.
+        summary: z.string().min(1).max(6000).describe('Conclusion only, at most 800 characters in practice. Commands, exit codes and file paths belong in handoff.evidence, not here.'),
         human_action: z.string().trim().min(1).max(1000).nullish().describe('One concrete question for a person, also with state=progress; omit to keep the pending one, null to clear it.'),
         question_for_trigger_id: z.string().optional().describe('With human_action: the human message that raised the question, which is asked where that person wrote.'),
         pr_number: z.number().int().positive().nullish().describe(`The ticket's PR: its source PR, or one by ${host.github.deployment.github.login} from a branch named after this ticket (DSH_SUPERAGENT_NAME).`),

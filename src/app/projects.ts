@@ -2744,8 +2744,6 @@ export function projectItemRequest(store: Store, project: Project, item: Project
     `本任务：${item.title}`,
     `要做什么：${item.objective}`,
     `验收标准：${item.acceptance}`,
-    lines.length ? `上游产物（含间接依赖）：\n${lines.join('\n')}\n${upstreamRule}`
-      : '上游产物：无，本任务是本项目第一道。',
     ...(project.integration && item.role !== 'implementer'
       ? [canShell
         ? `项目集成分支：${project.integration.branch}（工作树 ${project.integration.directory}）。先把你自己的工单工作树同步到该分支`
@@ -2756,14 +2754,19 @@ export function projectItemRequest(store: Store, project: Project, item: Project
     ...(item.role === 'reviewer'
       ? ['门禁顺序：设计/方案 → 实现 → 独立代码审查 → QA/构建 → 发布。你只对实现 diff 负责；不能用缺少下游 QA/构建证据阻塞代码审查门，QA 证据由下一道独立工单执行。']
       : []),
-    ...defectBrief(project, item.role),
     // Held-out evidence: a worker whose turn simply ends leaves the assignment running forever, because a quiet final
     // without a report is recorded as `waiting`, not as a handoff. QA did exactly that and froze the pipeline for
     // eight minutes after it had already produced its verdict. The close-out call is part of the task, not a ritual.
     '收尾（硬要求）：做完本任务后必须调用 orchestrator_report 一次——state=ready 表示交付完成，state=blocked 表示你在等外部条件'
-      + '（写清等谁、等什么），summary 写结论要点，把 exit code、命令和复现步骤留在 detail。宿主只认这次调用：'
+      + '（写清等谁、等什么），summary 写结论要点（不超过 800 字），把 exit code、命令和复现步骤留在 detail。宿主只认这次调用：'
       + '回合结束时只有一段文字而没有 orchestrator_report，工单会一直停在运行中，整条流水线卡死在这道工序。',
     '边界：只做本任务，越界工作回报 dropped；不自行合并受保护分支，不自行发布；代码作者不能自审，审查员只读审查。',
+    // Everything below changes between assignments (upstream ticket ids, worktree paths, the open defect list). Keeping it
+    // last leaves the stable rules above as an unchanged prefix, which is what a prompt cache can actually reuse: the
+    // provider matches from token 0, so one changed character earlier would void the cache for every line after it.
+    lines.length ? `上游产物（含间接依赖）：\n${lines.join('\n')}\n${upstreamRule}`
+      : '上游产物：无，本任务是本项目第一道。',
+    ...defectBrief(project, item.role),
   ].join('\n\n')
 }
 

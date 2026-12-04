@@ -927,12 +927,15 @@ export class DshExecutor implements Executor {
     const text = last?.type === 'assistant/message'
       ? last.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim() : ''
     const said = [text, stopped].filter(Boolean).join('\n\n')
+    // A quiet final becomes the ticket's summary, which every later stage reads again. Truncate it so a long closing
+    // essay is not replayed into each downstream prompt; the full text still goes out through the relay below.
+    const reported = said.length > 2000 ? `${said.slice(0, 2000)}\n…（本条为回合结束语，全文已转发；摘要在此截断）` : said
     // A reviewer's deliverable is its structured submit, not prose: once the result is on disk the ticket may end as
     // ready, otherwise the project waits forever for a report the reviewer role was never asked to write.
     const reviewed = this.host.reviewSubmitted?.(ticket.id) ?? false
     this.host.store.atomic(() => {
       const before = latestReport(current)
-      const summary = said || before?.summary || (reviewed ? '审查结果已通过 orchestrator_review_submit 提交，工单收口' : '')
+      const summary = reported || before?.summary || (reviewed ? '审查结果已通过 orchestrator_review_submit 提交，工单收口' : '')
       // A verdict the worker already reported is the ticket's outcome; a later silent turn must not overwrite it with waiting.
       const verdict = before?.state === 'blocked' || before?.state === 'failed' ? before.state
         : reviewed ? 'ready' : 'waiting'
