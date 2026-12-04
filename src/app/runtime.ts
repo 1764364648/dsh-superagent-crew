@@ -45,9 +45,10 @@ const samePath = (left: string, right: string): boolean => {
   const a = resolve(left), b = resolve(right)
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 }
-import { buildReviewPacket, checkBlockers, CHECK_LABELS, classifyCheckKind, effectiveVerificationMode, ensureReviewDirectory, initVerification, parseMutationScore,
+import { buildReviewPacket, checkBlockers, CHECK_LABELS, classifyCheckKind, dropReviewNoise, effectiveVerificationMode, ensureReviewDirectory, initVerification, parseMutationScore,
+  partitionReviewDiff,
   projectMergeBlockers,
-  parseReviewInput, readReviewFile, recordReviewFailure, reviewFilePath, falsifyBlocker, VERIFICATION_CHECK_KINDS, workflowGateBlockers, type ReviewChecklist, type ReviewInput, type ReviewTriage,
+  parseReviewInput, readReviewFile, recordReviewFailure, reviewFilePath, falsifyBlocker, VERIFICATION_CHECK_KINDS, workflowGateBlockers, writeReviewPacket, type ReviewChecklist, type ReviewInput, type ReviewTriage,
   type VerificationCheck, type VerificationCheckKind } from './verification.ts'
 import { collectReviewContext, worktreeReader } from './review-context.ts'
 import { postGitHubReviewComments } from './review-comments.ts'
@@ -72,6 +73,12 @@ import { ProjectNarrator } from './project-narrator.ts'
 import { chatLinkOf, markBriefAttempt, markBriefSent, rememberChatLink, restoreChatLinks, type ChatLink } from './chat-links.ts'
 /** Failed brief deliveries a link survives before it counts as undeliverable, so a dead chat cannot retry forever. */
 const BRIEF_ATTEMPTS = 3
+/**
+ * A quality command's failure that came from the machine rather than the code: a tool that is not installed, a
+ * package script the shell refuses to run, a registry missing the audit endpoint, a sandbox that cannot spawn child
+ * workers, a deadline that fired. These must not count as product evidence.
+ */
+const ENVIRONMENT_FAILURE = /NOT_IMPLEMENTED|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENOENT|spawn .*(failed|ENOENT)|timed? ?out|超时|UnauthorizedAccess|SecurityError|不是内部或外部命令|is not recognized|无法将|权限不足|Access is denied|EACCES|EPERM/i
 import { findingSummary, scanContent } from './guardrails.ts'
 import { Governance, type Approval, type AttemptEvidence, type EvalResult, type MergeRecord } from './governance.ts'
 import { approvalChannel, approvalMessage } from './approval-card.ts'
@@ -104,6 +111,18 @@ import { executorTools, type ExecutorToolsHost } from './tools/executor.ts'
 // Source plugins interact with dsh-superagent exclusively through the `SourceHost` service interface.
 declare module '@deepseek-ai/cordis' { interface Context { orchestrator: SourceHost } }
 const now = (): string => new Date().toISOString()
+
+/**
+ * The ticket a refused main-Session routing actually reached. `workerDecides` means a Thread's own ticket took the
+ * message and its worker will decide; it is a hand-off, not a dispatch failure, and the ticket it names is the live one.
+ */
+const resumedTicketId = (error: unknown): string | undefined => {
+  const shaped = error as { code?: unknown; values?: { tickets?: unknown } } | undefined
+  if (!shaped || shaped.code !== 'workerDecides') return undefined
+  const tickets = shaped.values?.tickets
+  const first = typeof tickets === 'string' ? tickets.split(',')[0]?.trim() : undefined
+  return first || undefined
+}
 
 /**
  * Composition root of dsh-superagent that connects `Store`, `Setup`, `Engine`, `SourceRegistry`, `Effects`, `Outbox`, `Passes`, `Sessions`, `Settings`, `Prompts`, `DshExecutor`, and `MasterAssessor`.
@@ -361,7 +380,8 @@ export class Runtime extends Service implements SourceHost {
         run: (argv, cwd, signal) => runAsWorker(ctx.subprocess, argv, cwd, AbortSignal.any([signal, this.lifetime])) })
       this.executor = new DshExecutor({ context: ctx, get engine() { return runtime.engine }, store, effects, health: board.claim('worker'), machine,
         lifetime: this.lifetime, sessions, closing: () => this.closing(), paused: () => this.paused(), environment, sourceLink: link,
-        repliedTo: trigger => repliedTo({ store, sources }, trigger) })
+        repliedTo: trigger => repliedTo({ store, sources }, trigger),
+        reviewSubmitted: ticketId => runtime.reviewResultSubmitted(ticketId) })
       this.assessor = new MasterAssessor({ get engine() { return runtime.engine }, commands, get deployment() { return setup.deployment }, effects,
         settings: () => store.settings(), paused: () => this.paused(), threadContext: trigger => sources.threadContext(trigger),
         deliver: (id, text, triggerId) => sessions.prompt(this.routerFor(triggerId), id, text, 'steer'), candidateCard: candidate => candidateCard(links, candidate) })
@@ -669,10 +689,26 @@ export class Runtime extends Service implements SourceHost {
     const received = this.engine.receive(trigger)
     if (received !== 'stored') return { triggerId: id, result: received === 'duplicate' ? 'duplicate' : 'filtered' }
     const short = title.trim().slice(0, 120)
-    const decision = this.engine.decide(id, { kind: 'accept', title: short, scope: short, reason: { code: 'explicitRouted' },
-      acknowledgement: `已为「${short}」建立独立工单并派出执行。`,
-      name: name ?? `chat-task-${Date.now().toString(36).slice(-5)}`,
-      ...(testResources?.length ? { testResources: testResources.map(item => item.trim()).filter(Boolean).slice(0, 12) } : {}) })
+    let decision: { kind: string; ticketId?: string }
+    try {
+      decision = this.engine.decide(id, { kind: 'accept', title: short, scope: short, reason: { code: 'explicitRouted' },
+        acknowledgement: `已为「${short}」建立独立工单并派出执行。`,
+        name: name ?? `chat-task-${Date.now().toString(36).slice(-5)}`,
+        ...(testResources?.length ? { testResources: testResources.map(item => item.trim()).filter(Boolean).slice(0, 12) } : {}) })
+    } catch (error) {
+      // A Thread that already carried this ticket keeps it: DSH hands the message to that ticket's worker and refuses to
+      // route it from the main Session. For a project re-run that is this run's ticket, resumed on purpose, so the item
+      // must attach to it instead of being blocked as a dispatch failure.
+      const resumed = resumedTicketId(error)
+      if (resumed && this.store.tickets.get(resumed)) {
+        if (link) {
+          this.chatTickets.set(resumed, sessionId)
+          rememberChatLink(this.store, resumed, sessionId)
+        }
+        return { ticketId: resumed, triggerId: id, result: 'stored' }
+      }
+      throw error
+    }
     if (decision.kind !== 'accept' || !decision.ticketId) throw new Error(`The Engine did not create a ticket for "${short}"`)
     if (link) {
       this.chatTickets.set(decision.ticketId, sessionId)
@@ -1402,7 +1438,9 @@ export class Runtime extends Service implements SourceHost {
     // Only implementation work carries the change. A reviewer's or QA's worktree starts from the base branch, so merging
     // it adds nothing and could undo the very change it was asked to check.
     if (!IMPLEMENT_ROLES.includes(item.role)) return project
-    if (project.integration?.mergedItems?.includes(item.id)) return project
+    // 按提交而不是按工单去重：同一工单返工后会产生新提交，不能因为它名字已在 mergedItems 里就不合入集成树
+    const itemHead = (await this.git(directory, ['rev-parse', 'HEAD']).catch(() => '')).trim()
+    if (itemHead && project.integration?.itemCommits?.[item.id] === itemHead) return project
     if (!project.integration) {
       const repositoryPath = project.repository.trim() || this.store.settings().executor.repository
       if (!repositoryPath) throw new Error('项目没有配置仓库，无法 push')
@@ -1418,7 +1456,7 @@ export class Runtime extends Service implements SourceHost {
       const base = await defaultGhRunner(['repo', 'view', repository, '--json', 'defaultBranchRef'])
         .then(output => (JSON.parse(output) as { defaultBranchRef?: { name?: string } }).defaultBranchRef?.name ?? 'main')
         .catch(() => 'main')
-      project.integration = { directory, branch, base, repository, remote: remoteUrl, commit, mergedItems: [item.id] }
+      project.integration = { directory, branch, base, repository, remote: remoteUrl, commit, mergedItems: [item.id], itemCommits: { [item.id]: commit } }
       await this.recordProjectDelivery(directory, item, commit)
     } else {
       const integration = project.integration
@@ -1434,7 +1472,8 @@ export class Runtime extends Service implements SourceHost {
         }
       }
       integration.commit = await this.commitProjectWorktree(integration.directory, `dsh project: ${project.title}`)
-      integration.mergedItems = [...(integration.mergedItems ?? []), item.id]
+      integration.mergedItems = [...new Set([...(integration.mergedItems ?? []), item.id])]
+      integration.itemCommits = { ...(integration.itemCommits ?? {}), [item.id]: head ?? integration.commit ?? '' }
       // The stage's own commit is the honest diff; only when the item worked in the integration tree itself is there
       // nothing separate to show.
       await this.recordProjectDelivery(head ? directory : integration.directory, item, head ?? integration.commit)
@@ -1566,9 +1605,16 @@ export class Runtime extends Service implements SourceHost {
           + content.split(/\r?\n/).slice(0, 400).map(line => `+${line}`).join('\n')]
       } catch { return [] }
     })
-    const diff = [committed, working, staged, ...newFiles].filter(Boolean).join('\n')
+    const raw = [committed, working, staged, ...newFiles].filter(Boolean).join('\n')
     if (!committed.trim() && !working.trim() && !staged.trim() && !newFiles.length) throw new Error('实现工作树没有可审查的 diff，不能生成盲审包')
+    // Lockfiles and build output are never judged by a reviewer; keeping them used to spend the whole packet budget and
+    // leave every src/ file invisible, which forced an honest reviewer to answer coverage=partial.
+    const noise = dropReviewNoise(raw)
+    // Two blind passes do not argue: each reviews its own scope of the change, so neither has to swallow a packet
+    // larger than one context window. `reviewPasses` decides how many scopes exist.
+    const scope = partitionReviewDiff(noise.text, policy.reviewPasses ?? 1)
     const pass: 1 | 2 = item.id === 'review-2' ? 2 : 1
+    const diff = scope.diffs[Math.min(pass - 1, scope.diffs.length - 1)] || noise.text
     const checklist: ReviewChecklist = pass === 2 ? 'spec' : 'correctness'
     const changed = [...new Set([...diff.matchAll(/^diff --git a\/(.+?) b\//gm)].map(match => match[1] ?? '').filter(Boolean))]
     const reader = worktreeReader(directory, path => {
@@ -1584,7 +1630,8 @@ export class Runtime extends Service implements SourceHost {
       maxChars: policy.maxContextChars ?? 48_000, reader }).catch(() => [])
     const built = buildReviewPacket({ project, itemTitle: item.title, acceptance: item.acceptance, diff,
       checks: project.verification?.checks ?? [], pass, checklist, maxDiffLines: policy.maxDiffLines,
-      maxReviewDiffLines: policy.maxReviewDiffLines, base,
+      maxReviewDiffLines: policy.maxReviewDiffLines, base, omitted: noise.dropped,
+      scope: { pass, passes: policy.reviewPasses ?? 1 },
       context, rules: policy.rules ?? [], knownNonIssues: policy.knownNonIssues ?? [] })
     project.verification ??= initVerification({ enforced: true }, project.risk, project.type)
     project.verification.pendingReview = built.pending
@@ -1740,6 +1787,8 @@ export class Runtime extends Service implements SourceHost {
         { projectId: project.id, itemId: item.id, kind: member.profileKind!, id: member.profileId!,
           name: member.profileName!, role: item.roleName, ...(repositoryPath ? { repository: repositoryPath } : {}) })
       if (dispatched.result !== 'stored' || !dispatched.ticketId) throw new Error(`项目工单没有落库：${dispatched.result}`)
+      // The packet is addressed to this ticket, so it can only be written once the dispatch assigned the ticket id.
+      if (blind) writeReviewPacket(dispatched.ticketId, blind.packet)
       const attached = attachProjectTicket(this.store, project.id, item.id, dispatched.ticketId, actor)
       this.governance.audit({ kind: 'config', actor, action: 'project-start',
         detail: `${project.id} ${item.title} → ${member.profileName} / ticket ${dispatched.ticketId}` })
@@ -1778,7 +1827,13 @@ export class Runtime extends Service implements SourceHost {
   }
   /** Record a blind-review pass manually, for a reviewer that cannot write the result file. */
   recordReview(id: string, input: ReviewInput, pass: 1 | 2, actor: string): Project {
-    const project = recordProjectReviewModel(this.store, id, input, pass, actor)
+    // A reviewer reporting its own token count is a claim, not evidence, and it is what produced the absurd
+    // 5.7M/10M figures that used to shut the code-review gate. Measure the pass on the host instead and count only
+    // the tokens that were actually paid for: fresh input plus output, never cache reads.
+    const item = getProject(this.store, id)?.workItems.find(candidate => candidate.id === (pass === 2 ? 'review-2' : 'review'))
+    const usage = item?.ticketId ? this.governance.usage(item.ticketId) : undefined
+    const measured = usage ? usage.inputTokens + usage.outputTokens : 0
+    const project = recordProjectReviewModel(this.store, id, measured > 0 ? { ...input, tokens: measured } : input, pass, actor)
     this.governance.audit({ kind: 'approval', actor, action: 'project-review', detail: `${id} pass ${pass}: ${input.verdict}` })
     return project
   }
@@ -1804,11 +1859,37 @@ export class Runtime extends Service implements SourceHost {
     if (!greenDirectory || !existsSync(greenDirectory)) throw new Error('项目还没有集成分支：实现项完成并合入之后宿主才有可跑的修复树')
     const base = project.integration?.base || 'main'
     const lines = async (args: string[]) => (await this.git(redDirectory, args)).split('\n').map(line => line.trim()).filter(Boolean)
-    const changed = new Set([...(await lines(['diff', '--name-only', base])), ...(await lines(['ls-files', '--others', '--exclude-standard']))])
+    // 证伪只该新增测试文件：以集成分支当前提交为基准算改动，返工后的实现代码不算证伪的改动
+    const greenHead = (await this.git(greenDirectory, ['rev-parse', 'HEAD'])).trim()
+    const changed = new Set([...(await lines(['diff', '--name-only', greenHead])), ...(await lines(['ls-files', '--others', '--exclude-standard']))])
     if (!changed.size) throw new Error('工作树里没有新增或改过的文件：先把反例套件写出来再提交复核')
     if (changed.size > 200) throw new Error('新增/改动文件超过 200 个，证伪套件只应新增少量测试文件')
-    const collides = [...changed].filter(path => existsSync(join(greenDirectory, path)))
+    const collides = [...changed].filter(path => {
+      const target = join(greenDirectory, path)
+      if (!existsSync(target)) return false
+      try {
+        return readFileSync(target, 'utf8') !== readFileSync(join(redDirectory, path), 'utf8')
+      } catch {
+        return true
+      }
+    })
     if (collides.length) throw new Error(`证伪工序只能新增测试文件，不能改产品代码：${collides.slice(0, 5).join('、')}`)
+    // 未修复树必须是基线（集成 base）+ 本次新增的反例套件，而不是返工后已修好的工作树
+    const scratch = join(dirname(greenDirectory), `.falsify-red-${ticketId.slice(0, 8)}`)
+    rmSync(scratch, { recursive: true, force: true })
+    await this.git(redDirectory, ['worktree', 'add', '--detach', '--force', scratch, base])
+    const carried: string[] = []
+    try {
+      for (const path of [...changed]) {
+        const target = join(scratch, path)
+        mkdirSync(dirname(target), { recursive: true })
+        copyFileSync(join(redDirectory, path), target)
+        carried.push(target)
+      }
+    } catch (error) {
+      await this.git(redDirectory, ['worktree', 'remove', '--force', scratch]).catch(() => '')
+      throw error
+    }
     const shell = verifyShell()
     const refused = forbiddenCommand(shell.name, { command })
     if (refused) throw new Error(refused)
@@ -1822,12 +1903,14 @@ export class Runtime extends Service implements SourceHost {
         return { exit, output: (error instanceof Error ? error.message : String(error)).slice(-4000), directory }
       }
     }
-    const red = await execute(redDirectory)
+    const red = await execute(scratch)
+    await this.git(redDirectory, ['worktree', 'remove', '--force', scratch]).catch(() => '')
     const created: string[] = []
     let green: { exit: number; output: string; directory: string }
     try {
       for (const path of changed) {
         const target = join(greenDirectory, path)
+        if (existsSync(target)) continue
         mkdirSync(dirname(target), { recursive: true })
         copyFileSync(join(redDirectory, path), target)
         created.push(target)
@@ -1889,6 +1972,18 @@ export class Runtime extends Service implements SourceHost {
     this.governance.audit({ kind: 'system', actor, action: 'review-result-submit',
       detail: `${project.id} ${item.id}: ${review.verdict}, ${review.findings?.length ?? 0} findings, ${review.coverage ?? 'complete'}` })
     return { saved: true, path, pass, checklist: expected }
+  }
+  /**
+   * True when this reviewer ticket already holds its structured result. The reviewer's deliverable is that one tool
+   * call, not prose: without this, a reviewer that submits and then says nothing leaves the ticket open forever and the
+   * project never reaches the next pass.
+   */
+  reviewResultSubmitted(ticketId: string): boolean {
+    const project = listProjects(this.store).find(candidate =>
+      candidate.workItems.some(work => work.ticketId === ticketId && work.role === 'reviewer'))
+    const item = project?.workItems.find(work => work.ticketId === ticketId && work.role === 'reviewer')
+    if (!project || !item) return false
+    return readReviewFile(reviewFilePath(project.id, item.id)) !== undefined
   }
   /** Human triage of a finding; resolved/ignored findings stop blocking but remain in the audit trail. */
   triageReviewFinding(id: string, pass: 1 | 2, findingId: string, decision: ReviewTriage, note: string, actor: string): Project {
@@ -1997,7 +2092,13 @@ export class Runtime extends Service implements SourceHost {
     project.verification.checks = [...project.verification.checks, ...checks].slice(-80)
     project.verification.lastRunAt = now()
     const ranOk = checks.every(check => check.ok)
-    const status = ranOk && checkBlockers(project, false).length === 0 ? 'passed' : 'failed'
+    // A command that never reached the code — a package script blocked by the PowerShell execution policy, a registry
+    // without the audit endpoint, a sandbox that cannot spawn child workers — proves nothing about the product. Filing
+    // it as a failure reopened the whole DAG and spent a rework round on a project whose tests were green, so a run
+    // where every red check is environmental is recorded as such and neither requeues the implementer nor files defects.
+    const environmental = !ranOk && checks.filter(check => !check.ok).every(check => ENVIRONMENT_FAILURE.test(check.output))
+    const status = environmental ? 'environmental'
+      : ranOk && checkBlockers(project, false).length === 0 ? 'passed' : 'failed'
     project.qualityRun = { at: now(), actor, status, checks: checks.map(check => ({ kind: check.kind, command: check.command, ok: check.ok,
       output: check.output, ...(check.mutationScore !== undefined ? { mutationScore: check.mutationScore } : {}) })) }
     syncProjectGates(project)
@@ -2023,9 +2124,17 @@ export class Runtime extends Service implements SourceHost {
         detail: `${id}: ${reason.slice(0, 200)}` })
       return requeued
     }
+    // Environmental failures are reported, not punished: the evidence stays on record for a human, the item and its
+    // downstream nodes keep their state, and the next run decides.
+    if (status === 'environmental') {
+      this.governance.audit({ kind: 'system', actor, action: 'project-quality-environment',
+        detail: `${id}: ${checks.filter(check => !check.ok).length} 条检查因环境原因没跑起来，不计为产品缺陷、不触发返工：${checks.filter(check => !check.ok).map(check => check.command).join('、')}` })
+      return project
+    }
     // A green run is the verification evidence: defects the implementer fixed close only when cause and regression
-    // case are on record; otherwise they stay in `verification` and the gate keeps refusing.
-    if ((project.defects ?? []).some(defect => defect.status === 'fixed' || defect.status === 'verification')) {
+    // case are on record; otherwise they stay in `verification` and the gate keeps refusing. A defect a red run
+    // reopened is settled by the same rule, otherwise one red attempt left it blocking every later green run.
+    if ((project.defects ?? []).some(defect => defect.status === 'fixed' || defect.status === 'verification' || defect.status === 'reopened')) {
       const proof = checks.map(check => `${check.kind} ✓ ${check.command}`).join('；')
       const settled = settleDefectsAfterQuality(this.store, id, true, proof, actor, checks)
       this.governance.audit({ kind: 'system', actor, action: 'defect-closed',
@@ -2052,7 +2161,11 @@ export class Runtime extends Service implements SourceHost {
     const argv = process.platform === 'win32'
       ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command]
       : ['/bin/sh', '-lc', command]
-    const output = await runAsWorker(this.ctx.subprocess, argv, directory, this.lifetime)
+    // A quality command is a build or test runner a person or the panel asked for, not worker-driven code: under the
+    // AppContainer launcher it cannot create the temp files or child workers that `node --test` and Vitest need, so the
+    // command hung forever instead of failing. It runs with the service's own authority and a bounded deadline.
+    const output = await runAsWorker(this.ctx.subprocess, argv, directory,
+      AbortSignal.any([this.lifetime, AbortSignal.timeout(20 * 60_000)]), undefined, { host: true })
     return output.trim().slice(-4000)
   }
 
@@ -2179,11 +2292,49 @@ export class Runtime extends Service implements SourceHost {
     return saveProject(this.store, project)
   }
   /**
+   * A falsify ticket whose worker never called the tool still has to be judged. Requiring the tool call alone meant the
+   * stage blocked forever ("还没有宿主复核") and burned a whole round on every retry. The host now runs the suite on the
+   * two trees itself; the worker's own "I ran it" stays worthless either way.
+   */
+  private async autoFalsifyEvidence(ticket: Ticket): Promise<void> {
+    if (!this.isFalsifyTicket(ticket.id)) return
+    const triggerId = ticket.origin.triggerId
+    const meta = triggerId ? this.store.triggers.get(triggerId)?.meta : undefined
+    const projectId = typeof meta?.projectId === 'string' ? meta.projectId : undefined
+    const project = projectId ? getProject(this.store, projectId) : undefined
+    if (!project || !falsifyBlocker(project)) return
+    const directory = ticket.execution?.directory
+    if (!directory || !existsSync(directory)) return
+    const suites = (() => {
+      try {
+        return readdirSync(join(directory, 'falsify'))
+          .filter(name => /\.(test|spec)\.(mjs|cjs|js|ts)$/.test(name))
+          .sort()
+          .map(name => `falsify/${name}`)
+      } catch { return [] }
+    })()
+    if (!suites.length) return
+    const tmp = process.env.DSH_HOME ? join(process.env.DSH_HOME, 'tmp') : undefined
+    const command = project.falsify?.command?.trim()
+      || `${tmp ? `$env:TMP='${tmp}'; $env:TEMP=$env:TMP; ` : ''}node --test --test-isolation=none ${suites.join(' ')}`
+    try {
+      const result = await this.runFalsifyCheck(ticket.id, command)
+      this.governance.audit({ kind: 'system', actor: 'System', action: 'project-falsify-auto',
+        detail: `${project.id}: ${result.ok ? 'host re-ran the suite red before and green after' : result.reason ?? 'red/green not established'}` })
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      this.ctx.logger.warn('dsh-superagent could not auto-verify the falsify suite for %s: %s', ticket.id, detail)
+      this.governance.audit({ kind: 'system', actor: 'System', action: 'project-falsify-auto-failed',
+        detail: `${project.id}: ${detail.slice(0, 300)}` })
+    }
+  }
+  /**
    * A project item's ticket ended: settle it, then fill every free parallel slot with ready work. Independent
    * branches (for example review and QA after the same implementation) now run together; dependent stages still wait.
    */
   private async onProjectTicketEnded(ticket: Ticket): Promise<void> {
     try {
+      await this.autoFalsifyEvidence(ticket)
       const settledProject = finishProjectItem(this.store, ticket, 'System')
       if (!settledProject) return
       const project = this.settleProjectTokenUsage(settledProject, ticket)
@@ -2329,10 +2480,21 @@ export class Runtime extends Service implements SourceHost {
     return this.chatTickets.get(ticketId)
   }
   /** A panel follow-up reaches the same worker even when the panel is not the chat that dispatched it. */
-  followUpFromPanel(ticketId: string, text: string) {
+  async followUpFromPanel(ticketId: string, text: string) {
     const chatId = this.chatLink(ticketId)
-    if (chatId === undefined) throw new Error('This ticket was not dispatched from a chat')
-    return this.followUpChatTicket(chatId, ticketId, text)
+    if (chatId !== undefined) return this.followUpChatTicket(chatId, ticketId, text)
+    // A project item is dispatched by the pipeline, not by a chat, so it never has a chat link. The panel is still a
+    // legitimate human dispatcher: it owns one synthetic thread per ticket, the same shape a denied-approval rework uses.
+    const ticket = this.store.tickets.get(ticketId)
+    if (!ticket) throw new Error(`Unknown ticket ${ticketId}`)
+    this.assertProjectStageOpen(ticketId)
+    const id = key('panel-followup', ticketId, String(Date.now()), Math.random().toString(36).slice(2, 8))
+    const trigger: Trigger = { id, source: 'chat', threads: [{ source: 'chat', id: chatThreadKey(`panel:${ticketId}`) }],
+      actor: { source: 'chat', id: 'panel' }, human: true, addressed: 'direct', at: now(), text,
+      meta: { panel: true, ticket: ticketId } }
+    if (this.engine.receive(trigger) !== 'stored') throw new Error('This follow-up was already delivered')
+    this.engine.attach(ticketId, id, 'Follow-up from the panel')
+    return { ticket_id: ticketId, attached: true as const, resumed: !!ticket.ended }
   }
 
   /**

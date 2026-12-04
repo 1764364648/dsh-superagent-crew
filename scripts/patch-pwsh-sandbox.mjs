@@ -20,9 +20,9 @@ import { copyFileSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 
 const MARK = '// DSH_APPCONTAINER_PATCH'
 const DSH_ENTRY = 'C:/Users/Admin/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh/lib/bin.js'
-// Written in, not read from the environment: the point is that a command cannot
-// opt out of the container just because a variable is missing.
-const LAUNCHER = 'D:/dsh-superagent/home/state/superagent/worker-sandbox/dsh-worker-sandbox.exe'
+// Derived from DSH_HOME at spawn time, never from a switch: every profile's
+// state dir hangs off DSH_HOME, so the launcher always belongs to the running instance.
+// A missing DSH_HOME falls back to the default deployment root.
 
 const requireFromDsh = createRequire(DSH_ENTRY)
 const target = requireFromDsh.resolve('@deepseek-ai/dsh-pwsh-sandbox')
@@ -61,7 +61,7 @@ const override = `${anchor}
 \targv(spec) {
 \t\tconst base = super.argv(spec);
 \t\tif (spec.sandboxPolicy?.mode !== "danger-full-access") return base;
-\t\treturn [${JSON.stringify(LAUNCHER)}, "--cwd", spec.workdir, ...base];
+\t\tconst home = (process.env.DSH_HOME || "D:/dsh-superagent/home").replace(/\\\\/g, "/");\n\t\treturn [home + "/state/superagent/worker-sandbox/dsh-worker-sandbox.exe", "--cwd", spec.workdir, ...base];
 \t}`
 
 const patched = source.replace(anchor, override)

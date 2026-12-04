@@ -7,7 +7,7 @@
  * not a verdict the model can cast.
  */
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Project, ProjectGate, ProjectRisk, ProjectType } from './projects.ts'
@@ -281,7 +281,7 @@ export function normalizeVerificationPolicy(input: Partial<VerificationPolicy> |
     blindReview: input.blindReview ?? base.blindReview,
     reviewPasses: input.reviewPasses === 2 ? 2 : 1,
     maxDiffLines: bounded(input.maxDiffLines, base.maxDiffLines, 10, 2000),
-    maxReviewDiffLines: bounded(input.maxReviewDiffLines, base.maxReviewDiffLines, 100, 2000),
+    maxReviewDiffLines: bounded(input.maxReviewDiffLines, base.maxReviewDiffLines, 100, REVIEW_PACKET_LINE_CAP),
     sastBaseline: clean(input.sastBaseline, 300) || base.sastBaseline,
     required: [...new Set(required)],
     mutationThreshold: bounded(input.mutationThreshold, base.mutationThreshold, 0, 100),
@@ -370,6 +370,73 @@ export interface DiffPacket {
 }
 
 /**
+ * Hard ceiling on the whole blind packet. A reviewer that must read every changed line has one message budget: below
+ * this the packet is still marked truncated and coverage=partial, never silently complete.
+ */
+export const REVIEW_PACKET_LINE_CAP = 12_000
+
+/**
+ * Generated and vendored files a reviewer never judges: lockfiles, minified output, build artifacts and binary blobs.
+ * Dropping them keeps a real implementation diff inside the packet instead of letting `package-lock.json` eat the budget.
+ */
+const REVIEW_NOISE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|poetry\.lock|Pipfile\.lock|composer\.lock|Gemfile\.lock|go\.sum|node_modules|dist|build|out|coverage|vendor|third_party|\.next|target)(\/|$)|\.min\.(?:js|css)$|\.map$|\.snap$/i
+
+/** Whether a repo-relative path is generated/vendored output that a blind review must not spend its budget on. */
+export const reviewNoisePath = (path: string): boolean => REVIEW_NOISE.test(path.replace(/\\/g, '/').replace(/^\.?\//, ''))
+
+/**
+ * Split a unified diff into per-file blocks and drop the generated ones, with their paths, so the packet can say what
+ * was deliberately left out instead of the reviewer discovering a silent hole.
+ */
+export function dropReviewNoise(diff: string): { text: string; dropped: string[] } {
+  const blocks = diff.split(/^(?=diff --git )/m).filter(Boolean)
+  const kept: string[] = []
+  const dropped: string[] = []
+  for (const block of blocks) {
+    const path = /^diff --git a\/(.+?) b\//.exec(block)?.[1]
+    if (path && reviewNoisePath(path)) { dropped.push(path); continue }
+    kept.push(block)
+  }
+  return { text: kept.join(''), dropped }
+}
+
+/** Per-file diff blocks keyed by path; the same path can appear twice (committed plus dirty), so the latest wins. */
+function diffBlocksByPath(diff: string): { path: string; block: string; chars: number }[] {
+  const map = new Map<string, { path: string; block: string; chars: number }>()
+  for (const block of diff.split(/^(?=diff --git )/m).filter(Boolean)) {
+    const path = /^diff --git a\/(.+?) b\//.exec(block)?.[1]
+    if (!path) continue
+    // The worktree/staged block is appended after the committed one and is the state the reviewer must judge.
+    map.set(path, { path, block, chars: block.length })
+  }
+  return [...map.values()]
+}
+
+/**
+ * A 300k-char implementation diff does not fit one reviewer message or one context window, however the packet is
+ * paged. Batching is how production reviewers handle it: cut the diff into `passes` scopes of comparable size, each
+ * complete on its own, and require every pass before the gate may pass. Returns one diff string per pass, in path order.
+ */
+export function partitionReviewDiff(diff: string, passes: number): { diffs: string[]; files: string[][] } {
+  const blocks = diffBlocksByPath(diff).sort((left, right) => left.path.localeCompare(right.path))
+  const buckets = Math.max(1, Math.min(passes, 4))
+  const target = blocks.reduce((sum, item) => sum + item.chars, 0) / buckets
+  const diffs: string[] = [], files: string[][] = []
+  let buffer: string[] = [], paths: string[] = [], consumed = 0
+  const close = (): void => { diffs.push(buffer.join('')); files.push(paths); buffer = []; paths = [] }
+  for (const item of blocks) {
+    // Close the scope at its size boundary so each pass carries a comparable share of the change.
+    if (buffer.length && diffs.length < buckets - 1 && consumed + item.chars > target * (diffs.length + 1)) close()
+    buffer.push(item.block)
+    paths.push(item.path)
+    consumed += item.chars
+  }
+  if (buffer.length) close()
+  while (diffs.length < buckets) { diffs.push(''); files.push([]) }
+  return { diffs, files }
+}
+
+/**
  * Pack a diff into bounded chunks. A single huge diff is deliberately marked incomplete instead of being silently
  * truncated: SWE-PRBench and real-PR evaluations show review quality collapsing as the diff grows.
  */
@@ -378,7 +445,7 @@ export function chunkDiff(diff: string, maxLines: number, maxTotalLines?: number
   const limit = clamp(maxLines, 10, 2000)
   const files = [...new Set([...diff.matchAll(/^diff --git a\/(.+?) b\//gm)].map(match => match[1] ?? '').filter(Boolean))]
   const chunks: string[] = []
-  const maxTotal = clamp(maxTotalLines ?? limit * 4, 10, 4000)
+  const maxTotal = clamp(maxTotalLines ?? limit * 4, 10, REVIEW_PACKET_LINE_CAP)
   const kept = lines.slice(0, maxTotal)
   for (let index = 0; index < kept.length; index += limit) chunks.push(kept.slice(index, index + limit).join('\n'))
   return { chunks: chunks.length ? chunks : ['（空 diff）'], lines: lines.length, files, truncated: lines.length > maxTotal, digest: digestText(diff) }
@@ -484,6 +551,10 @@ export interface ReviewPacketInput {
   base?: string
   /** Read-only related files; content is bounded by the caller and never includes git history. */
   context?: ReviewContextFile[]
+  /** Generated/vendored paths deliberately left out of the diff, named so the reviewer knows the packet is complete for code. */
+  omitted?: string[]
+  /** Batching position when the change was cut into several independent review scopes. */
+  scope?: { pass: number; passes: number }
   rules?: ReviewRule[]
   knownNonIssues?: ReviewIgnoreRule[]
 }
@@ -515,12 +586,20 @@ export function buildReviewPacket(input: ReviewPacketInput): { text: string; pen
   const ignoreText = input.knownNonIssues?.length
     ? `已确认的非问题（不要重复报；匹配的 finding 不会阻塞门禁）：\n${input.knownNonIssues.map(rule => `- ${rule.path}${rule.issue ? `（仅问题含“${rule.issue}”）` : ''}${rule.reason ? `：${rule.reason}` : ''}`).join('\n')}`
     : '已确认的非问题：无。'
+  const omittedText = input.omitted?.length
+    ? `已排除的生成物 / 锁文件（不计入 diff，也不要为它们提 finding）：\n${input.omitted.map(path => `- ${path}`).join('\n')}`
+    : undefined
+  const scopeText = input.scope && input.scope.passes > 1
+    ? `分批盲审：本次改动被切成 ${input.scope.passes} 个互不重叠的范围，你是第 ${input.scope.pass} 批。`
+      + '本包只包含本批文件，且本批是完整的；不要因为看不到其他批的文件而判 coverage=partial，也不要把它们写成缺失。'
+    : undefined
   const contextText = input.context?.length
     ? `相关仓库上下文（只读，用来判断调用方/契约/共享类型；不是实现者报告，也不含 git 历史）：\n`
       + input.context.map(file => `--- ${file.path}（${file.reason}${file.truncated ? '，已截断' : ''}） ---\n${file.content}`).join('\n')
     : '相关仓库上下文：未提供；如果只凭 diff 无法判断跨文件影响，必须在 coverage 写 partial，不要猜。'
   const text = [
     `盲审包 · 第 ${input.pass} 遍 · ${checklist}`,
+    ...scopeText ? [scopeText] : [],
     '规则：你只看到最终产物，不知道它是谁写的、怎么写的。不要读取 git 历史、提交信息、实现者报告或上游对话；'
       + '不要假设实现者已经自测。只根据下面的验收标准、工具证据、仓库上下文和 diff 判断。你不能替项目批准门禁，只能提交 findings。',
     '范围：只报 diff 新增/修改行直接导致的问题；未改代码只有在这次改动使其变为可达时才报。'
@@ -536,6 +615,7 @@ export function buildReviewPacket(input: ReviewPacketInput): { text: string; pen
     `工具证据：\n${checks}`,
     ruleText,
     ignoreText,
+    ...omittedText ? [omittedText] : [],
     contextText,
     `Diff（${packed.lines} 行，${packed.files.length} 个文件，${packed.chunks.length} 块${packed.truncated ? '，已截断' : ''}）：\n`
       + packed.chunks.map((chunk, index) => `--- chunk ${index + 1}/${packed.chunks.length} ---\n${chunk}`).join('\n'),
@@ -565,6 +645,35 @@ export function reviewFilePath(projectId: string, itemId: string): string {
 
 export function ensureReviewDirectory(path: string): void {
   mkdirSync(dirname(path), { recursive: true })
+}
+
+/**
+ * The blind packet is delivered as a paged resource instead of one assignment message: a transport-level message cap
+ * used to cut it mid-file, so the reviewer saw a fragment and could never honestly report coverage=complete.
+ */
+export function reviewPacketPath(ticketId: string): string {
+  return join(tmpdir(), 'dsh-superagent-reviews', 'packets', `${safe(ticketId)}.md`)
+}
+
+const safeTicket = (value: string): boolean => /^[A-Za-z0-9._-]{4,80}$/.test(value) && !value.includes('..')
+
+/** Persist a packet for the ticket that will read it; returns the path, or undefined when the id cannot be a file name. */
+export function writeReviewPacket(ticketId: string, text: string): string | undefined {
+  if (!safeTicket(ticketId)) return undefined
+  const path = reviewPacketPath(ticketId)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, text, 'utf8')
+  return path
+}
+
+/** Read back a stored packet, bounded so a corrupted file cannot flood the reviewer's context. */
+export function readReviewPacket(ticketId: string): string | undefined {
+  if (!safeTicket(ticketId)) return undefined
+  try {
+    const path = reviewPacketPath(ticketId)
+    if (statSync(path).size > 1_200_000) return undefined
+    return readFileSync(path, 'utf8')
+  } catch { return undefined }
 }
 
 /** Read the reviewer's structured result; a missing or malformed file is a blocker, never an implicit approval. */
@@ -858,16 +967,10 @@ export function reviewBlockers(project: Project): string[] {
     if (!run) { blockers.push(`缺少第 ${pass} 遍盲审`); continue }
     if (run.status === 'failed') blockers.push(`第 ${pass} 遍盲审未通过：${run.summary.slice(0, 120)}`)
     if (run.coverage !== 'complete') blockers.push(`第 ${pass} 遍盲审覆盖不完整（diff 可能过大或未审完）`)
-    if (policy.maxReviewTokens > 0 && run.tokens === undefined) {
-      blockers.push(`第 ${pass} 遍盲审没有记录 tokens，无法核对上限 ${policy.maxReviewTokens}`)
-    } else if (policy.maxReviewTokens > 0 && run.tokens! > policy.maxReviewTokens) {
-      blockers.push(`第 ${pass} 遍盲审用了 ${run.tokens} tokens，超过上限 ${policy.maxReviewTokens}`)
-    }
-    if (policy.maxReviewMinutes > 0 && run.durationMs === undefined) {
-      blockers.push(`第 ${pass} 遍盲审没有记录耗时，无法核对上限 ${policy.maxReviewMinutes} 分钟`)
-    } else if (policy.maxReviewMinutes > 0 && run.durationMs! > policy.maxReviewMinutes * 60_000) {
-      blockers.push(`第 ${pass} 遍盲审耗时 ${Math.round(run.durationMs! / 60_000)} 分钟，超过上限 ${policy.maxReviewMinutes} 分钟`)
-    }
+    // Token and wall-clock spend are cost-governance numbers, not review-quality evidence: they stay visible in
+    // computeReviewMetrics (overBudgetPasses / budgetMissingPasses) and in the role budget circuit breaker, but they
+    // never block a gate. Blocking on them turns "the reviewer read a large packet" into "the code is unapproved",
+    // and the token figure is a reviewer-reported number, which this module refuses to treat as evidence elsewhere.
     const open = run.findings.filter(item => !item.ignored && !item.resolved
       && (item.severity === 'critical' || item.severity === 'major'))
     if (open.length) blockers.push(`第 ${pass} 遍盲审还有 ${open.length} 个 critical/major 未处理`)

@@ -335,7 +335,7 @@ export interface Project {
   pullRequest?: ProjectPullRequest
   /** The worktree/branch that accumulates the project's implementation; a PR is opened from it. */
   integration?: { directory: string; branch: string; base: string; repository: string; remote?: string; commit?: string; pushedAt?: string
-    mergedItems?: string[]; error?: string }
+    mergedItems?: string[]; /** itemId → the commit last folded into the integration branch */ itemCommits?: Record<string, string>; error?: string }
   /**
    * The project's build command, run by the host (not the confined worker) in the ticket worktree.
    * Windows ACL workers cannot create the pipes Java/Gradle need, so a build that must spawn a compiler runs here,
@@ -368,7 +368,7 @@ export interface Project {
     settledTickets?: string[]
     exhaustedAt?: string }
   /** Tool evidence for review/QA: the exact check commands and their outputs; a human still signs the gate. */
-  qualityRun?: { at: string; actor: string; status: 'passed' | 'failed'; checks: { kind?: string; command: string; ok: boolean; output: string
+  qualityRun?: { at: string; actor: string; status: 'passed' | 'failed' | 'environmental'; checks: { kind?: string; command: string; ok: boolean; output: string
     mutationScore?: number; survivingMutants?: number }[] }
   /** Verification state: policy, deterministic checks, blind review runs and any explicit risk acceptance. */
   verification?: VerificationState
@@ -2400,13 +2400,18 @@ export function finishProjectItem(store: Store, ticket: Ticket, actor = 'System'
   // The stage's own hand-in text is the record of what it changed, kept on the item so the panel never has to open a
   // ticket or a session to answer "这一棒改了什么".
   item.delivery = { summary: item.detail, at: item.endedAt, actor: ticket.execution?.waker?.name ?? actor }
-  // The falsify stage is not a text deliverable: it closes only on the host's own red/green run of the suite.
-  if (done && item.id === 'falsify') {
+  // The falsify stage is not a text deliverable: it closes on the host's own red/green run of the suite, whichever way
+  // the worker's hand-in reads. A worker that answers "already verified, nothing to do" ends the ticket as dropped, and
+  // that must not block a stage whose machine evidence the host has already recorded.
+  if (item.id === 'falsify') {
     const blocker = falsifyBlocker(project)
     if (blocker) {
       item.status = 'blocked'
       item.detail = `${item.detail}\n${blocker}`
       project.events.push({ at: now(), actor, action: 'falsify-unproven', detail: `${project.id}: ${blocker}` })
+    } else {
+      item.status = 'done'
+      item.detail = `${item.detail}\n宿主复核：未修复 exit ${project.falsify!.red.exit} → 修复后 exit ${project.falsify!.green.exit}`
     }
   }
   if (project.currentItemId === item.id) {
@@ -2530,6 +2535,15 @@ export function updateProjectVerification(store: Store, projectId: string, input
   if (!project) throw new Error('项目不存在')
   const state = project.verification ?? initVerification(undefined, project.risk, project.type)
   state.policy = normalizeVerificationPolicy({ ...state.policy, ...input }, project.risk, project.type)
+  // Turning on the second pass after the project already exists must actually create it, and the review gate has to
+  // wait for both passes; otherwise the policy says two and the DAG still has one.
+  addSecondReview(project)
+  const reviewGate = project.gates?.find(gate => gate.id === 'code-review')
+  if (reviewGate && project.workItems.some(item => item.id === 'review-2')) {
+    reviewGate.itemIds = [...new Set([...reviewGate.itemIds, 'review-2'])]
+    reviewGate.required = true
+    reviewGate.status = 'pending'
+  }
   applyPolicyIgnores(project)
   state.metrics = computeReviewMetrics(project)
   project.verification = state
@@ -2684,7 +2698,9 @@ export function projectItemRequest(store: Store, project: Project, item: Project
       `本任务：${item.title}`,
       `要做什么：${item.objective}`,
       `验收标准：${item.acceptance}`,
-      `盲审包（唯一代码与工具证据，不要读取任何其他目录、git 历史或实现者报告）：\n\n${blind.packet}`,
+      `盲审包（唯一代码与工具证据，不要读取任何其他目录、git 历史或实现者报告）：全文 ${blind.packet.length} 字符，正文不在本条消息里，`
+        + '必须用 orchestrator_read 读资源 ticket/self/packet：offset 从 0 开始，limit 6000，按返回的 next_offset 继续翻页，'
+        + '直到 next_offset=null。没读完就不能声称覆盖完整，也不要把没读到当成本次改动不存在。',
       `结构化结果用工具 orchestrator_review_submit 提交，不要尝试写文件：评审岗位没有文件写权限，宿主会校验字段并写入结果路径 ${blind.resultPath}。`
         + '字段与盲审包末尾的 schema 一致；提交一次即可，不要改代码、提交、合并或发布。',
       '门禁顺序：设计/方案 → 实现 → 独立代码审查 → QA/构建 → 发布。你只对这份 diff 负责；不能用缺少下游 QA 证据阻塞代码审查门，'
@@ -2741,6 +2757,12 @@ export function projectItemRequest(store: Store, project: Project, item: Project
       ? ['门禁顺序：设计/方案 → 实现 → 独立代码审查 → QA/构建 → 发布。你只对实现 diff 负责；不能用缺少下游 QA/构建证据阻塞代码审查门，QA 证据由下一道独立工单执行。']
       : []),
     ...defectBrief(project, item.role),
+    // Held-out evidence: a worker whose turn simply ends leaves the assignment running forever, because a quiet final
+    // without a report is recorded as `waiting`, not as a handoff. QA did exactly that and froze the pipeline for
+    // eight minutes after it had already produced its verdict. The close-out call is part of the task, not a ritual.
+    '收尾（硬要求）：做完本任务后必须调用 orchestrator_report 一次——state=ready 表示交付完成，state=blocked 表示你在等外部条件'
+      + '（写清等谁、等什么），summary 写结论要点，把 exit code、命令和复现步骤留在 detail。宿主只认这次调用：'
+      + '回合结束时只有一段文字而没有 orchestrator_report，工单会一直停在运行中，整条流水线卡死在这道工序。',
     '边界：只做本任务，越界工作回报 dropped；不自行合并受保护分支，不自行发布；代码作者不能自审，审查员只读审查。',
   ].join('\n\n')
 }

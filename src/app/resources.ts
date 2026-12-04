@@ -19,6 +19,7 @@ import type { Settings } from './settings.ts'
 import { KV } from '../kv.ts'
 import type { Store } from './store.ts'
 import type { TextCache } from './cache.ts'
+import { readReviewPacket } from './verification.ts'
 
 /** Resource descriptors exposed via orchestrator_read, marking which resources worker sessions may also read for their own ticket. */
 export const RESOURCES: readonly { name: string; holds: string; executor?: true }[] = [
@@ -34,6 +35,7 @@ export const RESOURCES: readonly { name: string; holds: string; executor?: true 
   { name: 'ticket/<id>/assignments', holds: 'its assignments, newest first, with the start of each report', executor: true },
   { name: 'ticket/<id>/inputs', holds: 'its inputs, newest first', executor: true },
   { name: 'ticket/<id>/result', holds: 'its latest report', executor: true },
+  { name: 'ticket/<id>/packet', holds: 'a review ticket\'s blind packet, paged; read it from offset 0 to next_offset=null before judging, or ticket/self/packet', executor: true },
   { name: 'ticket/<id>/report/<id>', holds: 'the report of one of its assignments', executor: true },
   { name: 'ticket/<id>/transcript', holds: 'its Executor Session\'s messages, newest first', executor: true },
   { name: 'ticket/<id>/message/<n>', holds: 'one message of that transcript', executor: true },
@@ -234,7 +236,9 @@ const ROUTES: readonly Route[] = [
   }],
   ['ticket/', async read => {
     const { host, resource, rest, ticketId, signal } = read
-    const [id, section, part, ...more] = rest.split('/')
+    const [rawId, section, part, ...more] = rest.split('/')
+    // `self` lets the assignment name the packet without the worker having to know its own ticket id.
+    const id = rawId === 'self' && ticketId ? ticketId : rawId
     if (!id || more.length) throw new Error('Unknown context resource')
     if (ticketId && ticketId !== id) throw new Error('Ticket does not belong to this worker')
     const ticket = host.store.tickets.get(id)
@@ -277,6 +281,10 @@ const ROUTES: readonly Route[] = [
       const report = ticket.assignments.find(item => item.id === part)?.report
       if (!report) throw new Error('Unknown assignment report')
       body = report.summary
+    } else if (section === 'packet' && part === undefined) {
+      const packet = readReviewPacket(id)
+      if (packet === undefined) throw new Error('This ticket has no blind packet')
+      return text({ ...read, resource: `ticket/${id}/packet`, limit: Math.min(read.limit ?? 6000, 8000) }, packet)
     } else if (part !== undefined) throw new Error('Unknown context resource')
     else if (section === 'assignment') body = ticket.execution?.assignment ?? ''
     else if (section === 'result') body = latestReport(ticket)?.summary ?? ''

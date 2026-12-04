@@ -97,6 +97,8 @@ export interface ExecutorHost {
   sourceLink(trigger: Trigger, signal?: AbortSignal): Promise<{ source_url?: string; source_url_read?: string }>
   /** Stored Trigger of the message `trigger` replies to, when it replies to one. */
   repliedTo(trigger: Trigger): Trigger | undefined
+  /** True once a code-review ticket's structured result is on disk; its deliverable is that submit, not prose. */
+  reviewSubmitted?(ticketId: string): boolean
 }
 /** Looks up a ticket's origin trigger in Store. */
 export const sourceTrigger = (host: { store: Pick<Store, 'triggers'> }, ticket: Ticket): Trigger | undefined =>
@@ -509,6 +511,10 @@ export class DshExecutor implements Executor {
   }
   /** Marks a ticket failed after its launch fails; the ticket waits until new human input or an explicit retry arrives. */
   private launchFailed(ticketId: string, assignmentId: string, error: unknown): void {
+    // The report keeps only the message, which is not enough to place a launch failure; log the stack once so the cause is
+    // visible in the service log rather than only as "aborted before spawn" on the ticket.
+    const stack = error instanceof Error ? error.stack ?? error.message : String(error)
+    this.host.context.logger.error('dsh-superagent: ticket %s launch failed: %s', ticketId, stack)
     const ticket = this.host.store.tickets.get(ticketId)
     if (!ticket || !liveTicket(ticket) || latestAssignment(ticket)?.id !== assignmentId) return
     this.failed(ticketId, String(error))
@@ -869,7 +875,10 @@ export class DshExecutor implements Executor {
     const handedOff = (stored: Ticket) => {
       const assignment = runningAssignment(stored), report = assignment?.report
       const since = !!assignment?.deliveredAt && !!report && assignment.deliveredAt >= report.at
-      return ((report?.state === 'ready' || !!stored.attention) && !since) || waitsForPerson(stored)
+      // A report that already carries an outcome is the worker's result, not a lull it will speak again from: a blocked or
+      // failed report ends the turn as a ready one does, otherwise the ticket stays open with the verdict already given.
+      const settled = report?.state === 'ready' || report?.state === 'blocked' || report?.state === 'failed'
+      return ((settled || !!stored.attention) && !since) || waitsForPerson(stored)
     }
     const before = live()
     if (!before || this.host.closing()) return
@@ -918,12 +927,19 @@ export class DshExecutor implements Executor {
     const text = last?.type === 'assistant/message'
       ? last.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim() : ''
     const said = [text, stopped].filter(Boolean).join('\n\n')
+    // A reviewer's deliverable is its structured submit, not prose: once the result is on disk the ticket may end as
+    // ready, otherwise the project waits forever for a report the reviewer role was never asked to write.
+    const reviewed = this.host.reviewSubmitted?.(ticket.id) ?? false
     this.host.store.atomic(() => {
-      const before = latestReport(current)?.summary ?? ''
-      const updated = this.host.engine.report(ticket.id, { state: 'waiting', summary: said || before })
+      const before = latestReport(current)
+      const summary = said || before?.summary || (reviewed ? '审查结果已通过 orchestrator_review_submit 提交，工单收口' : '')
+      // A verdict the worker already reported is the ticket's outcome; a later silent turn must not overwrite it with waiting.
+      const verdict = before?.state === 'blocked' || before?.state === 'failed' ? before.state
+        : reviewed ? 'ready' : 'waiting'
+      const updated = this.host.engine.report(ticket.id, { state: verdict, summary })
       // A quiet final after orchestrator_report is not a new status or an empty handoff.
-      if (said) this.relay(resultRelay(updated, 'waiting', said))
-      else if (!before.trim()) {
+      if (said) this.relay(resultRelay(updated, verdict, said))
+      else if (!before?.summary.trim() && !reviewed) {
         this.relay(resultRelay(updated, 'waiting', 'Worker ended without a status report. Use orchestrator_ticket_request_status to request one.'))
       }
     })

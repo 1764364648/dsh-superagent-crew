@@ -351,7 +351,7 @@ function routes(runtime: HttpHost): Routes {
           reviewPasses: z.union([z.literal(1), z.literal(2)]).optional(),
           required: z.array(z.enum(VERIFICATION_CHECK_KINDS)).optional(),
           maxDiffLines: z.number().int().min(10).max(2000).optional(),
-          maxReviewDiffLines: z.number().int().min(100).max(2000).optional(),
+          maxReviewDiffLines: z.number().int().min(100).max(12000).optional(),
           mutationThreshold: z.number().min(0).max(100).optional(),
           maxContextFiles: z.number().int().min(0).max(40).optional(),
           maxContextChars: z.number().int().min(20_000).max(400_000).optional(),
@@ -465,7 +465,7 @@ function routes(runtime: HttpHost): Routes {
         knownNonIssues: z.array(ignore).max(50).optional(), confidenceThreshold: z.number().min(0).max(100).optional(),
         maxReviewTokens: z.number().int().min(0).max(10_000_000).optional(), maxReviewMinutes: z.number().int().min(0).max(240).optional(),
         reviewPasses: z.number().int().min(1).max(2).optional(), maxDiffLines: z.number().int().min(10).max(2000).optional(),
-        maxReviewDiffLines: z.number().int().min(100).max(2000).optional(), sastBaseline: z.string().trim().max(300).optional(),
+        maxReviewDiffLines: z.number().int().min(100).max(12000).optional(), sastBaseline: z.string().trim().max(300).optional(),
         mutationThreshold: z.number().min(0).max(100).optional(), requireHumanSignoff: z.boolean().optional(),
         allowRiskAcceptance: z.boolean().optional(), blindReview: z.boolean().optional(),
         required: z.array(z.enum(['typecheck', 'build', 'unit', 'integration', 'sast', 'secret', 'dependency', 'mutation',
@@ -615,7 +615,6 @@ function routes(runtime: HttpHost): Routes {
     'POST tickets/:id/followup': async ({ params, body }) => {
       const { text } = z.object({ text: z.string().trim().min(1).max(4000) }).strict().parse(await body())
       if (!runtime.store.tickets.get(params.id)) throw new RouteError(404, 'Ticket not found')
-      if (runtime.chatLink(params.id) === undefined) throw new RouteError(404, 'This ticket was not dispatched from a chat')
       return runtime.followUpFromPanel(params.id, text)
     },
     'POST tickets/:id/retry': ({ params }) => { const id = ticket(params.id); runtime.engine.retryTicket(id); return { retried: true } },

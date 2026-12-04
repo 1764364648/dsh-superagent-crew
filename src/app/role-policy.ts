@@ -154,11 +154,36 @@ const commandSegments = (command: string): string[] => {
   return segments
 }
 
+// Control words are shell syntax, not programs. Reading the first token of a segment as the program name rejected
+// valid lines such as `if (Test-Path $p) { ... }` with `program "if" is not in this role's command whitelist`, which
+// made every multi-line QC command unusable. Skip the syntax and keep checking the program that actually runs.
+const SHELL_CONTROL_WORDS = new Set([
+  'if', 'elseif', 'else', 'then', 'fi', 'for', 'foreach', 'while', 'until', 'do', 'done', 'switch', 'case',
+  'try', 'catch', 'finally', 'function', 'param', 'return', 'throw', 'exit', 'begin', 'process', 'end', 'trap',
+  'using', 'class', 'enum', 'break', 'continue', 'in', 'not', 'and', 'or', 'local', 'declare', 'then',
+])
+
 const programOf = (segment: string): string | undefined => {
-  const word = segment.trim().split(/\s+/)[0]
-  if (!word) return undefined
-  return word.replace(/^["']|["']$/g, '').replace(/\\/g, '/').split('/').pop()
-    ?.replace(/\.(exe|cmd|bat|ps1)$/i, '').toLowerCase()
+  let text = segment.trim().replace(/^[{(\s]+/, '')
+  // Peel one layer at a time: an assignment's left side, a control word, or a bare variable runs no program, but what
+  // follows it may, so the loop unwraps rather than giving up. The guard only stops pathological inputs.
+  for (let guard = 0; guard < 12 && text; guard++) {
+    const assignment = /^(\$[A-Za-z_][\w:]*|\$\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*)\s*=\s*/.exec(text)
+    if (assignment) {
+      text = text.slice(assignment[0].length).replace(/^[{(\s]+/, '')
+      if (/^["']/.test(text)) return undefined
+      continue
+    }
+    const word = text.split(/\s+/)[0] ?? ''
+    if (!word) return undefined
+    const program = word.replace(/^["']|["']$/g, '').replace(/\\/g, '/').split('/').pop()
+      ?.replace(/\.(exe|cmd|bat|ps1)$/i, '').toLowerCase() ?? ''
+    if (!program) return undefined
+    if (program.startsWith('$')) { text = text.slice(word.length).replace(/^[\s{}(,]+/, ''); continue }
+    if (SHELL_CONTROL_WORDS.has(program)) { text = text.slice(word.length).replace(/^[\s{}(]+/, ''); continue }
+    return program
+  }
+  return undefined
 }
 
 const deniedProgram = (program: string, segment: string, browserAllowed = false): string | undefined => {
