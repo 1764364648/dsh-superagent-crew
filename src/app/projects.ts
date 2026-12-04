@@ -355,7 +355,7 @@ export interface Project {
   /** The GitHub PR whose checks the release gate reads; absent for local-only projects. */
   pullRequest?: ProjectPullRequest
   /** The worktree/branch that accumulates the project's implementation; a PR is opened from it. */
-  integration?: { directory: string; branch: string; base: string; repository: string; remote?: string; commit?: string; pushedAt?: string
+  integration?: { directory: string; branch: string; base: string; /** GitHub slug; absent for a repository with no GitHub remote */ repository?: string; remote?: string; commit?: string; pushedAt?: string
     mergedItems?: string[]; /** itemId → the commit last folded into the integration branch */ itemCommits?: Record<string, string>; error?: string }
   /**
    * The project's build command, run by the host (not the confined worker) in the ticket worktree.

@@ -1478,13 +1478,21 @@ export class Runtime extends Service implements SourceHost {
         branch = `dsh/project-${project.id.slice(5)}`
         await this.git(directory, ['switch', '-c', branch])
       }
-      const remoteUrl = await this.git(directory, ['remote', 'get-url', 'origin'])
+      const remoteUrl = await this.git(directory, ['remote', 'get-url', 'origin']).catch(() => '')
       const repository = parseGitHubRemote(remoteUrl)
-      if (!repository) throw new Error(`origin 不是 GitHub 仓库：${remoteUrl || '没有 origin'}`)
-      const base = await defaultGhRunner(['repo', 'view', repository, '--json', 'defaultBranchRef'])
-        .then(output => (JSON.parse(output) as { defaultBranchRef?: { name?: string } }).defaultBranchRef?.name ?? 'main')
-        .catch(() => 'main')
-      project.integration = { directory, branch, base, repository, remote: remoteUrl, commit, mergedItems: [item.id], itemCommits: { [item.id]: commit } }
+      // A local repository without a GitHub origin still needs its integration branch: the falsify seat and the review
+      // packet both read the integrated tree, and refusing to build one parked the relay at exactly this step. Such a
+      // project simply never reaches a push or a PR.
+      const base = repository
+        ? await defaultGhRunner(['repo', 'view', repository, '--json', 'defaultBranchRef'])
+          .then(output => (JSON.parse(output) as { defaultBranchRef?: { name?: string } }).defaultBranchRef?.name ?? 'main')
+          .catch(() => 'main')
+        // Without a remote the falsify baseline is the trunk the branch was cut from, so the unrepaired tree is the
+        // state before this project's implementation rather than the implementation itself.
+        : await this.git(directory, ['rev-parse', '--verify', '--quiet', 'main'])
+          .then(() => 'main')
+          .catch(() => this.git(directory, ['rev-parse', '--verify', '--quiet', 'master']).then(() => 'master').catch(() => 'HEAD'))
+      project.integration = { directory, branch, base, repository: repository ?? undefined, remote: remoteUrl || undefined, commit, mergedItems: [item.id], itemCommits: { [item.id]: commit } }
       await this.recordProjectDelivery(directory, item, commit)
     } else {
       const integration = project.integration
@@ -1520,6 +1528,9 @@ export class Runtime extends Service implements SourceHost {
     if (!project?.integration) return project
     const integration = project.integration
     if (integration.pushedAt && project.pullRequest) return project
+    // No GitHub origin means no push and no PR; the branch simply stays local. That is a settled outcome, not a failure
+    // worth retrying on every tick.
+    if (!integration.repository) return project
     if (!this.reviewSettled(project)) {
       this.governance.audit({ kind: 'system', actor, action: 'project-push-held',
         detail: `${project.id}: 独立代码评审门未通过，集成分支留在本地（${integration.branch}）` })
@@ -1555,6 +1566,7 @@ export class Runtime extends Service implements SourceHost {
     for (const project of listProjects(this.store)) {
       if (project.status === 'completed' || project.status === 'cancelled') continue
       if (!project.integration || (project.integration.pushedAt && project.pullRequest)) continue
+      if (!project.integration.repository) continue
       if (!this.reviewSettled(project)) continue
       await this.publishProjectIntegration(project.id, 'System')
         .catch(error => { this.ctx.logger.warn('dsh-superagent could not publish %s: %s', project.id, String(error)) })
