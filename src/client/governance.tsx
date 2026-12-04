@@ -343,8 +343,8 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   const doneCount = current ? current.workItems.filter(item => item.status === 'done').length : 0
   return <>
     <Block id="intake" title="项目立项" count={data.projects.length}
-      hint="提需求 → 项目经理模型按范围、交付物、并行度、依赖、风险与验收强度推导人数，再从现有数字员工里点名 → 给出 DRI、任务 DAG 与评审门。确认后才派人。"
-      side={<span className="ct-muted">先只编制、不派人</span>}>
+      hint="提需求 → 产品经理先出方案（目标、非目标、验收标准、边界）→ 方案交付后，项目经理模型按方案推导要开几个岗、谁上、什么顺序，再从现有数字员工里点名 → 给出 DRI、任务 DAG 与评审门。确认后才派人。"
+      side={<span className="ct-muted">编制分两步：先开产品经理，方案出来再定人数</span>}>
       <label className="ct-label"><span>需求（必填）</span>
         <textarea className="dt-textarea" rows={4} maxLength={2000} value={requirement}
           placeholder="例：给订单看板增加导出功能，导出前脱敏，兼容 iOS 与 Android。"
@@ -368,10 +368,10 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
       </div>
       <div className="ct-inline">
         <span className="ct-muted" style={{ flex: 1, minWidth: 220 }}>
-          人数和岗位都由项目经理模型按这次项目的实际工作需要推导：范围越大、交付物越多、可并行分支越多、风险或验收要求越高，通常会点更多人；小项目或强依赖工作可以只点一个人。模型只从现有、已启用的数字员工里点名，服务端只校验姓名真实、岗位不重复，不用固定编组或规则名册兜底。
+          立项只开产品经理一席，由它先把方案写出来；方案交付后，项目经理模型按这份方案推导人数、岗位和顺序（范围越大、交付物越多、可并行分支越多、风险或验收要求越高，通常会点更多人；小项目或强依赖工作可以只点一个人）。模型只从现有、已启用的数字员工里点名，服务端只校验姓名真实、岗位不重复，不用固定编组或规则名册兜底。
         </span>
         <Button variant="primary" size="sm" disabled={busy || !requirement.trim()} onClick={() => { void create() }}>
-          {busy ? '立项中…' : '立项并编制'}
+          {busy ? '立项中…' : '立项（先开产品经理）'}
         </Button>
       </div>
       <details className="ct-disclosure">
