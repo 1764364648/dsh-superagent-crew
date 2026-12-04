@@ -25,6 +25,12 @@ export interface StaffingInput {
   type?: ProjectType
   risk?: ProjectRisk
   pinnedWakerIds?: string[]
+  /**
+   * True when the product brief is already written and attached to `requirement`. The product seat then already exists
+   * on the project: the manager is staffing the work after the brief, not deciding whether the brief happens, so it
+   * does not have to name pm again and the pm requirement is not re-imposed here.
+   */
+  briefed?: boolean
   /** An order the person already stated; it overrides the model's own judgment, so the model only has to honor it. */
   executionOrder?: ProjectRoleId[]
   executionOrderReason?: string
@@ -327,7 +333,9 @@ const promptFor = (input: StaffingInput, type: ProjectType, risk: ProjectRisk, r
   '先列工作块，再定岗位：把这次真正要交付的东西逐条列出来（每条写清交付物和负责岗位），岗位必须能从这些工作块推出来；一个岗位负责不了任何独立交付物的，就不要开这个岗位。',
   '切分按上下文边界，不按岗位标签：同一个功能的设计、实现和它自己的测试共用一份上下文，一个人能连续做完就不要拆给第二个席位，交接越多上下文丢得越多；只有需要独立视角的验证（审查、QA）才单独开一席。反过来，领域或工具不同、互相不需要对方上下文的（前端后端契约已定、iOS 与 Android、数据迁移与页面改造），才拆成两个席位并行。',
   '不要凑标准团队：没有上线/发布动作就不设 release；没有改流水线、部署配置、监控就不设 devops；没有跨岗位任务拆解就不设 tech-lead；没有跨岗位排期、对外协调就不设 delivery；没有独立文档交付物就不设 docs。门禁按岗位动态生成，缺岗不会卡住项目，不要为了“流程完整”补岗。',
-  '产品定义岗是例外：功能、界面、架构、安全这类要先想清楚“做成什么样”的需求，必须有产品经理（pm）先出规格——用户场景、目标、非目标、验收标准和产品形态；这份规格是调研、技术方案和实现的输入，所以 pm 排在它们前面。只有缺陷修复、发布这类验收标准已经写死的需求，才可以不设 pm。技术实现路径归 tech-lead 和实现岗，pm 不替他们定技术方案。',
+  input.briefed
+    ? '这是第二阶段：产品经理已经交付了方案（见需求里的方案要点），它已经在队里并会留任，pm 岗位由系统保留，你不要再点 pm、也不用为它编工作块。现在只按方案把后续工作编组：谁设计、谁实现、谁独立审查、谁做 QA。'
+    : '产品定义岗是例外：功能、界面、架构、安全这类要先想清楚“做成什么样”的需求，必须有产品经理（pm）先出规格——用户场景、目标、非目标、验收标准和产品形态；这份规格是调研、技术方案和实现的输入，所以 pm 排在它们前面。只有缺陷修复、发布这类验收标准已经写死的需求，才可以不设 pm。技术实现路径归 tech-lead 和实现岗，pm 不替他们定技术方案。',
   '检查岗规则：默认独立代码审查（reviewer）和 QA 必须各有一个岗位；高风险或安全项目默认还必须有 security。只有用户明确说不需要某个检查岗时，才允许不安排该岗位；模型不能自行省略。这不是固定编组，你仍然决定由谁担任。',
   ...(assuranceWaiversFrom(input.requirement).length
     ? [`用户已明确说明这些检查岗不需要上场：${assuranceWaiversFrom(input.requirement).map(role => ROLE_LIBRARY[role].name).join('、')}。这些岗位可以不安排，其余岗位仍由你判断。`]
@@ -388,7 +396,7 @@ const resolveEmployee = (roster: Waker[], reference: string): Waker | undefined 
 }
 
 const checkedProposal = (proposal: Proposal, roster: Waker[], pinnedIds: string[], type: ProjectType, risk: ProjectRisk,
-  statedOrder: readonly ProjectRoleId[] = [], waivers: readonly ProjectRoleId[] = []):
+  statedOrder: readonly ProjectRoleId[] = [], waivers: readonly ProjectRoleId[] = [], briefed = false):
   { roles: ProjectRoleId[]; assignments: { role: ProjectRoleId; wakerId: string }[]; work: ProposalWork[]
     removed: ProposalRemoved[]; order: ProjectRoleId[]; orderReason: string } => {
   if (!proposal.team.length) throw new Error('team 为空：项目经理模型没有点名任何员工')
@@ -399,8 +407,10 @@ const checkedProposal = (proposal: Proposal, roster: Waker[], pinnedIds: string[
       + '默认必须保留独立审查和 QA。只有用户明确说不需要某个检查岗时才能豁免')
   }
   // The product seat cannot be skipped on work whose "what to build" is still open: without it the head-count is
-  // guessed from a raw requirement, and every downstream seat reads a spec that was never written.
-  if (PRODUCT_DEFINING_TYPES.includes(type) && !roles.includes('pm')) {
+  // guessed from a raw requirement, and every downstream seat reads a spec that was never written. Once the brief is
+  // already attached, that seat has done its job — the product manager stays on the project, but the model is not asked
+  // to name it again.
+  if (!briefed && PRODUCT_DEFINING_TYPES.includes(type) && !roles.includes('pm')) {
     throw new Error(`${TYPE_NAMES[type]}需求缺产品经理（pm）：先由产品经理定用户场景、目标、非目标、验收标准和产品形态，`
       + '再按这份规格推人数、定实现顺序；只有缺陷修复和发布这类验收标准已写死的需求可以不设产品经理')
   }
@@ -517,7 +527,7 @@ export const proposeStaffing = async (ctx: Context, store: Store, input: Staffin
       meter(answer.usage)
       proposal = parseProposal(answer.text)
       const checked = checkedProposal(proposal, roster, pinned.map(waker => waker.id), type, risk, input.executionOrder,
-        waivers)
+        waivers, input.briefed)
       const baseRationale = proposal.rationale || `按 ${checked.work.length} 项交付工作编组 ${checked.roles.length} 个岗位。`
       let finalChecked = checked
       let finalProposal = proposal
@@ -527,7 +537,7 @@ export const proposeStaffing = async (ctx: Context, store: Store, input: Staffin
         meter(auditCall.usage)
         const audit = parseProposal(auditCall.text)
         const audited = checkedProposal(audit, roster, pinned.map(waker => waker.id), type, risk, input.executionOrder,
-          waivers)
+          waivers, input.briefed)
         finalChecked = audited
         finalProposal = audit
         rationale = audit.rationale || baseRationale

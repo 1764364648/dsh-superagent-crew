@@ -284,6 +284,11 @@ export interface ProjectPlanInput {
   /** A project-manager model's seat proposal. When absent, the deterministic rule pool is used. */
   staffing?: ProjectStaffing
   /**
+   * Two-stage staffing: `brief` opens the project with the product manager alone, so the brief is written before anyone
+   * decides how many seats the work needs. Absent means the team is staffed up front, as older callers expect.
+   */
+  staffingStage?: 'brief'
+  /**
    * Implementation seats in sequence, supplied by the person or the project-manager model. Multiple implementation
    * stages cannot start until this is known: the order is a contract, not something inferred from a role name.
    */
@@ -311,6 +316,12 @@ export interface Project {
   rationale: string
   /** Provenance of the team composition; absent on projects created before model-led staffing. */
   staffing?: ProjectStaffing
+  /**
+   * `brief` means the project is staffed in two stages: only the product manager is on the team and the DAG holds just
+   * the brief item, until the project-manager model reads that brief and fills the remaining seats. `staffed` (or
+   * absent, on projects created before this existed) means the team was decided up front.
+   */
+  staffingStage?: 'brief' | 'staffed'
   /** Check seats the person explicitly said not to staff; absent means the default assurance seats are mandatory. */
   assuranceWaivers?: ProjectRoleId[]
   currentItemId?: string
@@ -1365,6 +1376,9 @@ export function syncProjectGates(project: Project): Project {
     // Verification blockers are attached even before every item is done, so the panel can show what is still missing.
     gate.blockers = gateBlockers(project, gate.id)
     if (!gate.required) { gate.status = 'waived'; continue }
+    // Two-stage staffing: before the team exists, review and QA have no work item yet by design. "Not scheduled yet" is
+    // not "failed" — the gate waits for the brief instead of blocking a project nobody has planned.
+    if (project.staffingStage === 'brief' && gate.itemIds.length === 0) { gate.status = 'pending'; continue }
     // A required gate with no ticket would otherwise sit pending forever while every real item is done.
     if (gate.itemIds.length === 0) { gate.status = 'failed'; continue }
     const items = gate.itemIds.flatMap(id => project.workItems.find(item => item.id === id) ?? [])
@@ -1499,42 +1513,58 @@ export function planProject(store: Store, input: ProjectPlanInput, actor = 'Admi
   const classification = classifyRequirement(`${input.title ?? ''} ${requirement}`)
   const risk = input.risk ? { risk: input.risk, signals: [], reason: '手动指定' } : classifyRisk(requirement)
   const type = input.type ?? classification.type
-  // There is no rule roster and no fallback: a project can only be created from a project-manager model answer that
-  // names both the seats and the employee for each seat. A missing proposal blocks creation instead of inventing a team.
-  if (!input.staffing?.roles?.length) throw new Error('没有项目经理模型的点名结果，不能立项')
-  const roles = checkedStaffingRoles(input.staffing.roles)
-  // Default: review and QA are mandatory check seats. A person can explicitly say one is not needed; only that
-  // explicit opt-out waives the seat and its gate. The model cannot waive it by simply omitting the role.
   const assuranceWaivers = assuranceWaiversFrom(requirement)
-  const missingAssurance = requiredAssuranceRoles(risk.risk, type, assuranceWaivers).filter(role => !roles.includes(role))
-  if (missingAssurance.length) {
-    throw new Error(`缺少独立检查岗位：${missingAssurance.map(role => ROLE_LIBRARY[role].name).join('、')}；`
-      + '默认必须保留独立审查和 QA。只有用户明确说不需要某个检查岗时才能豁免，请补岗或明确说明豁免')
-  }
   const roster = listWakers(store)
   const pinnedIds = [...new Set(input.pinnedWakerIds ?? [])]
   for (const id of pinnedIds) {
     const waker = roster.find(candidate => candidate.id === id)
     if (!waker || !waker.enabled) throw new Error('指定的数字员工不存在或未启用')
   }
-  const assignments = input.staffing.assignments ?? []
-  if (assignments.length !== roles.length) throw new Error('项目经理模型没有给每个岗位点名员工')
+  // Two-stage staffing: a feature/UI/architecture project opens with the product manager alone. The brief it writes is
+  // the input the project-manager model needs to decide head-count. Deciding before that document exists is a guess,
+  // and the DAG built from the guess cannot take a seat it never imagined — a delivery seat, for instance.
+  const briefStage = input.staffingStage === 'brief'
+    && (type === 'feature' || type === 'ui' || type === 'architecture' || type === 'security')
+  let roles: ProjectRoleId[]
   const assigned = new Map<ProjectRoleId, Waker>()
   const assignedIds = new Set<string>()
-  for (const entry of assignments) {
-    if (!roles.includes(entry.role)) throw new Error(`模型为未编组的岗位点名：${entry.role}`)
-    if (assigned.has(entry.role)) throw new Error(`模型为同一岗位点名了两个人：${entry.role}`)
-    const waker = roster.find(candidate => candidate.id === entry.wakerId)
-    if (!waker || !waker.enabled) throw new Error(`模型点名的数字员工不存在或未启用：${entry.wakerId}`)
-    if (assignedIds.has(waker.id)) throw new Error(`模型把同一个数字员工派进了两个岗位：${waker.name}`)
-    assigned.set(entry.role, waker)
-    assignedIds.add(waker.id)
-  }
-  for (const role of roles) if (!assigned.has(role)) throw new Error(`岗位「${ROLE_LIBRARY[role].name}」没有点名员工`)
-  // A person the requirement explicitly pinned must actually be on the team; the model chooses the seat, but it cannot
-  // silently drop the pin or move that employee to another project.
-  for (const id of pinnedIds) {
-    if (!assignedIds.has(id)) throw new Error('你指定的数字员工没有被项目经理模型排进这个项目')
+  if (briefStage) {
+    // The employee's own `role` is a display title ("产品经理 / 产品负责人（PO）"), so the seat is resolved by the same
+    // scorer the workforce uses instead of a string comparison.
+    const pmWaker = roster.find(candidate => candidate.enabled && bestRoleFor(candidate) === 'pm')
+    if (!pmWaker) throw new Error('两阶段立项需要一位在岗的产品经理；请先在「产品经理」岗位配置数字员工')
+    roles = ['pm']
+    assigned.set('pm', pmWaker)
+    assignedIds.add(pmWaker.id)
+  } else {
+    // There is no rule roster and no fallback: a project can only be created from a project-manager model answer that
+    // names both the seats and the employee for each seat. A missing proposal blocks creation instead of inventing a team.
+    if (!input.staffing?.roles?.length) throw new Error('没有项目经理模型的点名结果，不能立项')
+    roles = checkedStaffingRoles(input.staffing.roles)
+    // Default: review and QA are mandatory check seats. A person can explicitly say one is not needed; only that
+    // explicit opt-out waives the seat and its gate. The model cannot waive it by simply omitting the role.
+    const missingAssurance = requiredAssuranceRoles(risk.risk, type, assuranceWaivers).filter(role => !roles.includes(role))
+    if (missingAssurance.length) {
+      throw new Error(`缺少独立检查岗位：${missingAssurance.map(role => ROLE_LIBRARY[role].name).join('、')}；`
+        + '默认必须保留独立审查和 QA。只有用户明确说不需要某个检查岗时才能豁免，请补岗或明确说明豁免')
+    }
+    const assignments = input.staffing.assignments ?? []
+    if (assignments.length !== roles.length) throw new Error('项目经理模型没有给每个岗位点名员工')
+    for (const entry of assignments) {
+      if (!roles.includes(entry.role)) throw new Error(`模型为未编组的岗位点名：${entry.role}`)
+      if (assigned.has(entry.role)) throw new Error(`模型为同一岗位点名了两个人：${entry.role}`)
+      const waker = roster.find(candidate => candidate.id === entry.wakerId)
+      if (!waker || !waker.enabled) throw new Error(`模型点名的数字员工不存在或未启用：${entry.wakerId}`)
+      if (assignedIds.has(waker.id)) throw new Error(`模型把同一个数字员工派进了两个岗位：${waker.name}`)
+      assigned.set(entry.role, waker)
+      assignedIds.add(waker.id)
+    }
+    for (const role of roles) if (!assigned.has(role)) throw new Error(`岗位「${ROLE_LIBRARY[role].name}」没有点名员工`)
+    // A person the requirement explicitly pinned must actually be on the team; the model chooses the seat, but it cannot
+    // silently drop the pin or move that employee to another project.
+    for (const id of pinnedIds) {
+      if (!assignedIds.has(id)) throw new Error('你指定的数字员工没有被项目经理模型排进这个项目')
+    }
   }
   const { team, blockers } = staffRoles(store, roles, assigned)
   const driMember = team.find(member => member.role === 'tech-lead' && !member.missing) ?? team.find(member => member.role === 'pm' && !member.missing) ?? team.find(member => !member.missing)
@@ -1561,7 +1591,9 @@ export function planProject(store: Store, input: ProjectPlanInput, actor = 'Admi
       + (pinnedNames.length ? `你指定了 ${pinnedNames.join('、')} 必须上场。` : '')
       + (assuranceWaivers.length ? `用户明确豁免检查岗：${assuranceWaivers.map(role => ROLE_LIBRARY[role].name).join('、')}。` : '')
       + (declaredBudget ? `你明确要求项目累计最多消耗 ${formatTokenBudget(declaredBudget.maxTokens)}，运行时按此总额停止。` : ''),
-    ...(input.staffing ? { staffing: { ...input.staffing, roles: [...roles] } } : {}),
+    ...(input.staffing ? { staffing: { ...input.staffing, roles: [...roles] } }
+      : briefStage ? { staffing: { source: 'rules' as const, roles: [...roles],
+        rationale: '两阶段编制第一阶段：只有产品经理，人数等方案出来再定。' } } : {}),
     ...(assuranceWaivers.length ? { assuranceWaivers } : {}),
     createdAt: at, updatedAt: at, createdBy: actor,
     events: [{ at, actor, action: 'plan', detail: `立项：${TYPE_LABELS[type]} / 风险${RISK_LABELS[risk.risk]} / ${team.length} 个岗位`
@@ -1570,6 +1602,15 @@ export function planProject(store: Store, input: ProjectPlanInput, actor = 'Admi
       + (declaredBudget ? `；项目 token 预算：${formatTokenBudget(declaredBudget.maxTokens)}（用户原文“${declaredBudget.statement}”）` : '') }],
   }
   project.workItems = workItemsFor(project)
+  // Two-stage: the DAG opens with the brief alone. Every other node is generated once the brief exists and the
+  // project-manager model has said what the work needs, so a seat it adds gets its own node instead of being impossible.
+  if (briefStage) {
+    project.workItems = project.workItems.filter(item => item.id === 'pm-brief')
+    project.staffingStage = 'brief'
+    project.rationale += ' 两阶段编制：先由产品经理出方案，方案出来后再由项目经理模型按方案定编制。'
+  } else {
+    project.staffingStage = 'staffed'
+  }
   // The order is explicit: a person's input wins over the project-manager model's proposal. Nothing here derives it
   // from a role name, so a requirement that wants frontend first is represented instead of overruled.
   const declaredOrder = input.executionOrder?.length ? input.executionOrder : input.staffing?.executionOrder
@@ -1604,6 +1645,83 @@ export function planProject(store: Store, input: ProjectPlanInput, actor = 'Admi
   syncProjectGates(project)
   syncProjectStatus(project)
   return project
+  })
+}
+
+/**
+ * Staffs the remaining seats after the brief exists. The brief a product manager writes is the only honest input for
+ * head-count: a count decided before that document exists is a guess, and the DAG built from the guess cannot take a
+ * seat nobody imagined — a delivery seat, for instance. Items already settled keep their ticket and evidence, so this
+ * rebuilds the pipeline around the brief without losing work that has already happened.
+ */
+export function applyStaffingAfterBrief(store: Store, projectId: string, staffing: ProjectStaffing, actor: string): Project {
+  return store.atomic(() => {
+    const project = getProject(store, projectId)
+    if (!project) throw new Error('项目不存在')
+    if (project.staffingStage !== 'brief') throw new Error('这个项目不是两阶段编制，不能在这里补编制')
+    if (!staffing.roles?.length) throw new Error('项目经理模型没有给出编制')
+    const roles = checkedStaffingRoles(staffing.roles)
+    const missingAssurance = requiredAssuranceRoles(project.risk, project.type, project.assuranceWaivers ?? [])
+      .filter(role => !roles.includes(role))
+    if (missingAssurance.length) {
+      throw new Error(`缺少独立检查岗位：${missingAssurance.map(role => ROLE_LIBRARY[role].name).join('、')}；`
+        + '默认必须保留独立审查和 QA，请补岗或明确说明豁免')
+    }
+    const roster = listWakers(store)
+    const assigned = new Map<ProjectRoleId, Waker>()
+    const assignedIds = new Set<string>()
+    const entries = staffing.assignments ?? []
+    if (entries.length !== roles.length) throw new Error('项目经理模型没有给每个岗位点名员工')
+    for (const entry of entries) {
+      if (!roles.includes(entry.role)) throw new Error(`模型为未编组的岗位点名：${entry.role}`)
+      if (assigned.has(entry.role)) throw new Error(`模型为同一岗位点名了两个人：${entry.role}`)
+      const waker = roster.find(candidate => candidate.id === entry.wakerId)
+      if (!waker || !waker.enabled) throw new Error(`模型点名的数字员工不存在或未启用：${entry.wakerId}`)
+      if (assignedIds.has(waker.id)) throw new Error(`模型把同一个数字员工派进了两个岗位：${waker.name}`)
+      assigned.set(entry.role, waker)
+      assignedIds.add(waker.id)
+    }
+    for (const role of roles) if (!assigned.has(role)) throw new Error(`岗位「${ROLE_LIBRARY[role].name}」没有点名员工`)
+    // A person pinned to the project must end up on the team; the model picks the seat, but it cannot quietly drop a
+    // person the user named.
+    for (const id of project.pinnedWakerIds ?? []) {
+      if (!assignedIds.has(id)) throw new Error('你指定的数字员工没有被项目经理模型排进这个项目')
+    }
+    const { team, blockers } = staffRoles(store, roles, assigned)
+    const settled = project.workItems.filter(item => item.status === 'done' || item.status === 'blocked')
+    project.team = team
+    project.blockers = blockers
+    project.staffing = { ...staffing, roles: [...roles] }
+    project.staffingStage = 'staffed'
+    // The delivery seat owns the schedule, so it leads once the model puts one on the team. The brief stays as the
+    // record of who defined the work.
+    const lead = team.find(member => member.role === 'delivery' && !member.missing)
+      ?? team.find(member => member.role === 'tech-lead' && !member.missing)
+      ?? team.find(member => member.role === 'pm' && !member.missing)
+    project.dri = lead?.profileName ?? project.dri
+    const rebuilt = workItemsFor(project)
+    for (const done of settled) {
+      const index = rebuilt.findIndex(item => item.id === done.id)
+      const previous = index >= 0 ? rebuilt[index] : undefined
+      if (previous) rebuilt[index] = { ...previous, status: done.status,
+        ...(done.ticketId ? { ticketId: done.ticketId } : {}), ...(done.owner ? { owner: done.owner } : {}) }
+      else rebuilt.unshift(done)
+    }
+    project.workItems = rebuilt
+    if (staffing.executionOrder?.length) {
+      applyExecutionOrder(project, staffing.executionOrder, 'model', staffing.executionOrderReason?.trim() ?? '')
+    }
+    addSecondReview(project)
+    project.gates = gatesFor(project)
+    const at = now()
+    project.events.push({ at, actor, action: 'staff-after-brief',
+      detail: `产品方案已出，项目经理模型${staffing.model ? `（${staffing.model}）` : ''}按方案定编制 ${team.length} 人：`
+        + `${roles.map(role => ROLE_LIBRARY[role].name).join('、')}；DRI 为 ${project.dri}`
+        + `${staffing.rationale ? `；理由：${staffing.rationale}` : ''}` })
+    if (staffing.rationale) project.rationale += ` ${staffing.rationale}`
+    syncProjectGates(project)
+    syncProjectStatus(project)
+    return saveProject(store, project)
   })
 }
 

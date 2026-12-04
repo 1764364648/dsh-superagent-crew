@@ -99,6 +99,7 @@ export interface HttpHost {
   createProjectFromExternal(source: 'jira' | 'linear', payload: unknown, actor: string): Promise<Project>
   startProject(id: string, itemId: string | undefined, actor: string): Promise<Project>
   assignProjectRole(id: string, role: ProjectRoleId, kind: 'waker' | 'group', profileId: string, actor: string): Project
+  staffProject(id: string, actor: string): Promise<Project>
   reopenProjectItem(id: string, itemId: string, reason: string, actor: string): Promise<Project>
   attachProjectPullRequest(id: string, url: string, actor: string): Promise<Project>
   refreshProjectPullRequest(id: string, actor: string): Promise<Project>
@@ -341,7 +342,11 @@ function routes(runtime: HttpHost): Routes {
           executionOrderReason: z.string().trim().max(400).optional(),
           assignments: z.array(z.object({ role: z.enum(PROJECT_ROLE_IDS),
             wakerId: z.string().trim().min(1).max(64) }).strict()).min(1) })
-          .strict(),
+          .strict().optional(),
+        // Two-stage staffing: create with `brief` and no team, let the product manager write the brief, then let the
+        // project-manager model decide head-count from that brief. The alternative — deciding seats before the document
+        // exists — guesses at work nobody has described yet.
+        staffingStage: z.literal('brief').optional(),
         maxParallel: z.literal(1).optional(), requiredApprovals: z.number().int().min(1).max(3).optional(),
         // The panel sends the verification block whenever it creates a project. Accepting only the old subset made every
         // panel create fail with "Unrecognized key: verification", so the first screen could not create anything.
@@ -393,10 +398,15 @@ function routes(runtime: HttpHost): Routes {
       return runtime.startProject(params.id, request.itemId, actor)
     },
     'POST governance/projects/:id/team': async ({ actor, params, body }) => {
-      const request = z.object({ role: z.enum(['pm', 'tech-lead', 'implementer', 'reviewer', 'qa', 'release', 'ux', 'security']),
+      // The whole role catalogue, not the old eight-seat subset: a delivery seat added after the brief has to be
+      // assignable, and rejecting it here was why a project could never gain a project manager mid-flight.
+      const request = z.object({ role: z.enum(PROJECT_ROLE_IDS),
         kind: z.enum(['waker', 'group']), profileId: z.string().trim().min(1).max(64) }).strict().parse(await body())
       return runtime.assignProjectRole(params.id, request.role, request.kind, request.profileId, actor)
     },
+    // Retries the second staffing stage after the project-manager model failed or timed out; the brief is already done.
+    'POST governance/projects/:id/staff': async ({ actor, params }) =>
+      runtime.staffProject(params.id, actor),
     'POST governance/projects/:id/items/:itemId/reopen': async ({ actor, params, body }) => {
       const request = z.object({ reason: z.string().trim().min(1).max(500) }).strict().parse(await body())
       return runtime.reopenProjectItem(params.id, params.itemId, request.reason, actor)

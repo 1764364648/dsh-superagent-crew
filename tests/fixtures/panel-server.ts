@@ -383,6 +383,7 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'POST governance/projects/:id/start': { body: true, answer: ({ params }) => ({ id: params.id, status: 'active' } as unknown as ApiResponse<'POST governance/projects/:id/start'>) },
   'PUT governance/projects/:id/build': { body: true, answer: ({ params }) => ({ id: params.id } as unknown as ApiResponse<'PUT governance/projects/:id/build'>) },
   'POST governance/projects/:id/team': { body: true, answer: ({ params }) => ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/team'>) },
+  'POST governance/projects/:id/staff': { body: true, answer: ({ params }) => ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/staff'>) },
   'POST governance/projects/:id/items/:itemId/reopen': { body: true, answer: ({ params }) => ({ id: params.id, status: 'active' } as unknown as ApiResponse<'POST governance/projects/:id/items/:itemId/reopen'>) },
   'POST governance/projects/:id/pull-request': { body: true, answer: ({ params }) => ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/pull-request'>) },
   'POST governance/projects/:id/pull-request/refresh': { body: true, answer: ({ params }) => ({ id: params.id } as unknown as ApiResponse<'POST governance/projects/:id/pull-request/refresh'>) },

@@ -195,26 +195,14 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
   const create = () => act(async () => {
     const rules = parseRuleLines(reviewRules)
     const ignored = parseIgnoreLines(knownNonIssues)
-    // The project manager model is the only staffing authority: it decides the head-count and names each employee.
-    // If it cannot produce a valid team, do not create the project and do not substitute a rule roster.
-    let staffing: ProjectStaffing
-    try {
-      staffing = await call('POST governance/projects/staffing', { body: { requirement: requirement.trim(),
-        ...(title.trim() ? { title: title.trim() } : {}),
-        ...(typeChoice ? { type: typeChoice as ProjectPlanInput['type'] } : {}),
-        ...(riskChoice ? { risk: riskChoice as ProjectPlanInput['risk'] } : {}),
-        ...(pinnedWakerIds.length ? { pinnedWakerIds } : {}) } })
-    } catch (failure) {
-      notify(`项目经理模型点名失败，未立项：${failure instanceof Error ? failure.message : String(failure)}`)
-      return
-    }
+    // Two-stage staffing: the project opens with the product manager alone. Head-count is only an honest number once
+    // the brief exists, so the project-manager model fills the remaining seats after it reads that brief.
     const project = await call('POST governance/projects', { body: { requirement: requirement.trim(),
       ...(title.trim() ? { title: title.trim() } : {}),
       ...(typeChoice ? { type: typeChoice as ProjectPlanInput['type'] } : {}),
       ...(riskChoice ? { risk: riskChoice as ProjectPlanInput['risk'] } : {}),
       ...(repository.trim() ? { repository: repository.trim() } : {}),
-      ...(pinnedWakerIds.length ? { pinnedWakerIds } : {}),
-      staffing,
+      staffingStage: 'brief',
       verification: { enforced: verificationEnabled, mode: verificationMode,
         minReviewerModels: boundedNumber(minReviewerModels, 1, 1, 4),
         ...(reviewPasses === 'auto' ? {} : { reviewPasses: (reviewPasses === '1' ? 1 : 2) as 1 | 2 }),
@@ -231,8 +219,8 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
         maxReviewMinutes: boundedNumber(maxReviewMinutes, 0, 0, 240),
         ...(rules.length ? { rules } : {}), ...(ignored.length ? { knownNonIssues: ignored } : {}),
         allowRiskAcceptance } } })
-    notify(`已立项：项目经理模型 ${staffing.model ?? ''} 点名 ${project.team.length} 人（`
-      + project.team.map(member => `${member.profileName ?? '空缺'}·${member.roleName}`).join('、') + '）。')
+    notify(`已立项：先由产品经理 ${project.team.map(member => member.profileName ?? '空缺').join('、')} 出方案；`
+      + '方案交付后由项目经理模型按方案定编制，不再按一句需求先定人数。')
     setRequirement(''); setTitle(''); setTypeChoice(''); setRiskChoice(''); setRepository(''); setRequiredChecks(''); setPinnedWakerIds([]); setSelected(project.id)
   })
   const createFromIssue = () => act(async () => {
@@ -240,6 +228,8 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
     setIssueUrl(''); setSelected(project.id)
   })
   const startProgram = (id: string) => act(() => call('POST governance/programs/:id/start', { id, body: {} }))
+  // Second staffing stage: the brief is done, so the project-manager model can be asked again without re-planning.
+  const staff = (id: string) => act(() => call('POST governance/projects/:id/staff', { id, body: {} }))
   const refreshIntake = (id: string) => act(() => call('POST governance/projects/:id/intake/refresh', { id, body: {} }))
   const createProgram = () => act(async () => {
     const targets = programTargets.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
@@ -535,7 +525,10 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
           <div style={{ minWidth: 0 }}>
             <p className="ct-project-rationale">{current.rationale}</p>
             {current.staffing && <p className="ct-muted" style={{ margin: '4px 0 0' }}>
-              {current.staffing.source === 'model' ? `项目经理模型点名 · ${current.staffing.model ?? '已配置模型'}` : '旧规则名册（历史项目）'}
+              {current.staffingStage === 'brief'
+                ? '两阶段编制 · 先由产品经理出方案；方案交付后，项目经理模型按方案定人数和顺序（现在只开产品经理一席）'
+                : current.staffing.source === 'model'
+                  ? `项目经理模型点名 · ${current.staffing.model ?? '已配置模型'}` : '旧规则名册（历史项目）'}
               {current.staffing.rationale ? `：${current.staffing.rationale}` : ''}</p>}
           </div>
           <div className="ct-inline">
@@ -543,6 +536,10 @@ function Projects({ data, reload }: { data: GovernanceView; reload: () => Promis
               onClick={() => refreshIntake(current.id)}>复查 Issue 需求</Button>}
             {current.program && <Button variant="ghost" size="sm" disabled={busy}
               onClick={() => startProgram(current.program!.id)}>推进多仓项目</Button>}
+            {current.staffingStage === 'brief'
+              && current.workItems.some(item => item.id === 'pm-brief' && item.status === 'done')
+              && <Button variant="ghost" size="sm" disabled={busy}
+                onClick={() => staff(current.id)}>重试定编制</Button>}
           </div>
         </div>
         <div className="ct-project-meta">

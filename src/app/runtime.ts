@@ -32,6 +32,7 @@ import { attachProjectPullRequest as attachProjectPullRequestModel, attachProjec
   assertProjectStageOpen as assertProjectStageOpenModel, projectStageOpen as projectStageOpenModel, projectStartGate,
   listProjects, needsExecutionOrder, nextReadyItem, nextReadyItems, planProject, projectItemRequest, projectItemThreadKey, recordDefectPrevention, reopenProjectItem as reopenProjectItemModel, requeueAfterFailedQuality, saveProject, setProjectExecutionOrder, settleDefectsAfterQuality, syncProjectGates, syncProjectStatus, takeProjectItem, assignProjectMember, IMPLEMENT_ROLES,
   acceptProjectRisk, deferProjectDefect, recordProjectReview as recordProjectReviewModel, recordProjectReviewFailure,
+  applyStaffingAfterBrief, classifyRequirement,
   triageProjectReviewFinding, updateProjectVerification, updateProjectBuild, refreshProjectStates, type Project, type ProjectPlanInput, type ProjectRoleId, type ProjectStaffing, type ProjectWorkItem } from './projects.ts'
 import { proposeStaffing } from './staffing.ts'
 import { verifyShell } from '../executor/verification.ts'
@@ -718,16 +719,28 @@ export class Runtime extends Service implements SourceHost {
     return { ticketId: decision.ticketId, triggerId: id, result: 'stored' }
   }
   /**
-   * A main-chat project request: the project-manager model, not the chat, names the seats and employees. Project creation
-   * still goes through the same all-or-nothing plan path the governance page uses; no rule roster stands in for a model.
+   * A main-chat project request. Two-stage staffing: the chat opens the project with the product manager alone, and the
+   * project-manager model decides head-count after the brief exists. A one-line request is not a work breakdown, so it
+   * must not be the thing that fixes the team.
    */
   private async planChatProject(actor: string, input: ProjectPlanInput): Promise<Project> {
+    const plan = this.stagedPlan(input)
+    if (plan.staffingStage === 'brief') return this.createProject(plan, actor)
     const staffing = await this.proposeStaffing({ requirement: input.requirement, ...(input.title ? { title: input.title } : {}),
       ...(input.type ? { type: input.type } : {}), ...(input.risk ? { risk: input.risk } : {}),
       ...(input.pinnedWakerIds?.length ? { pinnedWakerIds: input.pinnedWakerIds } : {}),
       ...(input.executionOrder?.length ? { executionOrder: input.executionOrder,
         ...(input.executionOrderReason ? { executionOrderReason: input.executionOrderReason } : {}) } : {}) })
-    return this.createProject({ ...input, staffing }, actor)
+    return this.createProject({ ...plan, staffing }, actor)
+  }
+  /**
+   * Applies the two-stage rule to a plan built from a request alone. Types whose pipeline has no brief step (release,
+   * bugfix, ops) still need the model up front, because there is no document for it to read later.
+   */
+  private stagedPlan(input: ProjectPlanInput): ProjectPlanInput {
+    const type = input.type ?? classifyRequirement(`${input.title ?? ''} ${input.requirement}`).type
+    const staged = type === 'feature' || type === 'ui' || type === 'architecture' || type === 'security'
+    return { ...input, type, ...(staged ? { staffingStage: 'brief' as const } : {}) }
   }
   /** A person's confirmed go-ahead from the main chat; starts only the ready work and returns the same project. */
   private async startChatProject(actor: string, projectId: string): Promise<Project> {
@@ -1182,10 +1195,10 @@ export class Runtime extends Service implements SourceHost {
   async createProjectFromGitHubIssue(url: string, actor: string): Promise<Project> {
     const issue = await inspectGitHubIssue(url)
     const requirement = issue.body.trim() || issue.title
-    // External intake has no human staffing step, so the project manager model must name the team before the project
-    // exists. A failed proposal stops intake instead of silently applying a rule roster.
-    const staffing = await this.proposeStaffing({ requirement, title: issue.title })
-    const project = this.createProject({ requirement, title: issue.title.slice(0, 120), staffing,
+    // External intake follows the same two-stage rule as the panel: brief first, then the model decides the team.
+    const plan = this.stagedPlan({ requirement, title: issue.title.slice(0, 120) })
+    const staffing = plan.staffingStage === 'brief' ? undefined : await this.proposeStaffing({ requirement, title: issue.title })
+    const project = this.createProject({ ...plan, ...(staffing ? { staffing } : {}),
       intake: { source: 'github-issue', ref: `${issue.repository}#${issue.number}`, url: issue.url,
         snapshot: { title: issue.title, body: issue.body, fingerprint: issueFingerprint(issue.title, issue.body), checkedAt: now() } } }, actor)
     this.governance.audit({ kind: 'config', actor, action: 'project-issue-intake',
@@ -1203,8 +1216,10 @@ export class Runtime extends Service implements SourceHost {
     const description = input.description
     const ref = input.ref || `${source}-${Date.now().toString(36)}`
     const requirement = description.slice(0, 2000)
-    const staffing = await this.proposeStaffing({ requirement, title })
-    const project = this.createProject({ requirement, title: title.slice(0, 120), repository: input.repository, staffing,
+    const plan = this.stagedPlan({ requirement, title: title.slice(0, 120) })
+    const staffing = plan.staffingStage === 'brief' ? undefined : await this.proposeStaffing({ requirement, title })
+    const project = this.createProject({ ...plan, ...(staffing ? { staffing } : {}),
+      repository: input.repository,
       intake: { source, ref, ...(input.url ? { url: input.url } : {}),
         snapshot: { title, body: description, fingerprint: issueFingerprint(title, description), checkedAt: now() } } }, actor)
     this.governance.audit({ kind: 'config', actor, action: 'project-external-intake',
@@ -1239,7 +1254,7 @@ export class Runtime extends Service implements SourceHost {
 
   /** Plan a project from a requirement and save it as a draft; no employee is dispatched until a person starts it. */
   async proposeStaffing(input: { requirement: string; title?: string; type?: Project['type']; risk?: Project['risk'];
-    pinnedWakerIds?: string[]; executionOrder?: ProjectRoleId[]; executionOrderReason?: string }): Promise<ProjectStaffing> {
+    pinnedWakerIds?: string[]; executionOrder?: ProjectRoleId[]; executionOrderReason?: string; briefed?: boolean }): Promise<ProjectStaffing> {
     return proposeStaffing(this.ctx, this.store, input)
   }
   createProject(input: ProjectPlanInput, actor: string): Project {
@@ -2343,7 +2358,14 @@ export class Runtime extends Service implements SourceHost {
       const item = project.workItems.find(work => work.ticketId === ticket.id && work.status === 'done')
       if (item) this.collectProjectReview(project, item, ticket)
       if (item) await this.publishProjectItem(project, item.id, 'System')
-      const latest = getProject(this.store, project.id) ?? project
+      let latest = getProject(this.store, project.id) ?? project
+      // Two-stage staffing, second half: the brief exists now, so the project-manager model can decide head-count from
+      // the actual document instead of a one-line request. It has to run before the next dispatch, because no node
+      // exists yet for any seat the model is about to add.
+      if (item?.id === 'pm-brief' && latest.staffingStage === 'brief') {
+        await this.staffAfterBrief(latest)
+        latest = getProject(this.store, project.id) ?? latest
+      }
       if (latest.program && latest.status === 'completed') { await this.advanceProgram(latest.program.id, 'System') }
       if (latest.status !== 'active') return
       if (nextReadyItems(latest).length) await this.startProject(latest.id, undefined, 'System')
@@ -2351,6 +2373,60 @@ export class Runtime extends Service implements SourceHost {
       this.ctx.logger.warn('dsh-superagent could not settle project after ticket %s: %s', ticket.id, String(error))
     }
   }
+  /**
+   * Two-stage staffing, second half: the brief exists, so the project-manager model reads it and decides how many seats
+   * the work needs. Its answer rebuilds the DAG. A failed answer blocks the project and says how to retry; it never
+   * invents a roster, because a made-up team is exactly what this stage exists to prevent.
+   */
+  private async staffAfterBrief(project: Project): Promise<void> {
+    const briefItem = project.workItems.find(item => item.id === 'pm-brief')
+    const ticket = briefItem?.ticketId ? this.store.tickets.get(briefItem.ticketId) : undefined
+    const report = ticket?.assignments.at(-1)?.report
+    const brief = [report?.summary?.trim(),
+      report?.handoff?.artifacts?.length ? `交付物：${report.handoff.artifacts.join('、')}` : '',
+      report?.handoff?.open?.length ? `未决项：${report.handoff.open.join('、')}` : ''].filter(Boolean).join('\n')
+    try {
+      const staffing = await this.proposeStaffing({
+        requirement: `${project.requirement}\n\n产品方案（产品经理已交付，下面是方案要点）：\n${(brief || '（方案要点为空，按需求原文判断）').slice(0, 6000)}`,
+        title: project.title, type: project.type, risk: project.risk, briefed: true })
+      // The product manager is already on the team and stays: the brief is its deliverable, and it is the seat that
+      // explains scope later. The model is only staffing the work after that brief, so the seat is merged back here
+      // instead of being asked for twice.
+      const pm = project.team.find(member => member.role === 'pm' && member.profileId)
+      const proposal = pm
+        ? { ...staffing, roles: ['pm' as const, ...staffing.roles.filter(role => role !== 'pm')],
+            assignments: [{ role: 'pm' as const, wakerId: pm.profileId! },
+              ...(staffing.assignments ?? []).filter(entry => entry.role !== 'pm')] }
+        : staffing
+      const updated = applyStaffingAfterBrief(this.store, project.id, proposal, 'project-manager')
+      this.governance.audit({ kind: 'system', actor: 'project-manager', action: 'staff-after-brief',
+        detail: `${project.id}: 产品方案已出，模型 ${staffing.model ?? '已配置模型'} 定编制 ${updated.team.length} 人，DRI ${updated.dri}` })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      const failed = getProject(this.store, project.id)
+      if (failed) {
+        failed.blockers = [...new Set([...failed.blockers,
+          `编制未定：${message}。产品方案已交付，等项目经理模型重试（POST governance/projects/${project.id}/staff）`])]
+        failed.status = 'blocked'
+        saveProject(this.store, failed)
+      }
+      this.governance.audit({ kind: 'system', actor: 'project-manager', action: 'staff-after-brief-failed',
+        detail: `${project.id}: ${message}` })
+      this.ctx.logger.warn('dsh-superagent could not staff project %s after its brief: %s', project.id, message)
+    }
+  }
+
+  /** Retries the second staffing stage after a failed model call, then resumes the pipeline. */
+  async staffProject(id: string, actor: string): Promise<Project> {
+    const project = getProject(this.store, id)
+    if (!project) throw new Error('项目不存在')
+    if (project.staffingStage !== 'brief') throw new Error('这个项目已经完成编制')
+    await this.staffAfterBrief(project)
+    const latest = getProject(this.store, id) ?? project
+    if (latest.staffingStage === 'staffed' && latest.status === 'active') await this.startProject(id, undefined, actor)
+    return latest
+  }
+
   /** Copy a real ticket into the evaluation set; the request text is preserved verbatim. */
   saveEvalFromTicket(ticketId: string, actor: string): ReturnType<Governance['saveEval']> {
     const ticket = this.store.tickets.get(ticketId)
@@ -2751,6 +2827,7 @@ export class Runtime extends Service implements SourceHost {
       createProjectFromExternal: (source, input, actor) => this.createProjectFromExternal(source, input, actor),
       startProject: (id, itemId, actor) => this.startProject(id, itemId, actor),
       assignProjectRole: (id, role, kind, profileId, actor) => this.assignProjectRole(id, role, kind, profileId, actor),
+      staffProject: (id, actor) => this.staffProject(id, actor),
       reopenProjectItem: (id, itemId, reason, actor) => this.reopenProjectItem(id, itemId, reason, actor),
       attachProjectPullRequest: (id, url, actor) => this.attachProjectPullRequest(id, url, actor),
       refreshProjectPullRequest: (id, actor) => this.refreshProjectPullRequest(id, actor),

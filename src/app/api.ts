@@ -59,6 +59,7 @@ export interface Api {
   'POST governance/programs/:id/start': { body: Record<string, never>; response: Project[] }
   'POST governance/projects/:id/start': { body: { itemId?: string }; response: Project }
   'POST governance/projects/:id/team': { body: { role: ProjectRoleId; kind: 'waker' | 'group'; profileId: string }; response: Project }
+  'POST governance/projects/:id/staff': { body: Record<string, never>; response: Project }
   'POST governance/projects/:id/items/:itemId/reopen': { body: { reason: string }; response: Project }
   'POST governance/projects/:id/pull-request': { body: { url: string }; response: Project }
   'POST governance/projects/:id/pull-request/refresh': { body: Record<string, never>; response: Project }
