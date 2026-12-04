@@ -1412,15 +1412,12 @@ export function syncProjectGates(project: Project): Project {
         gate.status = count >= needed ? 'passed' : 'awaiting-review'
         continue
       }
-      // The gate owner already delivered and the evidence is complete: the blind review and the checks ARE the
-      // verdict, so a second human signature would only re-read the same diff. Two things still go to a person:
-      // a gate that reserves the decision (high-risk release) and a gate that asks for several witnesses.
       const needed = Math.max(1, gate.requiredApprovals ?? 1)
-      // A bugfix has no design artifact: its design step is the triage deliverable (reproduction + root cause), which no
-      // parser can score as a plan. A person signing it only re-read the same report, and the independent review and QA
-      // are the real checks downstream. Feature / UI / security designs keep their named verdict.
-      const selfJudging = gate.id === 'code-review' || gate.id === 'qa'
-        || (gate.id === 'design' && project.type === 'bugfix')
+      // Every stage gate is judged by the seat that owns it: the design baton by the architect, the review by the
+      // reviewer, the quality gate by QA. The deliverable and its evidence ARE the verdict, so a second human
+      // signature only re-read the same document while the whole relay waits for someone to click. Two things still
+      // go to a person: a gate that reserves the decision (high-risk release) and a gate that asks for witnesses.
+      const selfJudging = gate.id === 'design' || gate.id === 'code-review' || gate.id === 'qa'
       if (selfJudging && !gate.ownerApproval && needed < 2 && !gate.blockers?.length) {
         gate.decision = 'passed'
         gate.decidedBy = 'auto'

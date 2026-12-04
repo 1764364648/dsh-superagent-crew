@@ -263,10 +263,12 @@ it('passes internal gates only after the matching item is done, and leaves high-
   for (const item of project.workItems) item.status = item.id === 'release' ? 'pending' : 'done'
   syncProjectGates(project)
   syncProjectStatus(project)
-  expect(project.gates.find(gate => gate.id === 'design')?.status).toBe('awaiting-review')
+  expect(project.gates.find(gate => gate.id === 'design')?.status).toBe('passed')
+  expect(project.gates.find(gate => gate.id === 'design')?.decidedBy).toBe('auto')
   expect(project.gates.find(gate => gate.id === 'security')?.status).toBe('awaiting-review')
-  // Review and QA are the gate owner's own verdict: their item done plus complete evidence passes the gate, and a
-  // person only signs the release. Design and security stay a person's call because no command decides them.
+  // Review, QA and design are the gate owner's own verdict: their item done plus complete evidence passes the gate, and
+  // a person only signs the security decision and the release. Waiting for a click on a document nobody re-reads is
+  // what used to stall the relay after every baton.
   expect(project.gates.find(gate => gate.id === 'code-review')?.status).toBe('passed')
   expect(project.gates.find(gate => gate.id === 'code-review')?.decidedBy).toBe('auto')
   expect(project.gates.find(gate => gate.id === 'qa')?.status).toBe('passed')
@@ -300,11 +302,11 @@ it('passes a bugfix design gate on the triage deliverable without a human signat
   // A bugfix has no design artifact: the triage report is the design step, so that gate is the owner's own verdict.
   expect(project.gates.find(gate => gate.id === 'design')).toMatchObject({ status: 'passed', decidedBy: 'auto', itemIds: ['triage'] })
   expect(project.events.some(event => event.action === 'gate-auto-passed' && event.detail.includes('设计'))).toBe(true)
-  // A feature's design gate still waits for a named person.
+  // A feature's design gate is the architect's own verdict too: no person has to re-read the plan to move on.
   const feature = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'low' }, 'Admin'))
   for (const item of feature.workItems) item.status = item.id === 'release' ? 'pending' : 'done'
   syncProjectGates(feature)
-  expect(feature.gates.find(gate => gate.id === 'design')?.status).toBe('awaiting-review')
+  expect(feature.gates.find(gate => gate.id === 'design')).toMatchObject({ status: 'passed', decidedBy: 'auto' })
 })
 
 it('reopens a blocked review item, clears its old ticket, and returns the gate to pending', () => {
@@ -367,8 +369,9 @@ it('gates a high-risk release on the real GitHub PR check rollup', () => {
   syncProjectGates(project)
   syncProjectStatus(project)
   expect(project.gates.find(gate => gate.id === 'release')?.status).toBe('awaiting-owner')
-  // 发布门在等负责人，但设计门还没签：项目先停在更早的那道门上，不会跨过它去等发布。
-  expect(project.status).toBe('awaiting-review')
+  // 设计门已由岗位自己判定，项目直接走到负责人的发布决定上。
+  expect(project.gates.find(gate => gate.id === 'design')?.status).toBe('passed')
+  expect(project.status).toBe('awaiting-owner')
   saveProject(store, project)
   const pullRequest = {
     provider: 'github' as const, repository: 'owner/repo', number: 7, url: 'https://github.com/owner/repo/pull/7',
@@ -436,11 +439,11 @@ it('allows a gate approval without a note, requires a reason to reject, and keep
   const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
   for (const item of project.workItems) item.status = 'done'
   syncProjectGates(project)
-  expect(project.gates.find(gate => gate.id === 'design')?.status).toBe('awaiting-review')
+  expect(project.gates.find(gate => gate.id === 'security')?.status).toBe('awaiting-review')
   saveProject(store, project)
-  const approved = decideProjectGate(store, project.id, 'design', 'approved', 'Admin', '   ')
-  expect(approved.gates.find(gate => gate.id === 'design')?.status).toBe('passed')
-  expect(approved.gates.find(gate => gate.id === 'design')?.evidence).toBe('面板批准：未填写补充说明')
+  const approved = decideProjectGate(store, project.id, 'security', 'approved', 'Admin', '   ')
+  expect(approved.gates.find(gate => gate.id === 'security')?.status).toBe('passed')
+  expect(approved.gates.find(gate => gate.id === 'security')?.evidence).toBe('面板批准：未填写补充说明')
   expect(() => decideProjectGate(store, project.id, 'qa', 'denied', 'Admin', '   ')).toThrow('拒绝必须写理由')
   const pullRequest = { provider: 'github' as const, repository: 'owner/repo', number: 9, url: 'https://github.com/owner/repo/pull/9',
     state: 'open' as const, checksStatus: 'pending' as const, checkedAt: '2026-11-28T10:00:00Z', checks: [] }
@@ -578,55 +581,47 @@ it('takes the project-manager model order only as a declared contract, and lets 
     .toEqual(expect.arrayContaining(['ux-spec', userOrdered.workItems.find(item => item.role === 'frontend')!.id]))
 })
 
-it('holds the next stage until an unsigned gate is signed, instead of letting implementation overtake design', () => {
-  const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
+it('rolls the relay on once the design seat delivers, instead of parking it on a signature', () => {
+  const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'low' }, 'Admin'))
   project.falsify = { ...falsifyProof }
-  // 设计工序交完，门在等人签，后面的安全评审和实现一行都还没动。
-  for (const item of project.workItems) if (item.id === 'pm-brief' || item.id === 'tech-design') item.status = 'done'
+  // 设计工序交完，门由岗位自己的结论判定，后面的实现接力接着跑，不必有人再点一次。
+  for (const item of project.workItems) if (['pm-brief', 'delivery-plan', 'tech-design'].includes(item.id)) item.status = 'done'
   syncProjectGates(project)
   syncProjectStatus(project)
   saveProject(store, project)
-  expect(project.gates.find(gate => gate.id === 'design')?.status).toBe('awaiting-review')
-  expect(project.gates.find(gate => gate.id === 'design')?.blockers ?? []).toHaveLength(0)
-  // 表单上是“待判定”，调度层也必须真的停住：既没有可启动的下一棒，硬点也会被拒。
-  expect(project.status).toBe('awaiting-review')
-  expect(nextReadyItems(project)).toEqual([])
-  expect(() => takeProjectItem(store, project.id, 'security-review', 'Admin')).toThrow(/等待门禁判定/)
-  // 人签字后接力自己回来，不需要重启项目。
   const design = project.gates.find(gate => gate.id === 'design')!
-  design.decision = 'passed'
-  design.evidence = '已核对方案'
-  design.approvals = [{ actor: 'Admin', evidence: '已核对方案', at: '2026-11-28T00:00:00Z' }]
-  syncProjectGates(project)
-  syncProjectStatus(project)
-  saveProject(store, project)
+  expect(design.status).toBe('passed')
+  expect(design.decidedBy).toBe('auto')
+  expect(design.blockers ?? []).toHaveLength(0)
   expect(project.status).toBe('active')
-  expect(nextReadyItems(project).length).toBeGreaterThan(0)
-  expect(() => takeProjectItem(store, project.id, 'security-review', 'Admin')).not.toThrow(/等待门禁判定/)
+  expect(nextReadyItems(project).map(item => item.id)).toContain('implement')
+  expect(() => takeProjectItem(store, project.id, 'implement', 'Admin')).not.toThrow(/等待门禁判定/)
 })
 
-it('refuses the next dispatcheven when the stored status is a stale snapshot that still says active', () => {
-  const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
+it('re-derives the gate on dispatch instead of trusting a stored snapshot that parked the project', () => {
+  const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'low' }, 'Admin'))
   for (const item of project.workItems) if (item.id === 'pm-brief' || item.id === 'tech-design') item.status = 'done'
   syncProjectGates(project)
-  // 模拟上线前写进库里的旧快照：设计门已经在等人签，但项目状态还停在 active。
+  // 模拟上线前写进库里的旧快照：项目状态还停在 active，门禁字段也是旧的。
   project.status = 'active'
   saveProject(store, project)
   const stored = getProject(store, project.id)!
-  expect(stored.gates.find(gate => gate.id === 'design')?.status).toBe('awaiting-review')
+  expect(stored.gates.find(gate => gate.id === 'design')?.status).toBe('passed')
   expect(stored.status).toBe('active')
-  // 派发口自己重算，不认这个旧状态。
-  expect(() => takeProjectItem(store, project.id, 'security-review', 'Admin')).toThrow(/等待门禁判定/)
+  // 派发口自己重算，设计门不再是停点。
+  expect(() => takeProjectItem(store, project.id, 'frontend-impl', 'Admin')).not.toThrow(/等待门禁判定/)
 })
 
 it('re-derives a saved project on read so the panel never shows a status the scheduler has already left behind', () => {
   const project = saveProject(store, plan(store, { requirement: '给导出功能加一个开关', type: 'feature', risk: 'high' }, 'Admin'))
   for (const item of project.workItems) if (item.id === 'pm-brief' || item.id === 'tech-design') item.status = 'done'
+  // 安全评审还没做，风险项目仍然停在人的结论上；设计门不参与这个停点。
+  signGate(project, 'security')
   syncProjectGates(project)
-  project.status = 'active'
+  project.status = 'blocked'
   saveProject(store, project)
   expect(refreshProjectStates(store)).toBe(1)
-  expect(getProject(store, project.id)?.status).toBe('awaiting-review')
+  expect(getProject(store, project.id)?.status).toBe('active')
   // 幂等：已经对齐的项目再打开页面不会被反复改写。
   expect(refreshProjectStates(store)).toBe(0)
 })
@@ -800,7 +795,7 @@ it('resolves a seat profile from the longer display title an employee is stored 
 it('hands an upstream delivery to the next seat in its own dispatch text', () => {
   // A worker may read only its own ticket, so an upstream conclusion that lives only in that ticket's report is
   // unreachable: the receiving seat went looking for ticket/<upstream> and the host refused it.
-  const project = plan(store, { requirement: '抽奖转盘配置台与抽奖端，纯前端，数据存本地', staffingStage: 'staffed' })
+  const project = plan(store, { requirement: '抽奖转盘配置台与抽奖端，纯前端，数据存本地', type: 'feature' })
   const brief = project.workItems.find(item => item.id === 'pm-brief')!
   const next = project.workItems.find(item => item.id === 'delivery-plan') ?? project.workItems[1]!
   const upstreamId = 'ticket-upstream-0001'
