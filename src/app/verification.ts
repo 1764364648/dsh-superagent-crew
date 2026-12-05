@@ -251,7 +251,9 @@ export function defaultVerificationPolicy(risk: ProjectRisk, type: ProjectType, 
     blindReview: true,
     reviewPasses: risk === 'high' || type === 'security' ? 2 : 1,
     maxDiffLines: 200,
-    maxReviewDiffLines: 400,
+    // The packet is paged, so the reviewer can read a real diff in full. A 400-line default cut every change larger
+    // than a few files mid-file, and the reviewer could then only ever answer coverage=partial and block the relay.
+    maxReviewDiffLines: 20_000,
     sastBaseline: '.dsh/sast-baseline.json',
     required: [...new Set(required)],
     mutationThreshold: 80,
@@ -373,7 +375,7 @@ export interface DiffPacket {
  * Hard ceiling on the whole blind packet. A reviewer that must read every changed line has one message budget: below
  * this the packet is still marked truncated and coverage=partial, never silently complete.
  */
-export const REVIEW_PACKET_LINE_CAP = 12_000
+export const REVIEW_PACKET_LINE_CAP = 60_000
 
 /**
  * Generated and vendored files a reviewer never judges: lockfiles, minified output, build artifacts and binary blobs.
@@ -446,7 +448,15 @@ export function chunkDiff(diff: string, maxLines: number, maxTotalLines?: number
   const files = [...new Set([...diff.matchAll(/^diff --git a\/(.+?) b\//gm)].map(match => match[1] ?? '').filter(Boolean))]
   const chunks: string[] = []
   const maxTotal = clamp(maxTotalLines ?? limit * 4, 10, REVIEW_PACKET_LINE_CAP)
-  const kept = lines.slice(0, maxTotal)
+  // Cut on a file boundary when the cap has to bite: half a file is worse than a whole one, because the reviewer then
+  // sees a fragment and can only report coverage=partial forever. The packet is a paged resource, so raising the cap
+  // costs the reviewer a few more reads rather than losing the change.
+  let kept = lines.slice(0, maxTotal)
+  if (lines.length > maxTotal) {
+    for (let index = kept.length - 1; index > 0; index--) {
+      if (/^diff --git /.test(kept[index] ?? '')) { kept = kept.slice(0, index); break }
+    }
+  }
   for (let index = 0; index < kept.length; index += limit) chunks.push(kept.slice(index, index + limit).join('\n'))
   return { chunks: chunks.length ? chunks : ['（空 diff）'], lines: lines.length, files, truncated: lines.length > maxTotal, digest: digestText(diff) }
 }
