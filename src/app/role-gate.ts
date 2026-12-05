@@ -16,15 +16,18 @@ export const normalizeLoadedSkill = skillNameOf
 export function skillGateReason(profile: { roleProfile?: { gateSkills: string[]; flowSkills?: string[] } } | undefined, loaded: ReadonlySet<string>, tool: string | undefined, flowSkills?: string[]): string | undefined {
   if (!tool || !SKILL_GATED_TOOLS.has(tool)) return undefined
   const gates = profile?.roleProfile?.gateSkills ?? []
-  if (gates.length && !gates.some(name => loaded.has(name))) {
-    return `Role gate: load ${gates.join(' or ')} with the skill tool before using ${tool}; the host has not recorded a successful load for this worker.`
-  }
   const flows = flowSkills ?? profile?.roleProfile?.flowSkills ?? []
-  const missing = flows.filter(name => !loaded.has(name))
-  if (missing.length) {
-    return `Flow gate: load ${missing.join(', ')} with the skill tool before using ${tool}; every process-node skill is required, and the host has not recorded a successful load for this worker.`
-  }
-  return undefined
+  // Both gates are reported in one refusal: listing them a round at a time made the worker load one skill, get
+  // refused for the next, load again, and burn three steps before it could run a single command.
+  const gateMissing = gates.length && !gates.some(name => loaded.has(name)) ? gates : []
+  const flowMissing = flows.filter(name => !loaded.has(name))
+  const missing = [...gateMissing, ...flowMissing]
+  if (!missing.length) return undefined
+  const rule = gateMissing.length && flowMissing.length
+    ? `one of ${gates.join(' / ')} plus every process-node skill`
+    : gateMissing.length ? `one of ${gates.join(' / ')}` : 'every process-node skill'
+  return `Skill gate: load ${[...new Set(missing)].join(', ')} with the skill tool before using ${tool}; `
+    + `this role needs ${rule}, and the host records only a real successful load.`
 }
 
 /** Whether a role profile grants this tool; an empty explicit list keeps the executor's full work-tool set. */
