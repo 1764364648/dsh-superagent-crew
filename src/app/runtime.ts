@@ -1914,8 +1914,10 @@ export class Runtime extends Service implements SourceHost {
       }
     })
     if (collides.length) throw new Error(`证伪工序只能新增测试文件，不能改产品代码：${collides.slice(0, 5).join('、')}`)
-    // 未修复树必须是基线（集成 base）+ 本次新增的反例套件，而不是返工后已修好的工作树
-    const scratch = join(dirname(greenDirectory), `.falsify-red-${ticketId.slice(0, 8)}`)
+    // 未修复树必须是基线（集成 base）+ 本次新增的反例套件，而不是返工后已修好的工作树。
+    // 它必须落在受限工人能写的位置：仓库父目录不在它的 ACL 里，git 会在建 .git 时报 Permission denied。
+    // 放在工作树内，并在绿跑之前移除，集成树里不会留下任何东西。
+    const scratch = join(redDirectory, `.dsh-falsify-red-${ticketId.slice(0, 8)}`)
     rmSync(scratch, { recursive: true, force: true })
     await this.git(redDirectory, ['worktree', 'add', '--detach', '--force', scratch, base])
     const carried: string[] = []
@@ -1945,6 +1947,7 @@ export class Runtime extends Service implements SourceHost {
     }
     const red = await execute(scratch)
     await this.git(redDirectory, ['worktree', 'remove', '--force', scratch]).catch(() => '')
+    rmSync(scratch, { recursive: true, force: true })
     const created: string[] = []
     let green: { exit: number; output: string; directory: string }
     try {
