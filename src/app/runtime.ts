@@ -1899,10 +1899,17 @@ export class Runtime extends Service implements SourceHost {
     if (!greenDirectory || !existsSync(greenDirectory)) throw new Error('项目还没有集成分支：实现项完成并合入之后宿主才有可跑的修复树')
     const base = project.integration?.base || 'main'
     const lines = async (args: string[]) => (await this.git(redDirectory, args)).split('\n').map(line => line.trim()).filter(Boolean)
-    // 证伪只该新增测试文件：以集成分支当前提交为基准算改动，返工后的实现代码不算证伪的改动
-    const greenHead = (await this.git(greenDirectory, ['rev-parse', 'HEAD'])).trim()
-    const changed = new Set([...(await lines(['diff', '--name-only', greenHead])), ...(await lines(['ls-files', '--others', '--exclude-standard']))])
-    if (!changed.size) throw new Error('工作树里没有新增或改过的文件：先把反例套件写出来再提交复核')
+    // 证伪只该新增测试文件：以集成 base 为基准算改动，返工后的实现代码不算证伪的改动。
+    // 已经提交的测试也算数：worker 交付前自己提交是正常动作，红树若只看工作树未提交部分就会空成一片，
+    // 门就会以"没有新增或修改过的文件"把一棒本来合格的证伪退回去。
+    const isSuite = (path: string) => /(^|\/)(tests?|__tests__|spec|e2e)\//.test(path) || /\.(test|spec)\.[^./]+$/.test(path)
+    const touching = new Set([
+      ...(await lines(['diff', '--name-only', base])),
+      ...(await lines(['ls-files', '--others', '--exclude-standard', '--exclude=.dsh-falsify-red-*'])),
+    ])
+    touching.delete('')
+    const changed = new Set([...touching].filter(isSuite))
+    if (!changed.size) throw new Error('工作树里没有新增或改过的测试文件：先把反例套件写出来再提交复核')
     if (changed.size > 200) throw new Error('新增/改动文件超过 200 个，证伪套件只应新增少量测试文件')
     const collides = [...changed].filter(path => {
       const target = join(greenDirectory, path)

@@ -164,10 +164,15 @@ const SHELL_CONTROL_WORDS = new Set([
 ])
 
 const programOf = (segment: string): string | undefined => {
-  let text = segment.trim().replace(/^[{(\s]+/, '')
+  let text = segment.trim().replace(/^[{([]+/, '')
   // Peel one layer at a time: an assignment's left side, a control word, or a bare variable runs no program, but what
   // follows it may, so the loop unwraps rather than giving up. The guard only stops pathological inputs.
   for (let guard = 0; guard < 12 && text; guard++) {
+    // A literal or a typed expression runs no program: `@{k='v'}`, `@"..."`, `@splat`, `[string]::Join(a, b)`.
+    // Reading them as program names rejected half of the multi-line QC commands the workers actually write.
+    if (/^@[{\('"]/.test(text) || /^@[A-Za-z_]/.test(text)) return undefined
+    if (/^\[[^\]\n]*\]\s*::/.test(text)) return undefined
+    if (/^\[[^\]\n]*\]/.test(text)) { text = text.slice(text.indexOf(']') + 1).trim().replace(/^[{(\s]+/, ''); continue }
     const assignment = /^(\$[A-Za-z_][\w:]*|\$\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*)\s*=\s*/.exec(text)
     if (assignment) {
       text = text.slice(assignment[0].length).replace(/^[{(\s]+/, '')
@@ -207,12 +212,48 @@ const deniedProgram = (program: string, segment: string, browserAllowed = false)
   return undefined
 }
 
+/** The command with every single-quoted payload blanked out: PowerShell does not expand inside those. */
+const outsideSingle = (command: string): string => {
+  let out = ''
+  let quote: '"' | "'" | undefined
+  for (let index = 0; index < command.length; index++) {
+    const char = command[index]!
+    if (quote === "'") {
+      if (char === "'") { quote = undefined; out += char } else out += ' '
+      continue
+    }
+    if (quote === '"') { out += char; if (char === '"') quote = undefined; continue }
+    if (char === '"' || char === "'") { quote = char; out += char; continue }
+    out += char
+  }
+  return out
+}
+
+/** The command with every quoted payload blanked out, so a `>` or `&` inside a string is not read as an operator. */
+const unquoted = (command: string): string => {
+  let out = ''
+  let quote: '"' | "'" | undefined
+  for (let index = 0; index < command.length; index++) {
+    const char = command[index]!
+    if (quote) {
+      if (char === quote) { quote = undefined; out += char } else out += ' '
+      continue
+    }
+    if (char === '"' || char === "'") { quote = char; out += char; continue }
+    out += char
+  }
+  return out
+}
+
 const shellReason = (allow: string[] | undefined, command: string, domains?: string[], browserAllowed = false): string | undefined => {
   if (allow === undefined) return undefined
   if (allow.length === 0) return 'this role has no shell command whitelist'
-  if (/\$\(|`/.test(command)) return 'command substitution is not allowed'
-  if (/(^|[^0-9])>>?/.test(command.replace(/2>&1/g, ''))) return 'shell redirection is not allowed; use the write tool'
-  const background = /(^|[^&])&([^&]|$)/.test(command)
+  if (/\$\(/.test(outsideSingle(command))) return 'command substitution is not allowed'
+  // Only an operator outside quotes redirects: `'a => b'` and `"x > y"` are payload, and they used to block every
+  // command that happened to mention an arrow or a comparison.
+  const bare = unquoted(command.replace(/2>&1/g, ''))
+  if (/(^|[^0-9>])>>?/.test(bare)) return 'shell redirection is not allowed; use the write tool'
+  const background = /(^|[^&])&([^&]|$)/.test(bare)
   if (background) return 'background shell operators are not allowed'
   const allowed = new Set(allow.map(item => item.toLowerCase()))
   for (const segment of commandSegments(command)) {

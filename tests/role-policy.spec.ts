@@ -29,6 +29,19 @@ describe('role policy', () => {
     expect(rolePolicyReason(p, 'bash', { command: 'pnpm test > out.log' })).toContain('redirection')
   })
 
+  it('reads operators only outside quotes and leaves literals and typed expressions alone', () => {
+    const p = profile({ allowCommands: ['node', 'git', 'if', 'foreach', 'write-output'] })
+    // A payload that mentions an arrow, a comparison or an ampersand runs nothing.
+    expect(rolePolicyReason(p, 'bash', { command: `node -e "const f = a => b > c && d"` })).toBeUndefined()
+    expect(rolePolicyReason(p, 'bash', { command: `write-output 'a > b & c'` })).toBeUndefined()
+    // A real redirect outside quotes is still refused, and so is a real background operator.
+    expect(rolePolicyReason(p, 'bash', { command: 'node build.mjs > out.txt' })).toContain('redirection')
+    expect(rolePolicyReason(p, 'bash', { command: 'node build.mjs & node watch.mjs' })).toContain('background')
+    // PowerShell literals and .NET calls name no program, so they must not be judged as one.
+    expect(rolePolicyReason(p, 'bash', { command: `$s = [string]::Join(',', @('a','b')); write-output $s` })).toBeUndefined()
+    expect(rolePolicyReason(p, 'bash', { command: `foreach ($k in @{a=1}.Keys) { write-output $k }` })).toBeUndefined()
+  })
+
   it('refuses destructive git and container commands even when the program is whitelisted', () => {
     const p = profile({ allowCommands: ['git', 'docker', 'kubectl', 'npm'] })
     expect(rolePolicyReason(p, 'bash', { command: 'git reset --hard HEAD~1' })).toContain('destructive')
