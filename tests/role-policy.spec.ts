@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { rolePolicyReason } from '../src/app/role-policy.ts'
+import { sensitiveCategory } from '../src/app/governance.ts'
 import { ROLE_LIBRARY } from '../src/app/projects.ts'
 
 const profile = (permissions: Record<string, unknown>) => ({ roleProfile: { permissions } })
@@ -27,6 +28,13 @@ describe('role policy', () => {
     expect(rolePolicyReason(p, 'bash', { command: 'bash -c "rm -rf build"' })).toContain('bash')
     expect(rolePolicyReason(p, 'bash', { command: 'echo $(rm -rf build)' })).toContain('substitution')
     expect(rolePolicyReason(p, 'bash', { command: 'pnpm test > out.log' })).toContain('redirection')
+  })
+
+  it('holds a real recursive delete for approval but lets a recursive listing run', () => {
+    expect(sensitiveCategory('pwsh', { command: 'Get-ChildItem -Force D:/repos/prize-wheel -Recurse | Out-String -Width 200' }))
+      .toBeUndefined()
+    expect(sensitiveCategory('pwsh', { command: 'Remove-Item -Recurse -Force .tmp' })?.category).toBe('destructive')
+    expect(sensitiveCategory('pwsh', { command: 'Get-ChildItem .tmp | Remove-Item -Recurse -Force' })?.category).toBe('destructive')
   })
 
   it('reads operators only outside quotes and leaves literals and typed expressions alone', () => {

@@ -370,6 +370,8 @@ const READ_COMMANDS = ['ls', 'dir', 'cat', 'type', 'grep', 'find', 'head', 'tail
   // even list a directory or pipe it into a formatter.
   'get-childitem', 'get-content', 'get-item', 'get-location', 'resolve-path', 'test-path', 'select-string', 'select-object',
   'where-object', 'foreach-object', 'sort-object', 'measure-object', 'format-table', 'format-list', 'write-host', 'write-output',
+  'format-wide', 'format-custom', 'out-string', 'out-host', 'group-object', 'compare-object', 'get-member', 'get-unique',
+  'convertto-csv', 'convertfrom-csv', 'add-member', 'get-process', 'get-service', 'get-command',
   'convertto-json', 'convertfrom-json', 'split-path', 'join-path', 'get-date', 'rg']
 const DEV_COMMANDS = ['git', 'node', 'pnpm', 'npm', 'npx', 'vitest', 'tsc', 'python', 'python3', 'pytest', 'gradle', 'gradlew', 'adb', 'java', 'kotlinc', ...READ_COMMANDS]
 const QA_COMMANDS = [...DEV_COMMANDS, 'playwright']

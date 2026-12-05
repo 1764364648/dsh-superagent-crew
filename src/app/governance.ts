@@ -263,7 +263,9 @@ const SENSITIVE: readonly SensitiveRule[] = [
   { category: 'release', test: words => startsProgram(words, /(?:^|[\\/])gh(?:\.exe|\.cmd|\.bat)?$/i) && words.includes('release') },
   { category: 'publish', test: words => /(?:^|[\\/])(npm|pnpm|yarn|docker)(?:\.cmd|\.exe)?$/i.test(words[0] ?? '') && words.includes('publish') },
   { category: 'destructive', test: (words, command) => /^\s*(?:rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|rd\s+\/s|rmdir\s+\/s|del\s+\/s)/i.test(command) },
-  { category: 'destructive', test: words => words.some(word => /^-Recurse$/i.test(word)) && words.some(word => /^-Force$/i.test(word)) },
+  // A recursive forced delete needs a person. `-Recurse -Force` on a read-only lister means "also list hidden files",
+  // and judging by the flags alone held every recursive `Get-ChildItem` for approval, which stopped the relay dead.
+  { category: 'destructive', test: words => words.some(word => /^(?:Remove-Item|Remove-ItemProperty|Clear-Content|rm|del|erase|rd|rmdir|mv|Move-Item)$/i.test(word.replace(/^["']|["']$/g, ''))) && words.some(word => /^-Recurse$/i.test(word)) && words.some(word => /^-Force$/i.test(word)) },
   { category: 'system', test: words => /(?:^|[\\/])(reg|bcdedit|diskpart|format|shutdown|Stop-Computer|Restart-Computer|Set-ExecutionPolicy)(?:\.exe|\.cmd)?$/i.test(words[0] ?? '') },
   { category: 'rewrite-history', test: words => startsProgram(words, /(?:^|[\\/])git(?:\.exe|\.cmd)?$/i) && (words.includes('reset') && words.includes('--hard') || words.includes('clean') && words.some(word => /^-.*f/i.test(word) || /^-fd$/i.test(word))) },
 ]

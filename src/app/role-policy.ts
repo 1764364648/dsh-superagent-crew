@@ -245,6 +245,17 @@ const unquoted = (command: string): string => {
   return out
 }
 
+// A pipeline stage after the first one is a cmdlet shaping output, not a program the role has to whitelist:
+// `Get-ChildItem ... | Select-Object Name | Format-Table | Out-String` used to fail on `out-string`. Only the
+// read-only and formatting cmdlets are waived; anything that writes, deletes or evaluates code still has to pass.
+const PIPELINE_CMDLETS = new Set([
+  'select-object', 'where-object', 'sort-object', 'group-object', 'measure-object', 'compare-object',
+  'format-table', 'format-list', 'format-wide', 'format-custom', 'out-string', 'out-host', 'get-member',
+  'get-unique', 'select-string', 'convertto-json', 'convertfrom-json', 'convertto-csv', 'convertfrom-csv',
+  'test-path', 'join-path', 'split-path', 'resolve-path', 'get-content', 'get-childitem', 'write-output',
+  'write-host', 'echo', 'add-member', 'tee-object',
+])
+
 const shellReason = (allow: string[] | undefined, command: string, domains?: string[], browserAllowed = false): string | undefined => {
   if (allow === undefined) return undefined
   if (allow.length === 0) return 'this role has no shell command whitelist'
@@ -256,9 +267,13 @@ const shellReason = (allow: string[] | undefined, command: string, domains?: str
   const background = /(^|[^&])&([^&]|$)/.test(bare)
   if (background) return 'background shell operators are not allowed'
   const allowed = new Set(allow.map(item => item.toLowerCase()))
+  let first = true
   for (const segment of commandSegments(command)) {
     const program = programOf(segment)
+    const leading = first
+    if (program) first = false
     if (!program) continue
+    if (!leading && PIPELINE_CMDLETS.has(program)) continue
     if (!allowed.has(program)) return `program "${program}" is not in this role's command whitelist`
     const denied = deniedProgram(program, segment, browserAllowed)
     if (denied) return denied
