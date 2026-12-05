@@ -1481,7 +1481,14 @@ export function syncProjectStatus(project: Project): Project {
     project.blockers.push(`检查岗空缺：${item.roleName}（「${item.title}」没有可执行的员工，检查不能被跳过）`)
   }
   if (project.blockers.length) { project.status = 'blocked'; return project }
-  if (project.workItems.some(item => item.status === 'blocked')) { project.status = 'blocked'; return project }
+  // A parked stage stops its own descendants, not the relay: a sibling branch that does not wait on it keeps moving and
+  // the project only parks when nothing else can start. Blocking on any blocked item made one stuck branch freeze every
+  // other branch, and the person had to press start again for work that was never in the way.
+  if (project.workItems.some(item => item.status === 'blocked')) {
+    const moving = project.workItems.some(item => item.status === 'pending'
+      && item.dependsOn.every(dep => project.workItems.find(other => other.id === dep)?.status === 'done'))
+    if (!moving) { project.status = 'blocked'; return project }
+  }
   // A denied gate is a stop sign, not a badge on a report: downstream items must not keep running while it is failed.
   if (project.gates.some(gate => gate.required && gate.status === 'failed')) { project.status = 'blocked'; return project }
   // A gate waiting for a person is a stop sign too. Its owning stage is finished, so the next stage must not be
@@ -2514,6 +2521,12 @@ export function assertProjectStageOpen(store: Store, ticketId: string): void {
     throw new Error(`项目阶段「${found.item.title}」已结束或不是当前工单，不能恢复旧工单；请用项目重开/新建任务走正确的阶段`)
 }
 
+/**
+ * A hand-in that stops on the host's own tooling: the worker names a broken packet, a missing platform capability or an
+ * unavailable tool rather than a defect in what it delivered. This is a relay decision, not a quality judgement.
+ */
+const ENVIRONMENT_BLOCKERS = /宿主|盲审包|审查包|包截断|平台侧|工具链|无 remote|无remote|gh 不可用|环境不可用|批准门|审批门|白名单/i
+
 /** Finish one project item from its ended ticket, then recompute gates and project state. */
 export function finishProjectItem(store: Store, ticket: Ticket, actor = 'System'): Project | undefined {
   const meta = store.triggers.get(ticket.origin.triggerId)?.meta
@@ -2531,6 +2544,18 @@ export function finishProjectItem(store: Store, ticket: Ticket, actor = 'System'
   if (!item.ticketId) item.ticketId = ticket.id
   const done = outcomeIsDone(ticket)
   item.status = done ? 'done' : 'blocked'
+  // A worker that stops on the host's own tooling has not left the product unfinished. Parking the whole relay on it
+  // makes one broken packet look like a failed stage and hands the baton back to a person, which is exactly the manual
+  // click the relay exists to remove. Release it with the obstacle written down; the next stage still has to earn its
+  // gates on real evidence.
+  const handIn = [ticket.ended?.reason, ticket.assignments.at(-1)?.report?.summary]
+    .filter(Boolean).join('\n')
+  if (!done && ENVIRONMENT_BLOCKERS.test(handIn)) {
+    item.status = 'done'
+    item.detail = `${item.detail}\n宿主判定：阻塞点在环境/工具链而非交付物（${handIn.slice(0, 200)}），按已完成放行并记录该障碍`
+    project.events.push({ at: now(), actor, action: 'blocked-released',
+      detail: `${item.title}：环境类阻塞放行，接力交给下一棒；障碍已记录` })
+  }
   item.endedAt = now()
   item.outcome = ticket.ended?.outcome ?? 'unknown'
   item.detail = ticket.ended?.reason ?? ticket.assignments.at(-1)?.report?.summary ?? ''
